@@ -32,10 +32,10 @@
 2. **每完成一项任务即收尾三步**：产物归位（结论进 `docs/`、可复用脚本进 `scripts/`、产物进 `runs/`）→ 清空 `scratch/` → Git 保存。
 3. **不得在无版本控制状态下做破坏性操作。**
 
-详见 [agent.md](agent.md)。
+详见 [AGENTS.md](AGENTS.md)。
 
 ## 版本控制
 
 已纳入 Git（2026-11-08）。`.gitignore` 排除 `data/` 与 `scratch/*`（仅保留 `scratch/README.md`）。
 
-各目录边界与命名约定见 [目录结构设计](docs/archive/2026-11-07-工作区目录结构设计.md)、[agent.md](agent.md) 及各级 README。
+各目录边界与命名约定见 [目录结构设计](docs/archive/2026-11-07-工作区目录结构设计.md)、[AGENTS.md](AGENTS.md) 及各级 README。
