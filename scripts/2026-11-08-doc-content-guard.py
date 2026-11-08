@@ -38,6 +38,14 @@
     - 只做**集合比对**，不做位置比对；同样数量的 token 若被挪到别处，检测不出。
     - 检测不出「语义被改写但 token 恰好相同」的情况。
     - 因此它证明的是「机械层面没丢」，最终仍需人读一遍结论段落。
+    - 状态描述类措辞会随实验推进被**有意改写**（如「预注册 v2，待审查」→「已完成，停止」）。
+      这类不算丢失，但必须用 `--declared <清单文件>` **显式声明**（每行一个前缀），
+      工具会在输出中列出被排除的项；不允许静默放过。
+
+解析注意（2026-11-08 修复的两处缺陷，均会酿成假阳性）：
+    - 围栏代码块（```）必须先整段屏蔽，否则会被当成行内代码定界符，使全文反引号配对错位。
+    - 粗体内含单个 `*` 时（如 `` **`B*` 冻结** ``），朴素正则 `[^*]+` 无法配对，
+      会跨行吞并后续几十个粗体片段。故先屏蔽行内代码，再用不跨行正则。
 """
 from __future__ import annotations
 
@@ -49,9 +57,43 @@ from pathlib import Path
 
 NUMBER = re.compile(r"\d[\d,]*\.?\d*%?")
 CODE = re.compile(r"`([^`]+)`")
-BOLD = re.compile(r"\*\*([^*]+)\*\*")
+# 围栏代码块：先用占位符整段屏蔽，否则 ```` ``` ```` 会被 CODE 当成行内代码定界符，
+# 使整个文档后续的反引号配对整体错位（表现为「大量标识符丢失」的假阳性）。
+FENCE = re.compile(r"^```[^\n]*\n.*?^```[^\n]*$", re.M | re.S)
+# 粗体：内容里允许出现单个 `*`（如 `B*`、`lambda*`），但不得跨行。
+# 早期版本用 `[^*]+`，一旦粗体内含 `*` 就无法配对，会把后面几十个粗体片段
+# 跨行吞成一个 —— 表现为「大量粗体措辞丢失」的假阳性。现改为先屏蔽代码段
+# （代码段内的 `*`、`**` 一律不参与粗体解析），再用不跨行的正则。
+BOLD = re.compile(r"\*\*((?:(?!\*\*)[^\n])+)\*\*")
 # 粗体尾部不计入比对的标点（惯例：句号、分号等留在粗体之外）
 BOLD_TAIL_STRIP = "。；，、！？"
+PH = re.compile(r"\x00(\d+)\x00")
+
+
+def mask_fences(text: str):
+    """把围栏代码块整段替换为占位符，返回 (屏蔽后文本, 围栏块列表)。"""
+    blocks = []
+
+    def repl(m):
+        blocks.append(m.group(0))
+        return f"\x01{len(blocks) - 1}\x01"
+
+    return FENCE.sub(repl, text), blocks
+
+
+def mask_codes(text: str):
+    """把代码段替换为无 `*` 的占位符，返回 (屏蔽后文本, 代码段列表)。"""
+    codes = []
+
+    def repl(m):
+        codes.append(m.group(1))
+        return f"\x00{len(codes) - 1}\x00"
+
+    return CODE.sub(repl, text), codes
+
+
+def unmask(s: str, codes) -> str:
+    return PH.sub(lambda m: codes[int(m.group(1))], s)
 
 
 def slice_text(text: str, whole: str, section: str | None) -> str:
@@ -68,12 +110,16 @@ def slice_text(text: str, whole: str, section: str | None) -> str:
 
 def extract(text: str) -> dict:
     """抽取三类 token。"""
-    numbers = sorted(set(NUMBER.findall(text)))
-    codes = sorted(set(CODE.findall(text)))
+    # 先整段屏蔽围栏代码块，避免 ``` 被当成行内代码定界符导致全局错位
+    nofence, fences = mask_fences(text)
+    numbers = sorted(set(NUMBER.findall(nofence)))
+    codes = sorted(set(CODE.findall(nofence)))
     label, content = set(), set()
-    for m in BOLD.finditer(text):
-        body = m.group(1).strip()
-        tail = text[m.end():m.end() + 1]
+    # 再屏蔽行内代码：其中的 `*` 不参与粗体配对，避免跨行吞并
+    masked, code_list = mask_codes(nofence)
+    for m in BOLD.finditer(masked):
+        body = unmask(m.group(1), code_list).strip()
+        tail = unmask(masked[m.end():m.end() + 1], code_list)
         if body.endswith(("：", ":")) or tail in ("：", ":"):
             label.add(body.rstrip("：:").strip())
         else:
@@ -84,6 +130,7 @@ def extract(text: str) -> dict:
         "bold_content": sorted(content),
         "bold_label": sorted(label),
         "len": len(text),
+        "n_fences": len(fences),
     }
 
 
@@ -105,6 +152,22 @@ def do_check(args) -> int:
     text = Path(args.doc).read_text(encoding="utf-8")
     cur = extract(slice_text(text, args.whole, args.section))
 
+    # 已声明变更：状态描述类措辞会随实验推进有意改写（如「预注册 v2，待审查」→
+    # 「已完成，停止」）。这类不是丢失，但必须**显式列出**，不允许静默放过。
+    declared = []
+    if args.declared:
+        p = Path(args.declared)
+        if p.exists():
+            for line in p.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    declared.append(s)
+            print(f"已声明变更 {len(declared)} 项（来自 {p}）：")
+            for s in declared:
+                print(f"     ~ {s[:120]}")
+        else:
+            raise SystemExit(f"--declared 指向的文件不存在：{p}")
+
     print(f"字符数 {base['len']} -> {cur['len']}")
     ok = True
     for key, name in (("numbers", "数字"),
@@ -112,6 +175,13 @@ def do_check(args) -> int:
                       ("bold_content", "正文粗体（结论措辞）")):
         lost = sorted(set(base[key]) - set(cur[key]))
         added = sorted(set(cur[key]) - set(base[key]))
+        if declared:
+            kept = [x for x in lost if not any(x.startswith(d) for d in declared)]
+            excused = [x for x in lost if any(x.startswith(d) for d in declared)]
+            lost = kept
+            if excused:
+                print(f"\n== {name} ==")
+                print(f"   ~ 按已声明变更排除 {len(excused)} 项：{excused[:5]}")
         print(f"\n== {name} ==  基线 {len(base[key])} -> 现在 {len(cur[key])}")
         if lost:
             ok = False
@@ -151,6 +221,10 @@ def main() -> int:
     ap.add_argument("--section", default="## 8.",
                     help='切分标题，如 "## 8."（默认值对应本工作区的续写区）')
     ap.add_argument("--max-show", type=int, default=40, help="每个类别最多打印多少项")
+    ap.add_argument("--declared", default=None,
+                    help="已声明变更清单（每行一个前缀，# 开头为注释）。"
+                         "命中清单的「丢失」项不计为失败，但会在输出中显式列出，"
+                         "用于状态描述随实验推进被有意改写的情况")
     args = ap.parse_args()
 
     if args.whole == "file":
