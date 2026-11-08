@@ -32,6 +32,7 @@ from multiprocessing import Pool
 WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
+LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
@@ -597,6 +598,11 @@ def main():
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--outfile", default="per_task.jsonl")
+    ap.add_argument("--eval-set", default="main",
+                    choices=["main", "lite300", "all"],
+                    help="评测集口径。main = 全量 2,294 中 2<=m<=20（1,061 题）；"
+                         "lite300 = SWE-bench Lite 300 官方名单（**最终实验口径**）；"
+                         "all = 全量 m=1..20（2,219 题）。候选池与算法完全不变。")
     args = ap.parse_args()
     os.makedirs(args.outdir, exist_ok=True)
 
@@ -610,11 +616,31 @@ def main():
             d = json.loads(line)
             rows[d["instance_id"]] = d
 
+    lite_ids = None
+    if args.eval_set == "lite300":
+        # 官方名单是 JSON 对象（含 instance_ids 数组），不是 JSONL
+        obj = json.load(open(LITE, encoding="utf-8"))
+        lite_ids = set(obj["instance_ids"])
+        if len(lite_ids) != obj.get("count", len(lite_ids)):
+            raise SystemExit("Lite 名单自称题数与 instance_ids 长度不一致")
+        # 官方名单必须与 002 的标签子集一致，否则口径不可信
+        lab_lite = {i for i in labels if i in lite_ids}
+        if len(lab_lite) != len(lite_ids):
+            raise SystemExit(f"Lite 名单 {len(lite_ids)} 题，但 002 标签只覆盖 {len(lab_lite)} 题")
+        print(f"[main] Lite 300 名单 {len(lite_ids)} 题，全部有标签 ✅", flush=True)
+
     jobs = []
     for iid, rec in labels.items():
+        if lite_ids is not None and iid not in lite_ids:
+            continue
         m = rec["m"]["S1"]
-        if not (1 <= m <= K_OUT):
-            continue                      # m=0 单列；m>20 前 20 名数学上不可能全覆盖
+        # main: 只取 2<=m<=20；lite300: 取 m>=1（Lite 无 m>20，另有 m=0 单列）
+        if args.eval_set == "main" and not (2 <= m <= K_OUT):
+            continue
+        if args.eval_set == "lite300" and m < 1:
+            continue
+        if args.eval_set == "all" and not (1 <= m <= K_OUT):
+            continue
         g = [tuple(x) for x in rec["targets"]["S1"]]
         src = rows.get(iid)
         if not src or not g:
@@ -626,11 +652,12 @@ def main():
     jobs.sort(key=lambda x: x[0])
     if args.limit:
         jobs = jobs[: args.limit]
-    print(f"[main] 待处理 {len(jobs)} 题（m=1 与 2<=m<=20 合并，排除 m=0 与 m>20）", flush=True)
+    print(f"[main] eval-set={args.eval_set}，待处理 {len(jobs)} 题", flush=True)
 
     cfg = {
         "experiment": "005-deep-pool-selection-signal",
         "prereg": "experiments/005-deep-pool-selection-signal/README.md (v3)",
+        "eval_set": args.eval_set,
         "K_OUT": K_OUT, "LS": list(LS), "L_MAIN": L_MAIN, "L_AUX": L_AUX,
         "K_POOL": K_POOL, "TOP10": TOP10, "K2_FILES": K2_FILES,
         "LAMBDA_M1": LAM, "M2_MAX_SEG": M2_MAX_SEG, "RRF_K": RRF_K,
