@@ -54,7 +54,8 @@ def run_mech(mech_factory, iids, gold, verbose=True, **kw):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mech", required=True)
-    ap.add_argument("--limit", type=int, default=30)
+    ap.add_argument("--limit", type=int, default=0,
+                    help="调试抽样题数；默认 0 = 全量（函数级 294 / 文件级 300）")
     ap.add_argument("--also", default=None, help="对照机制 id（用于互补性）")
     ap.add_argument("--outdir", default=None)
     args = ap.parse_args()
@@ -76,22 +77,28 @@ def main():
 
     lite = P.lite_ids()
     gold = E.load_gold(lite)
-    # 抽样：跨 repo 均匀，避免全取到同一个仓库（按字母序会集中到 astropy/django）
-    by_repo = {}
-    for iid in sorted(gold):
-        repo = iid.split("__")[0]
-        by_repo.setdefault(repo, []).append(iid)
-    iids, i = [], 0
-    while len(iids) < args.limit:
-        moved = False
-        for repo in sorted(by_repo, key=lambda r: -len(by_repo[r])):
-            if i < len(by_repo[repo]) and len(iids) < args.limit:
-                iids.append(by_repo[repo][i])
-                moved = True
-        if not moved:
-            break
-        i += 1
-    iids.sort()
+    # 默认全量；--limit 仅用于调试
+    if args.limit and args.limit < len(gold):
+        by_repo = {}
+        for iid in sorted(gold):
+            by_repo.setdefault(iid.split("__")[0], []).append(iid)
+        iids, i = [], 0
+        while len(iids) < args.limit:
+            moved = False
+            for repo in sorted(by_repo, key=lambda r: -len(by_repo[r])):
+                if i < len(by_repo[repo]) and len(iids) < args.limit:
+                    iids.append(by_repo[repo][i])
+                    moved = True
+            if not moved:
+                break
+            i += 1
+        iids.sort()
+        print(f"[调试抽样 {len(iids)} 题]")
+    else:
+        iids = sorted(gold)
+
+    n_func = sum(1 for x in iids if gold[x]["function_level"])
+    print(f"题数 {len(iids)}：函数级可评 {n_func}，文件级可评 {len(iids)}")
 
     # 包一层：机制签名是 run(pool, q_terms, text, budget)
     def factory():
@@ -101,14 +108,17 @@ def main():
                 return inst.run(p, q_terms, text, budget=budget, **kw)
         return W()
 
-    print(f"机制 {args.mech}  题数 {len(iids)}  池 {POOL_TOP}\n")
+    print(f"机制 {args.mech}  池 {POOL_TOP}\n")
     per_task, costs, errs = run_mech(factory, iids, gold, **{})
 
     agg = E.aggregate(per_task)
     print("\n== 主指标 ==")
-    for k in ("n", "recall@10", "ndcg@10", "file_mrr", "full@10"):
-        v = agg.get(k)
-        print(f"  {k:<10s} {v if isinstance(v,int) else f'{v:.4f}'}")
+    print(f"  文件级 n={agg['n_file_level']}  文件 MRR {agg['file_mrr']:.4f}  "
+          f"文件命中@10 {agg['file_hit@10']:.2%}")
+    if "recall@10" in agg:
+        print(f"  函数级 n={agg['n_function_level']}  召回@10 {agg['recall@10']:.2%}  "
+              f"NDCG@10 {agg['ndcg@10']:.4f}  完整覆盖@10 {agg['full@10']:.2%}")
+        print(f"  命中 {agg['total_hits']}/{agg['total_gold']}")
 
     print("\n== 记录一：能力边界 ==")
     cb = E.capability_boundary(per_task, E.XCHECK)
@@ -123,8 +133,12 @@ def main():
 
     print("\n== 分层（按 m）==")
     for k, v in E.stratified(per_task, gold).items():
-        print(f"  {k:<6s} n={v['n']:<3d} 召回 {v['recall@10']:.2%}  "
-              f"覆盖 {v['full@10']:.2%}")
+        if "recall@10" in v:
+            print(f"  {k:<10s} n={v['n']:<3d} 召回 {v['recall@10']:.2%}  "
+                  f"覆盖 {v['full@10']:.2%}")
+        else:
+            print(f"  {k:<10s} n={v['n']:<3d} 文件 MRR {v['file_mrr']:.4f}  "
+                  f"文件命中 {v['file_hit@10']:.2%}")
 
     if errs:
         print(f"\n异常 {len(errs)} 题: {list(errs)[:5]}")
@@ -142,7 +156,9 @@ def main():
             return W2()
         pt2, _, _ = run_mech(factory2, iids, gold, verbose=False)
         agg2 = E.aggregate(pt2)
-        print(f"  {args.also}: 召回 {agg2['recall@10']:.2%}  覆盖 {agg2['full@10']:.2%}")
+        if "recall@10" in agg2:
+            print(f"  {args.also}: 召回 {agg2['recall@10']:.2%}  "
+                  f"覆盖 {agg2['full@10']:.2%}  文件MRR {agg2['file_mrr']:.4f}")
         comp = E.complementarity(per_task, pt2)
         print(f"  配对: both={comp['both']} only_{args.mech}={comp['only_a']} "
               f"only_{args.also}={comp['only_b']} neither={comp['neither']}")
@@ -171,7 +187,8 @@ def main():
             for iid, v in per_task.items():
                 f.write((json.dumps({
                     "iid": iid, "recall": v["recall"], "ndcg": v["ndcg"],
-                    "file_mrr": v["file_mrr"], "full": v["full"],
+                    "file_mrr": v["file_mrr"], "file_hit": v["file_hit"],
+                    "full": v["full"],
                     "hits": v["hits"], "m": v["m"], "target": v["target"],
                     "recovered": sorted([list(x) for x in v["recovered"]]),
                     "missed": sorted([list(x) for x in v["missed"]]),

@@ -28,7 +28,13 @@ XCHECK = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
 
 
 def load_gold(iids=None):
-    """返回 {iid: {target: [(path, qname), ...]}}，target 取 S1..S4 中非空者。"""
+    """返回 {iid: {targets, gold_files, m}}。
+
+    覆盖 Lite 300 全量：labels 有 300/300，其中 **6 题的改动不落在任何函数上**
+    （只改配置文件/类定义），故它们 `targets` 为空、但 `gold_files` 有 1 个。
+    这 6 题**只参与文件级指标**，不参与函数级指标——这是数据性质，
+    不是抽样限制，分母必须在报告里写明。
+    """
     out = {}
     with LABELS.open(encoding="utf-8") as f:
         for line in f:
@@ -40,10 +46,14 @@ def load_gold(iids=None):
                 v = d.get("targets", {}).get(k) or []
                 if v:
                     targets[k] = [(t[0], t[1]) for t in v]
-            if targets:
+            gfiles = [g["path"] for g in (d.get("gold_files") or [])
+                      if isinstance(g, dict) and g.get("path")]
+            # 至少要有函数级或文件级目标之一才可评
+            if targets or gfiles:
                 out[d["iid"]] = {"targets": targets,
-                                 "gold_files": d.get("gold_files") or [],
-                                 "m": sum(len(v) for v in targets.values())}
+                                 "gold_files": gfiles,
+                                 "m": sum(len(v) for v in targets.values()),
+                                 "function_level": bool(targets)}
     return out
 
 
@@ -56,11 +66,35 @@ def _best_target(gold):
 
 
 def evaluate_one(gold, pred, k=10):
-    """pred: [(path, qname), ...]，按输出顺序。返回该题的指标与命中明细。"""
-    gold_set, used = _best_target(gold)
-    m = len(gold_set) or gold["m"] or 1
-    topk = pred[:k]
+    """pred: [(path, qname), ...]，按输出顺序。
 
+    同时给出两个层级：
+      函数级（recall/ndcg/full）  只在有 gold 函数时才有意义，否则 None
+      文件级（file_mrr/file_hit） 只要 gold_files 非空就总有意义
+    那 6 道「只改文件级」的题会得到 recall=None、file_mrr 有值。
+    """
+    gold_set, used = _best_target(gold)
+    topk = pred[:k]
+    has_func = bool(gold_set)
+
+    # ---------- 文件级（300 题全可评）----------
+    gfiles = set(gold["gold_files"]) if gold["gold_files"] else {p for p, _ in gold_set}
+    file_mrr, file_hit = 0.0, 0
+    for rank, (p, _) in enumerate(topk, 1):
+        if p in gfiles:
+            file_hit = 1
+            file_mrr = 1.0 / rank
+            break
+
+    if not has_func:
+        return {"recall": None, "ndcg": None, "full": None,
+                "file_mrr": file_mrr, "file_hit": file_hit,
+                "hits": 0, "m": 0, "target": "file-only",
+                "recovered": set(), "missed": set(),
+                "first_hit_rank": None}
+
+    # ---------- 函数级（294 题）----------
+    m = len(gold_set)
     hits, first = 0, None
     for rank, item in enumerate(topk, 1):
         if tuple(item) in gold_set:
@@ -68,26 +102,17 @@ def evaluate_one(gold, pred, k=10):
             if first is None:
                 first = rank
 
-    # NDCG@10：二元相关
     dcg = sum(1.0 / math.log2(r + 1) for r, it in enumerate(topk, 1)
               if tuple(it) in gold_set)
     idcg = sum(1.0 / math.log2(r + 1) for r in range(1, min(len(gold_set), k) + 1))
     ndcg = dcg / idcg if idcg > 0 else 0.0
-
-    # 文件 MRR：第一个命中的 gold 文件的名次
-    gold_files = {p for p, _ in gold_set}
-    fmrr = 0.0
-    for rank, (p, _) in enumerate(topk, 1):
-        if p in gold_files:
-            fmrr = 1.0 / rank
-            break
 
     full = hits == m and m <= k
     recovered = {tuple(it) for it in topk if tuple(it) in gold_set}
     return {
         "recall": hits / m,
         "ndcg": ndcg,
-        "file_mrr": fmrr,
+        "file_mrr": file_mrr, "file_hit": file_hit,
         "full": 1.0 if full else 0.0,
         "hits": hits, "m": m, "target": used,
         "recovered": recovered, "missed": gold_set - recovered,
@@ -100,15 +125,25 @@ def aggregate(per_task):
     if not per_task:
         return {}
     vals = list(per_task.values())
-    return {
-        "n": len(vals),
-        "recall@10": statistics.mean(v["recall"] for v in vals),
-        "ndcg@10": statistics.mean(v["ndcg"] for v in vals),
-        "file_mrr": statistics.mean(v["file_mrr"] for v in vals),
-        "full@10": statistics.mean(v["full"] for v in vals),
-        "total_hits": sum(v["hits"] for v in vals),
-        "total_gold": sum(v["m"] for v in vals),
+    func_vals = [v for v in vals if v.get("recall") is not None]
+    file_vals = [v for v in vals if v.get("file_mrr") is not None]
+    out = {
+        "n_file_level": len(file_vals),
+        "file_mrr": (statistics.mean(v["file_mrr"] for v in file_vals)
+                     if file_vals else None),
+        "file_hit@10": (statistics.mean(v["file_hit"] for v in file_vals)
+                        if file_vals else None),
+        "n_function_level": len(func_vals),
     }
+    if func_vals:
+        out.update({
+            "recall@10": statistics.mean(v["recall"] for v in func_vals),
+            "ndcg@10": statistics.mean(v["ndcg"] for v in func_vals),
+            "full@10": statistics.mean(v["full"] for v in func_vals),
+            "total_hits": sum(v["hits"] for v in func_vals),
+            "total_gold": sum(v["m"] for v in func_vals),
+        })
+    return out
 
 
 def capability_boundary(per_task, xcheck=None):
@@ -181,16 +216,18 @@ def cost_record(gen_calls=0, embed_tokens=0, funcs_read=0, wall_s=0.0):
             "funcs_read": funcs_read, "wall_s": round(wall_s, 2)}
 
 
-def stratified(per_task, gold):
+def stratified(per_task, gold=None):
     """按 m 分层报告，回答「在什么问题类型下有价值」。
 
     注意：m 必须用**评测时实际使用的目标集**（per_task[iid]["m"]），
     不能用 gold[iid]["m"]——后者是 S1..S4 求和，会重复计数。
+    文件级题目（m=0、无 gold 函数）单列，不混入 m 分层。
     """
-    buckets = {"m=1": [], "m=2": [], "m>=3": []}
+    buckets = {"m=1": [], "m=2": [], "m>=3": [], "文件级(m=0)": []}
     for iid, v in per_task.items():
         m = v["m"]
-        key = "m=1" if m == 1 else ("m=2" if m == 2 else "m>=3")
+        key = ("文件级(m=0)" if not m else
+               "m=1" if m == 1 else ("m=2" if m == 2 else "m>=3"))
         buckets[key].append(v)
     return {k: aggregate({str(i): x for i, x in enumerate(v)}) | {"n": len(v)}
             for k, v in buckets.items() if v}
