@@ -1,0 +1,194 @@
+"""LLM 调用封装：单一模型、强制关推理、429 指数退避。
+
+配置来源
+--------
+`.env`（已 gitignore，不入库、不回显）。本模块**只读**该文件，不写、不打印凭据。
+项目只设一个生成式模型角色，不做多模型探测——换模型必须由用户明确裁定。
+
+关键事实（2026-11-08 实测，见设计文档 §17.17.11）
+----------------------------------------------
+1. `Qwen/Qwen3-8B` 默认开启推理；**`enable_thinking=false` 是唯一有效的关闭方式**。
+   `reasoning_effort=low` 在本服务完全无效。
+2. 免费额度 RPM 很低：连续无缓存的调用，第 3 次即返回 429
+   `{"code":50601,...,"RPM limit reached."}`。
+3. 正确应对是**指数退避**，不是固定 15 秒间隔——间隔是猜的，退避按实际拒绝响应走。
+   （早期版本设过固定 15s 间隔，那是错的。）
+4. embedding / reranker 走独立配额，不计入生成式 RPM。
+
+设计约束
+--------
+- 每次调用必须记 `prompt_tokens` / `completion_tokens` / `reasoning_tokens`，
+  供成本账本消费。不记就等于把开销藏起来。
+- `temperature=0`，`enable_thinking=False`，请求参数全部落进返回的 `usage`。
+- 失败重试有上限（默认 5 次），超过即抛出，**不允许静默返回空**——
+  否则「机制无效」与「接口失败」会混为一谈。
+
+用法
+----
+    from llm import call_json, call_text
+    obj, usage = call_json("只输出 JSON: {...}", max_tokens=300)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+ENV = ROOT / ".env"
+
+DEFAULT_MAX_RETRY = 5
+BASE_BACKOFF = 2.0
+MAX_BACKOFF = 60.0
+
+
+def _load_env(path: Path = ENV):
+    """读 .env（KEY=VALUE 每行）。不打印任何值。"""
+    out = {}
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+_ENV = _load_env()
+BASE_URL = _ENV.get("LLM_BASE_URL", "").rstrip("/")
+MODEL = _ENV.get("LLM_MODEL", "")
+API_PATH = _ENV.get("LLM_API_PATH", "/chat/completions")
+API_KEY = _ENV.get("LLM_API_KEY") or _ENV.get("OPENAI_API_KEY") or ""
+
+
+def available() -> bool:
+    return bool(BASE_URL and MODEL and API_KEY)
+
+
+def _post(payload, timeout=120):
+    url = BASE_URL + API_PATH
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {API_KEY}"},
+        method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _extract_json(s):
+    """从自由文本里取出第一个 JSON 对象。模型常带 ```json 围栏或前后废话。"""
+    if not s:
+        return None
+    s = s.strip()
+    # 去围栏
+    m = re.search(r"```(?:json)?\s*(.*?)```", s, re.S)
+    if m:
+        s = m.group(1).strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    # 找第一个 { 到最后一个 }
+    i, j = s.find("{"), s.rfind("}")
+    if i >= 0 and j > i:
+        try:
+            return json.loads(s[i:j + 1])
+        except Exception:
+            return None
+    return None
+
+
+def call_text(prompt, max_tokens=400, temperature=0.0,
+              max_retry=DEFAULT_MAX_RETRY, verbose=False):
+    """调一次生成式模型，返回 (文本, usage)。
+
+    429 用**指数退避**重试；其他错误不重试，直接抛。
+    """
+    if not available():
+        raise RuntimeError(
+            "LLM 未配置：.env 需含 LLM_BASE_URL / LLM_MODEL / LLM_API_KEY")
+
+    payload = {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "enable_thinking": False,      # 唯一有效的关推理开关
+    }
+
+    last_err = None
+    for attempt in range(max_retry):
+        try:
+            resp = _post(payload)
+            ch = (resp.get("choices") or [{}])[0]
+            msg = ch.get("message") or {}
+            text = msg.get("content") or ""
+            u = resp.get("usage") or {}
+            usage = {
+                "prompt_tokens": u.get("prompt_tokens", 0),
+                "completion_tokens": u.get("completion_tokens", 0),
+                "reasoning_tokens": (u.get("completion_tokens_details") or {}
+                                     ).get("reasoning_tokens", 0),
+                "model": MODEL,
+                "attempts": attempt + 1,
+            }
+            if not text.strip():
+                # 空响应不重试：模型确实没输出，重试也是空
+                raise RuntimeError(f"模型返回空内容: {json.dumps(resp)[:300]}")
+            return text, usage
+
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", "ignore")
+            except Exception:
+                pass
+            last_err = f"HTTP {e.code}: {body[:200]}"
+            is_rpm = (e.code == 429 or "50601" in body
+                      or "RPM" in body or "rate" in body.lower())
+            if is_rpm and attempt < max_retry - 1:
+                wait = min(MAX_BACKOFF, BASE_BACKOFF * (2 ** attempt))
+                if verbose:
+                    print(f"    [429 退避 {wait:.0f}s] {last_err[:80]}",
+                          file=sys.stderr, flush=True)
+                time.sleep(wait)
+                continue
+            raise RuntimeError(f"LLM 调用失败: {last_err}")
+
+        except urllib.error.URLError as e:
+            last_err = f"URLError: {e}"
+            if attempt < max_retry - 1:
+                wait = min(MAX_BACKOFF, BASE_BACKOFF * (2 ** attempt))
+                if verbose:
+                    print(f"    [网络退避 {wait:.0f}s] {last_err[:80]}",
+                          file=sys.stderr, flush=True)
+                time.sleep(wait)
+                continue
+            raise RuntimeError(f"LLM 调用失败: {last_err}")
+
+    raise RuntimeError(f"LLM 调用失败（重试耗尽）: {last_err}")
+
+
+def call_json(prompt, max_tokens=400, temperature=0.0,
+              max_retry=DEFAULT_MAX_RETRY, verbose=False):
+    """调模型并解析 JSON。解析失败返回 (None, usage)——**不抛异常**。
+
+    返回 None 是有意义的信号：机制可以据此退回基线行为，但必须把
+    「规划失败」计入统计，不能静默当作「机制无效」。
+    """
+    text, usage = call_text(prompt, max_tokens=max_tokens,
+                            temperature=temperature,
+                            max_retry=max_retry, verbose=verbose)
+    obj = _extract_json(text)
+    usage = dict(usage)
+    usage["parsed"] = obj is not None
+    return obj, usage

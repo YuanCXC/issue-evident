@@ -11,16 +11,21 @@
 --------
 S1 问题理解 / S2 检索 / S3 候选组织 / S4 源码检查 / S5 最终定位
 
-信息权限档位（A 层）
+信息权限档位（P 层）
 ------------------
 同一套评测协议下，**不同机制需要的访问权限不同**。把权限不同的结果直接排成
 一张表是不公平的：开放候选获取的机制能拿到池外函数，固定池机制不能。
 故每个机制必须声明所需档位（`tier`），runner 按档位校验，档位不同的分数
 不得直接比较。
 
-  A0 固定候选池   只能看 U_200；不能新增候选；不能读源码内容；单次决策
-  A1 开放候选获取 可访问修复前仓库索引；可产生池外候选；单次决策
-  A2 多阶段状态   在 A1 之上可跨阶段读源码、改候选/查询、多轮迭代
+  P0 固定候选池   只能看 U_200；不能新增候选；不能读源码内容；单次决策
+  P1 开放候选获取 可访问修复前仓库索引；可产生池外候选；可读源码；单次决策
+  P2 多阶段状态   在 P1 之上可跨阶段读源码、改候选/查询、多轮迭代
+
+**为什么用 P 而不是 A**：本项目已有「A0 原始规划 / A1 简单需求拆分 /
+A2 问题约束驱动」这一组算法层实验名（见 §17.16–§17.17）。权限档位若也称
+A0/A1/A2，两者会永久混淆。故权限档位一律用 **P**（Permission），
+机制名称、权限等级、复现忠实度三者分别记录、互不占用命名空间。
 
 复现忠实度（F 层）
 ----------------
@@ -46,12 +51,12 @@ STAGE_NAMES = {
 }
 
 TIER_NAMES = {
-    "A0": "固定候选池",
-    "A1": "开放候选获取",
-    "A2": "多阶段状态",
+    "P0": "固定候选池",
+    "P1": "开放候选获取",
+    "P2": "多阶段状态",
 }
 
-TIER_ORDER = {"A0": 0, "A1": 1, "A2": 2}
+TIER_ORDER = {"P0": 0, "P1": 1, "P2": 2}
 
 FIDELITY_NAMES = {
     "F1": "忠实复现",
@@ -87,7 +92,7 @@ class Mechanism:
     calls: str                  # "none" / "embedding" / "generative"
     spans: tuple = ()           # 跨越的阶段链；空则等于 (stage,)
     isolatable: bool = True     # 能否只替换一个阶段
-    tier: str = "A0"            # 所需信息权限档位 A0/A1/A2
+    tier: str = "P0"            # 所需信息权限档位 P0/P1/P2
     fidelity: str = "F2"        # 复现忠实度 F1/F2/F3
     kept: tuple = ()            # 保留了论文的哪些核心操作（必须是核心操作）
     dropped: tuple = ()         # 丢掉了哪些核心操作
@@ -155,7 +160,7 @@ def info_of(mid: str) -> dict:
     if mid in REGISTRY:
         return REGISTRY[mid]().info()
     sm = STAGE_MAP.get(mid, {})
-    tier = sm.get("tier", "A0")
+    tier = sm.get("tier", "P0")
     return {
         "mid": mid, "name": "", "paper": "",
         "stage": sm.get("stage", ""), "spans": list(sm.get("spans") or ()),
@@ -194,8 +199,8 @@ def comparable(a: str, b: str) -> bool:
 
     档位不同意味着信息权限不同，高分可能只是权限更大，不是机制更好。
     """
-    return STAGE_MAP.get(a, {}).get("tier", "A0") == \
-        STAGE_MAP.get(b, {}).get("tier", "A0")
+    return STAGE_MAP.get(a, {}).get("tier", "P0") == \
+        STAGE_MAP.get(b, {}).get("tier", "P0")
 
 
 # ---------------------------------------------------------------- 阶段跨度表
@@ -205,58 +210,68 @@ def comparable(a: str, b: str) -> bool:
 #
 # tier / fidelity 为**预注册**声明：跑实验前写下，事后不得改。
 # M3/M5 的 F2 判定依据：两者都只实现了论文的一部分核心操作（见 kept/dropped）。
+#
+# **P1 底座的数据限制（2026-11-09 实测，见 p1_access.py）**：
+#   有：全仓函数序、类—函数包含关系（parent_evidence_id）、文件级 import 边、
+#       真实函数体、签名、紧凑摘要（近似）
+#   无：**调用边**（库里没有任何 caller/callee 数据）、符号引用边、
+#       跨文件符号级解析（imports 只到 module 粒度）
+#   凡依赖「调用边」的核心操作，在 P1 下仍无法忠实复现，必须记入 dropped 并降级 F2。
 STAGE_MAP = {
     "M0": {"stage": "S3", "spans": ("S3",), "isolatable": True,
-           "tier": "A0", "fidelity": "F3",
+           "tier": "P0", "fidelity": "F3",
            "why": "框架基线，非论文"},
     # RepoNav：后检索接口，把 snippet 重组为以文件为中心的脚手架，不改分数
     # → 纯阶段③（候选组织），可单阶段消融
     "M3": {"stage": "S3", "spans": ("S3",), "isolatable": True,
-           "tier": "A0", "fidelity": "F2",
+           "tier": "P0", "fidelity": "F2",
            "kept": ("三块固定信息区域", "配额切分", "不改检索分数"),
            "dropped": ("智能体如何利用这些区域进行导航", "最终判断环节"),
            "why": "后检索接口，只改候选组织方式，不改检索分数"},
     # Rivet：Signal Grounding → Utility Linking → Budget Shaping
     # 创新在「沿关系扩证据」与「按 tier 分层裁剪」之间，即③→④
-    # **档位为 A1，但现有 M5 实现跑在 A0**：这是已知的权限不足，不是实现选择。
-    # 池内无函数体，`⟨full, signature, compact summary⟩` 表示阶梯物理上无法产出；
-    # 且池内无任何边数据，Utility Linking 无从进行。故 A0 版 M5 的读数
-    # **不能作为 Rivet 的否证**，只能作 A0 下界。
+    # **档位为 P1，但现有 M5 实现跑在 P0**：这是已知的权限不足，不是实现选择。
+    # P0 下无函数体、无边，表示阶梯与效用连接都无法进行，故 M5 的 P0 读数
+    # **不能作为 Rivet 的否证**，只能作 P0 下界。
+    # 即使升到 P1：`caller` 一路**仍缺数据**（库无调用边），故 Utility Linking
+    # 只能做到 import + 包含关系两路，Rivet 仍不能定级 F1。
     "M5": {"stage": "S3", "spans": ("S3", "S4"), "isolatable": False,
-           "tier": "A1", "tier_run": "A0", "fidelity": "F2",
+           "tier": "P1", "tier_run": "P0", "fidelity": "F2",
            "kept": ("固定预算裁剪", "按跨度分 tier"),
-           "dropped": ("Signal Grounding 的信号采集", "沿 import/caller 的效用连接",
-                       "⟨full, signature, compact summary⟩ 表示阶梯"),
+           "dropped": ("Signal Grounding 的信号采集",
+                       "沿 caller 的效用连接（库无调用边）",
+                       "⟨full, signature, compact summary⟩ 的论文原生实现"),
            "why": "效用连接（沿 import/caller 扩证据）本身跨越候选组织与源码检查"},
     # SpIDER：空间感知的稠密检索 → 阶段②
     "M2": {"stage": "S2", "spans": ("S2",), "isolatable": True,
-           "tier": "A1", "fidelity": "F2",
+           "tier": "P1", "fidelity": "F2",
            "kept": ("结构关系扩展",),
-           "dropped": ("稠密检索表示",),
+           "dropped": ("稠密检索表示", "沿 call 边的扩展顺序（库无调用边）"),
            "why": "只换检索表示与空间扩展，不改后续阶段"},
     # BLAgent：结构/行为双视角查询变换 → 影响①的问题表示并喂给②检索
     "M1": {"stage": "S1", "spans": ("S1", "S2"), "isolatable": False,
-           "tier": "A1", "fidelity": "F2",
+           "tier": "P1", "fidelity": "F2",
            "kept": ("双视角查询变换",),
            "dropped": ("path-augmented AST chunking", "两阶段有界重排"),
            "why": "双视角查询是问题理解产物，其价值只能经由检索阶段兑现，单独开关测不到"},
     # CuraLoc：单次规划联合选择「起始符号 + 代码关系 + 编辑假设」→ 确定性检索执行
     # 创新在①的编辑假设如何决定④的检查路径
-    # 档位 A1 而非 A2：档案 L98「**单次**规划决策……之后**确定性**检索执行」
+    # 档位 P1 而非 P2：档案 L98「**单次**规划决策……之后**确定性**检索执行」
     "M4": {"stage": "S4", "spans": ("S1", "S4"), "isolatable": False,
-           "tier": "A1", "fidelity": "F2",
+           "tier": "P1", "fidelity": "F2",
            "kept": ("单次规划联合决策", "确定性检索执行"),
-           "dropped": ("紧凑符号描述表示", "要走的代码关系（需边数据）"),
+           "dropped": ("紧凑符号描述表示（论文原生的三视角 S1 排序）",
+                       "要走的调用关系（库无调用边，只有包含与 import）"),
            "why": "编辑假设驱动检查规划，连接问题理解与源码检查，拆开即失去核心"},
     # SemNav：受限动作空间 + Compare 候选比较并重排，④→⑤
     "M6": {"stage": "S4", "spans": ("S4", "S5"), "isolatable": False,
-           "tier": "A2", "fidelity": "F2",
+           "tier": "P2", "fidelity": "F2",
            "kept": ("受限动作空间", "候选比较重排"),
            "dropped": (),
            "why": "证据驱动的候选更新与比较发生在检查与定位之间"},
     # SHERLOC：自判证据充分性 + 终止/收束，④→⑤
     "M7": {"stage": "S4", "spans": ("S4", "S5"), "isolatable": False,
-           "tier": "A2", "fidelity": "F2",
+           "tier": "P2", "fidelity": "F2",
            "kept": ("证据充分性自判", "终止决策"),
            "dropped": (),
            "why": "诊断充分性判断决定何时停止检查并提交定位，跨④⑤"},
