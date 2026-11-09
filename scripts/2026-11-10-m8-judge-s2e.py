@@ -446,8 +446,30 @@ class S2eArm(M8.M8Mechanism):
         return [(a, b) for a, b in ranked]
 
 
-def run_one(iid, gold_targets, force_gold=False, dry_mock=False):
-    """跑一题（A2 原样）。**回答率不达 100% 即 fail:incomplete，不进分母。**
+def run_one(iid, gold_targets, force_gold=False, dry_mock=False,
+            max_retry=1):
+    """跑一题，未达门槛时**整题重跑**，最多 max_retry 次。
+
+    为什么重试而不重跑全部 40 题：重试不改变已成功题的读数（那 32 题一模一样），
+    重跑会让它们换一批输出、AUC 变化，那样连「0.6353 是否稳定」都说不清。
+    代价是「这 5 题有额外尝试机会」，存在选择性，故打 retried 标记并出两套 AUC。
+    """
+    best = None
+    for attempt in range(1, max(1, max_retry) + 1):
+        rec, rows = run_one_once(iid, gold_targets, force_gold, dry_mock)
+        rec["n_retry"] = attempt - 1
+        rec["retried"] = attempt > 1
+        rec["n_attempts"] = attempt
+        best = (rec, rows)
+        if rec.get("effective"):
+            return rec, rows
+    rec, rows = best
+    rec["retried"] = rec.get("n_retry", 0) > 0
+    return rec, rows
+
+
+def run_one_once(iid, gold_targets, force_gold=False, dry_mock=False):
+    """单次执行。不满门槛即 fail:incomplete，不进分母，不补答。
 
     期望对数 = 实际读入的函数数 x 实际使用的约束数，全部从臂自己产出里取，
     不再有「构造的 force 列表」与「提示词 K x N」不一致的可能。
@@ -692,6 +714,16 @@ def aggregate(records, rows, outdir, args):
                     [r["verified_resp"] for r in rows_norep if not r["is_gold"]])
     ci_norep, _nv, _ns = cluster_bootstrap_ci(rows_norep, "verified_resp")
     n_repaired = sum(1 for r in records if r.get("json_repaired"))
+
+    # ---- 含重试题 / 不含重试题 两套（Lead 2026-11-10 规定）----
+    # 重试题经过额外尝试机会，存在选择性；差异 >0.02 时以「不含重试题」为准。
+    _retried = {rec["iid"] for rec in records if rec.get("retried")}
+    rows_noret = [r for r in rows if r["iid"] not in _retried]
+    a_v_noret = auc([r["verified_resp"] for r in rows_noret if r["is_gold"]],
+                    [r["verified_resp"] for r in rows_noret if not r["is_gold"]])
+    ci_noret, _nv2, _ = cluster_bootstrap_ci(rows_noret, "verified_resp")
+    retry_delta = (abs(a_v - a_v_noret)
+                   if (a_v is not None and a_v_noret is not None) else None)
     verdict, vtext = decide(a_v, ci_cl, n_eff)
     if BIAS.get("evaluated") and not BIAS.get("ok"):
         verdict = "BIAS_FAILED"
@@ -733,10 +765,28 @@ def aggregate(records, rows, outdir, args):
                                if records else None),
         "repair_kinds": sorted({k for r in records
                                 for k in (r.get("json_repair_kinds") or [])}),
+        # Lead 2026-11-10：unescaped_quotes 修的是「模型对了、JSON 语法错了」，
+        # 与结构修复（comma_quote 等）语义信心等级不同，**必须单列，不许合并统计**
+        "n_unescaped_quotes": sum(
+            1 for r in records if "unescaped_quotes" in (r.get("json_repair_kinds") or [])),
+        "n_structural_repair": sum(
+            1 for r in records if any(k != "unescaped_quotes"
+                                      for k in (r.get("json_repair_kinds") or []))),
+        "n_retried_tasks": sum(1 for r in records if r.get("retried")),
+        "retried_iids": [r["iid"] for r in records if r.get("retried")],
         "auc_verified": round(a_v, 4) if a_v is not None else None,
         # 只算未启用修复的题（**两者冲突时以这套为准**）
         "auc_verified_unrepaired_only": (round(a_v_norep, 4)
                                          if a_v_norep is not None else None),
+        # 含/不含重试题（差异 >0.02 时以「不含重试题」为准）
+        "auc_verified_excluding_retried": (round(a_v_noret, 4)
+                                           if a_v_noret is not None else None),
+        "auc_ci_excluding_retried": ([round(x, 4) for x in ci_noret]
+                                     if ci_noret else None),
+        "n_excluding_retried_pos": len([r for r in rows_noret if r["is_gold"]]),
+        "n_excluding_retried_neg": len([r for r in rows_noret if not r["is_gold"]]),
+        "retry_auc_delta": round(retry_delta, 4) if retry_delta is not None else None,
+        "retry_delta_exceeds_002": (retry_delta is not None and retry_delta > 0.02),
         "auc_ci_cluster_unrepaired_only": ([round(x, 4) for x in ci_norep]
                                            if ci_norep else None),
         "n_pos_unrepaired_only": len([r for r in rows_norep if r["is_gold"]]),
@@ -786,6 +836,10 @@ def aggregate(records, rows, outdir, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=40)
+    ap.add_argument("--max-retry", type=int, default=1,
+                    help="未达门槛时整题重跑次数（不补答）。重试题会打 retried 标记")
+    ap.add_argument("--only-iids", default=None,
+                    help="逗号分隔，只跑这些题（用于重试已知失败题）")
     ap.add_argument("--force-gold", action="store_true",
                     help="把 gold 塞进候选池让它有机会被读（这是**上界口径**，"
                          "不改任何选读逻辑，只让 gold 进入候选池）")
@@ -809,6 +863,10 @@ def main():
 
     gold = E.load_gold(P0.lite_ids())
     iids, _ = sample_iids(gold, args.n)
+    if args.only_iids:
+        want = [s.strip() for s in args.only_iids.split(",") if s.strip()]
+        iids = [i for i in iids if i in want]
+        print("  --only-iids：限定 %d 题" % len(iids))
 
     print("=" * 80)
     print("S2e judge 判别力（%s）"
@@ -849,7 +907,8 @@ def main():
               if isinstance(t, (list, tuple)) and len(t) >= 2}
         try:
             rec, rws = run_one(iid, gs, force_gold=args.force_gold,
-                               dry_mock=args.dry_mock)
+                               dry_mock=args.dry_mock,
+                               max_retry=args.max_retry)
         except Exception as ex:
             tb = traceback.format_exc()
             origin = ("llm" if ("llm.py" in tb or "call_json" in tb)
@@ -911,6 +970,10 @@ def main():
     print("%-42s %s" % ("截断疑似(out_tok>=1950)", summary["truncation_suspect"]))
     print("%-42s %s" % ("AUC(verified) 全量", summary["auc_verified"]))
     print("%-42s %s" % ("AUC(verified) 只算未修复", summary["auc_verified_unrepaired_only"]))
+    print("%-42s %s" % ("AUC(verified) 不含重试题", summary["auc_verified_excluding_retried"]))
+    print("%-42s %s" % ("重试导致 AUC 差(>0.02 则以不含为准)", summary["retry_auc_delta"]))
+    print("%-42s %s" % ("unescaped_quotes / 结构修复",
+                        (summary["n_unescaped_quotes"], summary["n_structural_repair"])))
     print("%-42s %s" % ("CI cluster", summary["auc_ci_cluster"]))
     print("%-42s %s" % ("n_pos / n_neg", (summary["n_pos"], summary["n_neg"])))
     print("%-42s %s" % ("BM25 头名命中 gold",

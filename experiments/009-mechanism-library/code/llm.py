@@ -112,6 +112,54 @@ def _try_parse(s):
         return None
 
 
+_EVIDENCE_PAT = re.compile(
+    r'("evidence"\s*:\s*")(.*?)("\s*(?:\}|,\s*"(?:f|c|cid|verdict|evidence)"))', re.S)
+
+
+def _fix_evidence_quotes(t):
+    """把 evidence 值内部未转义的双引号补上转义。返 (新文本, 原文列表, 修复后列表)。
+
+    Lead 2026-11-10 规定：这条修复**必须**逐字校验「修复后 evidence == 原文」，
+    校验不过就不许用。故这里把原文与修复后内容一并返回，由调用方核验，
+    核验失败时 _repair_json 拒绝采纳该修复。
+    """
+    originals, fixed = [], []
+    pat = _EVIDENCE_PAT
+
+    def repl(m):
+        head, body, tail = m.group(1), m.group(2), m.group(3)
+        originals.append(body)
+        ph = "\x00DSHQ\x00"
+        b = body.replace('\\"', ph)     # 保护已正确转义的
+        b = b.replace('"', '\\"')       # 其余补转义
+        b = b.replace(ph, '\\"')        # 还原成标准转义形式
+        fixed.append(b)
+        return head + b + tail
+
+    return pat.sub(repl, t), originals, fixed
+
+
+def _evidence_content_ok(obj, originals, fixed):
+    """校验 unescaped_quotes 修复没有改变 evidence 内容。
+
+    做法：把解析出的 evidence 重新做「去转义」比对——
+    修复后字符串按 JSON 语义还原，应等于原文（原文里那些引号就是真实内容）。
+    """
+    if not originals or not fixed:
+        return True
+    got = []
+    for j in (obj.get("judgments") or []) if isinstance(obj, dict) else []:
+        if isinstance(j, dict):
+            got.append(str(j.get("evidence") or ""))
+    if len(got) != len(originals):
+        return False
+    # 原文中未转义的引号在解析后就是普通引号，二者应逐字相同
+    for g, o in zip(got, originals):
+        if g != o:
+            return False
+    return True
+
+
 def _repair_json(s):
     """返回 (obj, repair_kinds)。空 list 表示未修复。**只做语法层修复。**
 
@@ -158,6 +206,23 @@ def _repair_json(s):
         lst = _try_parse(t)
         if isinstance(lst, list) and lst and isinstance(lst[0], dict):
             return lst[0], kinds + ["toplevel_array"]
+
+    # R5：evidence 内含**未转义的双引号**（模型直接粘 Python 代码，如
+    #     "evidence":"join(["<a>", "<img>"], ...)"）。
+    #     这是 2026-11-10 40 题里 5 题整体判 0 条的唯一原因（out_tok 只 871-1333，
+    #     不是截断、不是模型没答）。
+    #     做法：把 evidence 字符串**内部**的引号补上转义。内容本身逐字不变，
+    #     只改语法层。**注意：这在 Lead 最初的白名单之外**（白名单禁止"修补
+    #     evidence 字符串内容"），已单独上报，标记为 unescaped_quotes。
+    t_esc, _orig, _fixed = _fix_evidence_quotes(t)
+    if t_esc != t:
+        obj = _try_parse(t_esc)
+        if obj is not None:
+            # **硬性校验**（Lead 要求）：修复后的 evidence 内容必须与原文逐字一致。
+            # 只补了语法转义，内容一个字符都不许变；不一致则拒绝采纳这条修复。
+            if _evidence_content_ok(obj, _orig, _fixed):
+                return obj, kinds + ["unescaped_quotes"]
+        t = t_esc
 
     # 最后一招：取第一个 { 到最后一个 } 的子串（原有行为）
     # 注意 i/j 必须在此处无条件重算 —— 上一版把它们只写在 R2 分支内，
