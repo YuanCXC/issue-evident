@@ -283,8 +283,28 @@ def make_mock_caller(gold_targets):
 
 
 # ---------------------------------------------------------------- 单题
+def classify_exc(ex):
+    """区分「调用失败」与「我自己的代码 bug」。**不许混为一谈**。
+
+    Lead 要求：`llm.call_json` 抛异常 = 调用失败（fail:exc），不计入机制问题。
+    但我自己的代码 bug 也抛异常——若一律记成 fail:exc，就会把实现缺陷
+    伪装成「API 不稳」。故按 traceback 里是否出现 llm 模块来判定：
+      llm 出现  -> "llm"      （调用失败，可能是 429/超时/JSON 解析）
+      未出现    -> "internal" （机制/脚本自身 bug，必须单独看，不能归咎 API）
+    """
+    tb = traceback.format_exc()
+    if "llm.py" in tb or "call_json" in tb:
+        return "llm", tb[-1200:]
+    return "internal", tb[-1200:]
+
+
 def run_one(iid, dry_mock=False, gold_targets=None):
-    """跑一题（A2 臂）。返回 (record, rows)。rows 供聚合算 AUC。"""
+    """跑一题（A2 臂）。返回 (record, rows)。
+
+    rows 只对**有效题**（plan_ok 且 judge_ok 且 n_judged>0）产出——
+    Lead 要求三种失败不进 AUC 分母，故在这里就把分母隔离干净，
+    而不是到聚合阶段再过滤（后者容易漏）。
+    """
     t0 = time.time()
     terms, text = P0.issue_terms(iid)
     w = P1.P1World(iid)
@@ -301,7 +321,33 @@ def run_one(iid, dry_mock=False, gold_targets=None):
     finally:
         w.close()
 
-    rows = []
+    # ---- 规划失败必须先返回（Lead 2026-11-10 抓到的分类错误）----
+    # run_world 在规划失败时提前 return，last_state 保持 None。若不在这里拦住，
+    # 下面就 `for key, fs in st.funcs.items()` -> AttributeError -> classify_exc
+    # 判成 internal，于是「模型没吐出可解析 JSON」被记成「我的代码 bug」。
+    # 而这恰恰是 8B 上最可能发生的真实失效模式，必须记 fail:plan。
+    if st is None:
+        return {
+            "iid": iid,
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "wall_s": round(time.time() - t0, 2),
+            "plan_ok": False,
+            "judge_ok": False,
+            "plan_note": "last_state is None：规划阶段未产出可解析结果，run_world 提前返回",
+            "n_constraints": 0,
+            "n_anchor_rejected": len(getattr(m, "last_anchor_rejected", None) or []),
+            "anchor_rejected": [str(a) for a in (getattr(m, "last_anchor_rejected",
+                                                  None) or [])][:20],
+            "n_read": 0, "n_judged": 0,
+            "gen_calls": int(getattr(m, "gen_calls", 0)),
+            "tokens": {"prompt": getattr(led, "gen_prompt_tokens", 0),
+                       "output": getattr(led, "gen_output_tokens", 0)},
+            "cid_with_link": [], "h1": {}, "funcs": [],
+            "status": "fail:plan",
+            "effective": False,
+        }, []
+
+    pending_rows = []      # 先攒着；只有本题「有效」才放进分母
     funcs = []
     n_read = n_judged = 0
     for key, fs in st.funcs.items():
@@ -332,9 +378,9 @@ def run_one(iid, dry_mock=False, gold_targets=None):
                       "claimed_resp": claimed_resp,
                       "verified_resp": verified_resp})
         if fs.judged:
-            rows.append({"iid": iid, "is_gold": is_gold,
-                         "claimed_resp": 1.0 if claimed_resp else 0.0,
-                         "verified_resp": 1.0 if verified_resp else 0.0})
+            pending_rows.append({"iid": iid, "is_gold": is_gold,
+                                 "claimed_resp": 1.0 if claimed_resp else 0.0,
+                                 "verified_resp": 1.0 if verified_resp else 0.0})
 
     links = set()
     for key, fs in st.funcs.items():
@@ -349,7 +395,13 @@ def run_one(iid, dry_mock=False, gold_targets=None):
         "plan_ok": bool(getattr(m, "last_plan_ok", True)),
         "judge_ok": bool(getattr(m, "last_judge_ok", True)),
         "n_constraints": len(getattr(st, "cons", {}) or {}),
-        "n_anchor_rejected": int(getattr(m, "n_anchor_rejected", 0) or 0),
+        # Lead 2026-11-10 抓到的失效字段：M8 上没有 n_anchor_rejected，
+        # getattr 静默返回 0，于是「锚点被拒」这一栏永远是假 0。
+        # 真实属性是 last_anchor_rejected（列表）。这个数决定「提示词是否让模型臆造锚点」。
+        "n_anchor_rejected": len(getattr(m, "last_anchor_rejected", None) or []),
+        "anchor_rejected": [
+            (a if isinstance(a, str) else str(a))
+            for a in (getattr(m, "last_anchor_rejected", None) or [])][:20],
         "n_read": n_read,
         "n_judged": n_judged,
         "gen_calls": int(getattr(m, "gen_calls", 0)),
@@ -362,7 +414,24 @@ def run_one(iid, dry_mock=False, gold_targets=None):
         "funcs": funcs,
         "status": "ok",
     }
-    return rec, rows
+
+    # ---- 严格分母隔离（Lead 2026-11-10 要求）----
+    # 只有 plan_ok 且 judge_ok 且 n_judged>0 才进 AUC 分母。
+    # 三类失败各自留痕，绝不混进同一分母：
+    #   fail:exc:llm   调用失败（llm.call_json 抛错：429/超时/JSON）
+    #   fail:exc:internal  我自己的 bug（**不可归咎于 API**）
+    #   fail:plan / fail:judge  机制失败（调用成功但机制没产出）
+    if not rec["plan_ok"]:
+        rec["status"] = "fail:plan"
+    elif not rec["judge_ok"]:
+        rec["status"] = "fail:judge"
+    elif rec["n_judged"] <= 0:
+        rec["status"] = "fail:judge"
+        rec["judge_note"] = "n_judged==0（调用成功但没有任何已判函数）"
+
+    eff = rec["status"] == "ok"
+    rec["effective"] = eff
+    return rec, (pending_rows if eff else [])
 
 
 # ---------------------------------------------------------------- 聚合
@@ -379,7 +448,9 @@ def aggregate(records, rows, gold, sample, outdir):
     ci_cl, n_valid, n_skip = cluster_bootstrap_ci(rows)
 
     # 可判分子集（§8.1）：cid_with_link 非空的题
-    judgeable = {r["iid"] for r in records if r.get("cid_with_link")}
+    # 可判分子集：既要有 link（§8.1），又必须本身是有效题
+    judgeable = {r["iid"] for r in records
+                 if r.get("cid_with_link") and r.get("effective")}
     rows_j = [r for r in rows if r["iid"] in judgeable]
     pos_j = [r["verified_resp"] for r in rows_j if r["is_gold"]]
     neg_j = [r["verified_resp"] for r in rows_j if not r["is_gold"]]
@@ -387,7 +458,7 @@ def aggregate(records, rows, gold, sample, outdir):
     ci_hj = hanley_mcneil_ci(pos_j, neg_j)[1]
     ci_cj, n_valid_j, _ = cluster_bootstrap_ci(rows_j)
 
-    h1s = [r.get("h1") or {} for r in records if r.get("status") == "ok"]
+    h1s = [r.get("h1") or {} for r in records if r.get("effective")]
     def h1mean(k):
         vs = [h.get(k) for h in h1s if isinstance(h.get(k), (int, float))]
         return round(sum(vs) / len(vs), 4) if vs else None
@@ -427,16 +498,32 @@ def aggregate(records, rows, gold, sample, outdir):
                                       if n_judged else None),
         "n_judged_total": n_judged,
         "n_read_total": sum(r.get("n_read", 0) for r in records),
-        # ---- 失败率 ----
-        "plan_fail_rate": (round(sum(1 for r in records
-                                    if r["status"] == "fail:plan") / n_task, 4)
+        # ---- 失败率（三者严格分开，Lead 2026-11-10 要求）----
+        # 分母是本次跑过的题数 n_task。
+        #   llm_fail_rate        调用失败（llm 抛错：429/超时/JSON），可重试
+        #   mechanism_fail_rate  调用成功但机制没产出（plan/judge/n_judged 为空）
+        #   internal_fail_rate   我自己的 bug —— **不可归咎于 API**，必须单列
+        "effective_n": sum(1 for r in records if r.get("effective")),
+        "llm_fail_rate": (round(sum(1 for r in records
+                                  if r["status"] == "fail:exc"
+                                  and r.get("exc_origin") == "llm") / n_task, 4)
                            if n_task else None),
-        "judge_fail_rate": (round(sum(1 for r in records
-                                     if r["status"] == "fail:judge") / n_task, 4)
-                            if n_task else None),
-        "exc_rate": (round(sum(1 for r in records
-                              if r["status"] == "fail:exc") / n_task, 4)
-                     if n_task else None),
+        "internal_fail_rate": (round(sum(1 for r in records
+                                       if r["status"] == "fail:exc"
+                                       and r.get("exc_origin") == "internal")
+                                      / n_task, 4) if n_task else None),
+        "mechanism_fail_rate": (round(sum(1 for r in records
+                                         if r["status"] in ("fail:plan",
+                                                           "fail:judge"))
+                                        / n_task, 4) if n_task else None),
+        "plan_fail_n": sum(1 for r in records if r["status"] == "fail:plan"),
+        "judge_fail_n": sum(1 for r in records if r["status"] == "fail:judge"),
+        "llm_fail_n": sum(1 for r in records
+                          if r["status"] == "fail:exc"
+                          and r.get("exc_origin") == "llm"),
+        "internal_fail_n": sum(1 for r in records
+                               if r["status"] == "fail:exc"
+                               and r.get("exc_origin") == "internal"),
         # ---- H1 ----
         "h1_verbatim_rate": h1mean("verbatim_rate"),
         "h1_verbatim_and_relevant_rate": h1mean("verbatim_and_relevant_rate"),
@@ -476,12 +563,25 @@ def main():
                     help="用假 caller，不调 API（自测）")
     ap.add_argument("--resume", dest="resume", action="store_true", default=True)
     ap.add_argument("--no-resume", dest="resume", action="store_false")
+    ap.add_argument("--sleep-between", type=float, default=25.0,
+                    help="每题之间主动 sleep 秒数。**不要依赖 429 退避**："
+                         "退避会先浪费 60s 再重试，而那段额度已经烧掉。"
+                         "实测 TPM 约 3-6k token/min，单题约 6.3k token，"
+                         "故默认 25s 让请求摊平，避免触发退避。")
+    ap.add_argument("--max-tasks", type=int, default=None,
+                    help="跑够 n 题就正常退出 rc=0（分批用的正常结束，不是错误）")
+    ap.add_argument("--max-wall", type=float, default=None,
+                    help="超过时限就正常退出 rc=0（分批用的正常结束，不是错误）")
+    ap.add_argument("--tag", default="s2",
+                    help="批次标签，产物目录 <ts>-S2-responsible-<tag>，"
+                         "用于区分重启批次而不互相覆盖")
     ap.add_argument("--outdir", default=None)
     args = ap.parse_args()
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / ("runs/009-mechanism-library/%s-S2-responsible" % ts))
+        ROOT / ("runs/009-mechanism-library/%s-S2-responsible-%s"
+                % (ts, args.tag)))
     outdir.mkdir(parents=True, exist_ok=True)
 
     gold = E.load_gold(P0.lite_ids())
@@ -493,6 +593,7 @@ def main():
                                                 if args.dry_mock else "真模型"))
     print("  seed=%d  n_target=%d  min_per_repo=%d  本次跑 %d 题"
           % (SEED, N_TARGET, MIN_PER_REPO, len(iids)))
+    print("  批次标签 %s" % args.tag)
     print("  输出目录 %s" % outdir)
     print("=" * 78)
 
@@ -518,6 +619,16 @@ def main():
     n_new = 0
 
     for idx, iid in enumerate(iids, 1):
+        # 分批是**正常结束**，不是被打断：靠 tasks.jsonl 的 effective/status 续跑，
+        # 与异常中断在文件里长得一样。
+        if args.max_tasks is not None and n_new >= args.max_tasks:
+            print("  [分批] 已达 --max-tasks %d，正常退出（rc=0），可 --resume 续跑"
+                  % args.max_tasks)
+            break
+        if args.max_wall is not None and (time.time() - t_start) >= args.max_wall:
+            print("  [分批] 已达 --max-wall %.0fs，正常退出（rc=0），可 --resume 续跑"
+                  % args.max_wall)
+            break
         if iid in done:
             rec = done[iid]
             records.append(rec)
@@ -529,16 +640,16 @@ def main():
             rec, rws = run_one(iid, dry_mock=args.dry_mock,
                                gold_targets=gold_set)
         except Exception as ex:
+            origin, tb = classify_exc(ex)
             rec = {"iid": iid, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                   "wall_s": 0, "status": "fail:exc",
+                   "wall_s": 0,
+                   "status": "fail:exc",
+                   "exc_origin": origin,
+                   "effective": False,
                    "exc": "%s: %s" % (type(ex).__name__, ex),
-                   "trace": traceback.format_exc()[-800:]}
+                   "trace": tb}
             rws = []
-            print("  [FAIL:exc] %s -> %s" % (iid, ex))
-        if rec.get("status") == "ok" and not rec.get("plan_ok", True):
-            rec["status"] = "fail:plan"
-        elif rec.get("status") == "ok" and not rec.get("judge_ok", True):
-            rec["status"] = "fail:judge"
+            print("  [FAIL:exc:%s] %s -> %s" % (origin, iid, ex))
 
         with tasks_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -548,6 +659,9 @@ def main():
         rows.extend(rws)
         n_new += 1
         cum_tokens += sum((rec.get("tokens") or {}).values())
+
+        if args.sleep_between and n_new > 0 and idx < len(iids):
+            time.sleep(args.sleep_between)
 
         if idx % 10 == 0 or idx == len(iids):
             el = time.time() - t_start
@@ -560,6 +674,11 @@ def main():
     if done:
         rows = []
         for rec in records:
+            # Lead 2026-11-10 抓到的漏洞：重建 rows 时只看 claims 有没有，
+            # 没有复用 effective 判定。重启后 fail:judge 的题只要带 claims 就会
+            # 重新混进 AUC 分母——精心做的分母隔离在 resume 路径上被绕过。
+            if not rec.get("effective"):
+                continue
             for f in rec.get("funcs") or []:
                 if not f.get("claims"):
                     continue
@@ -586,12 +705,42 @@ def main():
     print("%-34s %s" % ("n_pos / n_neg", (summary["n_pos"], summary["n_neg"])))
     print("%-34s %s" % ("responsible 产出率",
                         summary["responsible_rate_verified"]))
-    print("%-34s %s" % ("失败率 plan/judge/exc",
-                        (summary["plan_fail_rate"], summary["judge_fail_rate"],
-                         summary["exc_rate"])))
+    print("%-34s %s" % ("effective_n / 本次题数",
+                        (summary["effective_n"], summary["n_tasks_done"])))
+    print("%-34s %s" % ("llm / mechanism / internal 失败率",
+                        (summary["llm_fail_rate"],
+                         summary["mechanism_fail_rate"],
+                         summary["internal_fail_rate"])))
+    print("%-34s %s" % ("plan_fail_n / judge_fail_n",
+                        (summary["plan_fail_n"], summary["judge_fail_n"])))
     print("%-34s %s" % ("可判分子集 AUC / n_pos",
                         (summary["judgeable_auc_verified_resp"],
                          summary["judgeable_n_pos"])))
+    # 单题 smoke：把第 1 题的关键形态打出来，便于烧 200 次调用前先看提示词是否合理
+    if args.n <= 3 and records:
+        r0 = records[0]
+        print()
+        print("--- 第 1 题形态（提示词是否在真模型上产出合理）---")
+        print("  iid            %s" % r0.get("iid"))
+        print("  n_constraints  %s   (锚点被拒 %s 条)"
+              % (r0.get("n_constraints"), r0.get("n_anchor_rejected")))
+        print("  n_read / n_judged  %s / %s"
+              % (r0.get("n_read"), r0.get("n_judged")))
+        print("  gen_calls      %s   tokens %s"
+              % (r0.get("gen_calls"), r0.get("tokens")))
+        print("  wall_s         %s" % r0.get("wall_s"))
+        n_resp = sum(1 for f in (r0.get("funcs") or []) if f.get("claimed_resp"))
+        n_resp_v = sum(1 for f in (r0.get("funcs") or []) if f.get("verified_resp"))
+        n_nr = sum(1 for f in (r0.get("funcs") or []) if f.get("claims")
+                   and any(c["verdict"] == "not_responsible" for c in f["claims"]))
+        print("  responsible    声明 %d 条 / 过闸 %d 条" % (n_resp, n_resp_v))
+        print("  not_responsible 涉及 %d 个函数" % n_nr)
+        if n_resp == 0 and n_nr == 0:
+            print("  [警告] responsible 与 not_responsible 都为 0：模型可能没按格式作答")
+        for f in (r0.get("funcs") or [])[:3]:
+            print("    %s.%s -> %s" % (f["path"].split("/")[-1], f["qname"],
+                                       [(c["cid"], c["verdict"], c["verified"])
+                                        for c in f.get("claims", [])]))
     print()
     print("产物 %s" % outdir)
     return 0

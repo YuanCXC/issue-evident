@@ -46,6 +46,24 @@ DEFAULT_MAX_RETRY = 5
 BASE_BACKOFF = 2.0
 MAX_BACKOFF = 60.0
 
+# ---------------------------------------------------------------- TPM 退避
+# 2026-11-10 实测（Lead 逐项探测，已授权本轮修改）：
+#   限流分两类，恢复时间差一个量级，**必须分开退避**：
+#     50601 / RPM  每秒请求数超限，恢复快（秒级）-> 保留 2s 基数
+#     50602 / TPM  每分钟 token 数超限，必须等滑动窗口滚过去（60s 级）
+# 实测：背靠背连发 12 次 3400 token 请求，成功 1 次、失败 11 次；
+#       滚动 60s 窗口内成功 token 峰值 3407；小请求能跑到 5797 token/min。
+#       即额度量级 3-6k token/min，**一次 call1 就能吃满一分钟**。
+# 原配置（基数 2s、重试 5 次、总退避 30s）短于 60s 窗口，必然重试失败。
+TPM_MAX_RETRY = 6
+TPM_BASE_BACKOFF = 20.0
+TPM_MAX_BACKOFF = 120.0
+"""TPM 退避：20+40+80+120+120 ≈ 380s 上限，覆盖 60s 窗口且不无限等待。
+
+为什么不是「一律加长」：RPM 类限流秒级就恢复，用 20s 基数纯属浪费额度。
+两类分开，各按各自的恢复时间退避。
+"""
+
 
 def _load_env(path: Path = ENV):
     """读 .env（KEY=VALUE 每行）。不打印任何值。"""
@@ -153,12 +171,27 @@ def call_text(prompt, max_tokens=400, temperature=0.0,
             except Exception:
                 pass
             last_err = f"HTTP {e.code}: {body[:200]}"
-            is_rpm = (e.code == 429 or "50601" in body
-                      or "RPM" in body or "rate" in body.lower())
+            # 两类限流分开识别（2026-11-10 实测，见文件头 TPM 退避注释）
+            is_tpm = ("50602" in body or "TPM" in body)
+            is_rpm = (not is_tpm) and (
+                e.code == 429 or "50601" in body
+                or "RPM" in body or "rate" in body.lower())
+            if is_tpm:
+                # TPM 必须等滑动窗口滚过去，基数 20s；重试上限单列
+                limit = max(max_retry, TPM_MAX_RETRY)
+                if attempt < limit - 1:
+                    wait = min(TPM_MAX_BACKOFF,
+                               TPM_BASE_BACKOFF * (2 ** attempt))
+                    if verbose:
+                        print(f"    [TPM 退避 {wait:.0f}s] {last_err[:80]}",
+                              file=sys.stderr, flush=True)
+                    time.sleep(wait)
+                    continue
+                raise RuntimeError(f"LLM 调用失败（TPM 退避耗尽）: {last_err}")
             if is_rpm and attempt < max_retry - 1:
                 wait = min(MAX_BACKOFF, BASE_BACKOFF * (2 ** attempt))
                 if verbose:
-                    print(f"    [429 退避 {wait:.0f}s] {last_err[:80]}",
+                    print(f"    [RPM 退避 {wait:.0f}s] {last_err[:80]}",
                           file=sys.stderr, flush=True)
                 time.sleep(wait)
                 continue
