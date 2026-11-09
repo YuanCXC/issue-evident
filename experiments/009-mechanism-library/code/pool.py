@@ -205,13 +205,20 @@ class Pool:
         self._con.close()
 
 
+_ISSUE_CACHE: dict = {}
+
+
 def issue_terms(iid: str, test_jsonl: Path | None = None):
-    """取 issue 正文并分词（与既有口径一致）。"""
+    """取 issue 正文并分词（与既有口径一致）。按 iid 缓存，避免每题重读 2294 行。"""
+    if iid in _ISSUE_CACHE:
+        return _ISSUE_CACHE[iid]
     p = test_jsonl or (ROOT / "data/原始数据/SWE-bench/jsonl/test.jsonl")
     with p.open(encoding="utf-8") as f:
         for line in f:
             d = json.loads(line)
             if d["instance_id"] == iid:
                 text = d.get("problem_statement") or ""
-                return tokenize_text(text), text
+                val = (tokenize_text(text), text)
+                _ISSUE_CACHE[iid] = val
+                return val
     raise KeyError(iid)

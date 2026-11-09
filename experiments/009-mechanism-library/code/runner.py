@@ -22,8 +22,24 @@ sys.stdout.reconfigure(encoding="utf-8")
 import evaluate as E
 import pool as P
 
+try:
+    import pool_cache as PC
+    _HAS_CACHE = PC.has_cache()
+except Exception:
+    PC, _HAS_CACHE = None, False
+
 ROOT = Path(__file__).resolve().parents[3]
 POOL_TOP = 200
+
+
+def _load_pool(iid):
+    """优先用池缓存（建池与本机制无关，可跨机制复用）。"""
+    if _HAS_CACHE:
+        return PC.CachedPool(iid), None
+    p = P.Pool(iid)
+    terms, _ = P.issue_terms(iid)
+    p.build(terms)
+    return p, terms
 
 
 def run_mech(mech_factory, iids, gold, verbose=True, **kw):
@@ -33,9 +49,11 @@ def run_mech(mech_factory, iids, gold, verbose=True, **kw):
         if iid not in gold:
             continue
         try:
-            p = P.Pool(iid)
-            terms, text = P.issue_terms(iid)
-            p.build(terms)
+            p, terms = _load_pool(iid)
+            if terms is None:
+                terms, text = P.issue_terms(iid)
+            else:
+                _, text = P.issue_terms(iid)
             cand = p.pool(POOL_TOP)
             pred = mech_factory().run(p=cand, q_terms=terms, text=text,
                                       budget=10, **kw)
@@ -45,8 +63,8 @@ def run_mech(mech_factory, iids, gold, verbose=True, **kw):
             errs[iid] = f"{type(e).__name__}: {e}"
             if verbose:
                 print(f"  ! {iid}: {errs[iid]}")
-        if verbose and n % 10 == 0:
-            print(f"  ... {n}/{len(iids)}  {time.time()-t0:.1f}s")
+        if verbose and n % 25 == 0:
+            print(f"  ... {n}/{len(iids)}  {time.time()-t0:.1f}s", flush=True)
     costs.append(E.cost_record(wall_s=time.time() - t0))
     return per_task, costs, errs
 
