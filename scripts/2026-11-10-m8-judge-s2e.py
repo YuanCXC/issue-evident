@@ -772,6 +772,19 @@ def aggregate(records, rows, outdir, args):
         "n_structural_repair": sum(
             1 for r in records if any(k != "unescaped_quotes"
                                       for k in (r.get("json_repair_kinds") or []))),
+        # 按种类分列（Lead 要求：一个都不能合并）
+        "repair_counts_by_kind": {
+            k: sum(1 for r in records
+                   if k in (r.get("json_repair_kinds") or []))
+            for k in ("comma_quote", "trailing_comma", "toplevel_array",
+                      "fence", "substring", "unescaped_quotes", "FAILED")},
+        # 白名单外的修复种类（Lead 只批了 comma_quote/trailing_comma/
+        # toplevel_array/fence + 条件批准的 unescaped_quotes）
+        "repair_kinds_outside_whitelist": sorted(
+            {k for r in records
+             for k in (r.get("json_repair_kinds") or [])
+             if k not in ("fence", "comma_quote", "trailing_comma",
+                          "toplevel_array", "unescaped_quotes", "FAILED")}),
         "n_retried_tasks": sum(1 for r in records if r.get("retried")),
         "retried_iids": [r["iid"] for r in records if r.get("retried")],
         "auc_verified": round(a_v, 4) if a_v is not None else None,
@@ -974,6 +987,10 @@ def main():
     print("%-42s %s" % ("重试导致 AUC 差(>0.02 则以不含为准)", summary["retry_auc_delta"]))
     print("%-42s %s" % ("unescaped_quotes / 结构修复",
                         (summary["n_unescaped_quotes"], summary["n_structural_repair"])))
+    print("%-42s %s" % ("修复按种类分列", summary["repair_counts_by_kind"]))
+    if summary["repair_kinds_outside_whitelist"]:
+        print("%-42s %s" % ("[警告] 白名单外的修复种类",
+                            summary["repair_kinds_outside_whitelist"]))
     print("%-42s %s" % ("CI cluster", summary["auc_ci_cluster"]))
     print("%-42s %s" % ("n_pos / n_neg", (summary["n_pos"], summary["n_neg"])))
     print("%-42s %s" % ("BM25 头名命中 gold",
