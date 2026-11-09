@@ -700,9 +700,21 @@ class M8Mechanism(P1Mechanism):
             "不要概括），且它应当能支撑你的 verdict 判断。"
             "核验不通过时该判断会被降级为 unknown 并计入统计。\n"
             "  判 unknown 时 evidence 留空。\n\n"
-            "只输出 JSON：\n"
-            '{"judgments":[{"f":"F1","c":"C1","verdict":"responsible",'
-            '"evidence":"..."}]}\n\n'
+            "**完整性要求（硬性）**：上面给出了 K 个函数体与 N 条约束，"
+            "你必须对**每一个** (F, C) 组合都给出判断，共 K x N 条。"
+            "**漏答任何一个组合，本次判定整体作废。**"
+            "不要挑几个最有把握的说，不要省略、不要合并同类项。\n\n"
+            "只输出 JSON。顶层必须是**对象**（以 { 开头），不要用数组 [] 包裹。"
+            "judgments 数组长度必须正好等于 K x N，"
+            "每个 (f, c) 组合恰好出现一次：\n"
+            '{"judgments":['
+            '{"f":"F1","c":"C1","verdict":"responsible","evidence":"..."},'
+            '{"f":"F1","c":"C2","verdict":"unknown","evidence":""},'
+            '{"f":"F2","c":"C1","verdict":"not_responsible","evidence":"..."},'
+            '{"f":"F2","c":"C2","verdict":"unknown","evidence":""}'
+            ']}\n'
+            "（上面只是**格式示例**，条数按实际 K x N 补全。"
+            "不要把示例里的条目重复输出，不要输出说明文字。）\n\n"
             "## issue\n" + (getattr(self, "_issue_text", "") or "")[:2000] + "\n\n"
             "## 编辑假设\n" + (hypothesis or "(无)") + "\n\n"
             "## 约束\n" + "\n".join(clines) + "\n\n"
