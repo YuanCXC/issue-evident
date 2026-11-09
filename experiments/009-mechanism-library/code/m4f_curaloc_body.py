@@ -176,6 +176,81 @@ class M4FPlanner(CuraLocPlanner):
             return None, judgments or None, usage
         return order, judgments, usage
 
+    # ---------------------------------------------------------- 固定规划入口
+    def run_world_fixed_plan(self, world, q_terms, text, fixed_plan, budget=10):
+        """用**外部传入的固定 plan** 跑，不重新调模型做规划。
+
+        为什么需要：做 M4F-Body vs M4F-Signature 消融时，必须固定第一次规划的
+        输出，否则两臂从不同规划开始，差异就混入了规划阶段的随机性。
+        用户 2026-11-09 明确要求这一点。
+
+        与 `run_world` 的唯一差别是 plan 的来源；后续 R1/R2 完全一致。
+        """
+        self._issue_text = text
+        allf = world.all_functions()
+        if not allf:
+            return []
+
+        start = fixed_plan.get("start")
+        start_f = world.function(*start) if start else None
+        if start_f is None:
+            # 起始符号在本快照不存在：显式退回 M0 顺序，不静默
+            self.last_plan_ok = False
+            self.last_judge_ok = None
+            self.last_judgments = None
+            return [(f["path"], f["qname"]) for f in allf[:budget]]
+
+        plan = {"start": start_f,
+                "start_key": fixed_plan.get("start_key"),
+                "relation": fixed_plan.get("relation"),
+                "hypothesis": fixed_plan.get("hypothesis")}
+
+        idx = {}
+        n = 0
+        files, seen = [], set()
+        for f in allf:
+            if f["path"] not in seen:
+                seen.add(f["path"])
+                files.append(f["path"])
+            if len(files) >= self.params["f_files"]:
+                break
+        for path in files:
+            for f in world.by_file(path)[:3]:
+                n += 1
+                idx[f"S{n}"] = f
+
+        self.last_plan_ok = True
+        self.last_plan = plan
+
+        cands = self.execute(world, plan, idx, budget=max(budget * 2, 20))
+        bodies = self.read_evidence(world, plan, cands)
+        order, judgments, usage = self.judge(world, plan, bodies, cands)
+        self.last_judgments = judgments
+        self.last_bodies = bodies
+
+        if not order:
+            self.last_judge_ok = False
+            ranked = self.rank(world, plan, cands, budget=budget)
+            return [(f["path"], f["qname"]) for f in ranked]
+
+        self.last_judge_ok = True
+        out, used = [], set()
+        for f in order:
+            k = (f["path"], f["qname"])
+            if k not in used:
+                used.add(k)
+                out.append(f)
+            if len(out) >= budget:
+                break
+        for f in self.rank(world, plan, cands, budget=budget):
+            if len(out) >= budget:
+                break
+            k = (f["path"], f["qname"])
+            if k not in used:
+                used.add(k)
+                out.append(f)
+        return [(f["path"], f["qname"]) for f in out[:budget]]
+
     # ---------------------------------------------------------- 主入口
     def run_world(self, world, q_terms, text, budget=10):
         """规划 → 读取函数体 → 二次判断 → 输出。"""
