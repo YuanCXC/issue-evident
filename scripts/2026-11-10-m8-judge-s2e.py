@@ -327,6 +327,7 @@ class S2eArm(M8.M8Mechanism):
     FORCE_GOLD = False
     GOLD_KEYS = set()
     FORCE_GOLD_SEED_KEY = ""   # 由 run_one 填入 iid，保证随机化可复现
+    last_repair_kinds = []     # 第 2 次调用启用的 JSON 修复种类（空 = 未修复）
     N_CONS_LIMIT = None      # None = 用 A2 产出的全部约束
 
     def _run_ladder(self, world, q_terms, text, budget, plan):
@@ -370,8 +371,15 @@ class S2eArm(M8.M8Mechanism):
         if gold_in:
             gkeys = [(f["path"], f["qname"]) for f in gold_in]
             rest = [k for k in order if k not in set(gkeys)]
-            # gold 插到第 2 位（0-based index 1），保证被读且不占首位
-            order = [rest[0]] + gkeys + rest[1:]
+            # **force 集合整体打乱**（按题派生 seed，可复现）：
+            # force = gold 全部 + 补足非 gold，打乱后 gold 仍一定在集合内，
+            # 故「gold 必被读」与「位置无偏」不冲突 —— 这是我上一轮误判成
+            # 互斥的地方（当时把 gold 固定插在第 2 位）。
+            need = max(budget_read, len(gkeys) + 1)
+            force = gkeys + rest[:max(0, need - len(gkeys))]
+            seed_key = "%s|shuffle|%d" % (self.FORCE_GOLD_SEED_KEY, BOOTSTRAP_SEED)
+            random.Random(zlib.crc32(seed_key.encode("utf-8"))).shuffle(force)
+            order = force
             for f in gold_in:
                 if (f["path"], f["qname"]) not in eng.cands:
                     eng.add(f)
@@ -389,8 +397,28 @@ class S2eArm(M8.M8Mechanism):
         self.last_judge_ok = None
         judgments = []
         if spec.judge and read_keys and cons:
-            js, rej, fmap, usage = self.judge(world, cons, read_keys, eng,
-                                              plan.get("hypothesis"))
+            # 包一层 caller，记录本次第 2 次调用是否启用了 JSON 修复
+            _orig_caller = self.caller
+            repair_box = {"kinds": []}
+
+            def _wrapped(prompt, max_tokens=400, _o=_orig_caller):
+                import llm as _llm
+                from llm import call_json as _cj
+                if _o is not None:
+                    obj, usage = _o(prompt, max_tokens=max_tokens)
+                    return obj, usage
+                text, usage = _llm.call_text(prompt, max_tokens=max_tokens)
+                obj, kinds = _llm._extract_json_ex(text)
+                repair_box["kinds"] = list(kinds)
+                return (obj if obj is not None else {}), usage
+
+            self.caller = _wrapped
+            try:
+                js, rej, fmap, usage = self.judge(world, cons, read_keys, eng,
+                                                  plan.get("hypothesis"))
+            finally:
+                self.caller = _orig_caller
+            self.last_repair_kinds = repair_box["kinds"]
             self.last_judge_rejected = rej
             if js is None:
                 self.last_judge_ok = False
@@ -468,6 +496,9 @@ def run_one(iid, gold_targets, force_gold=False, dry_mock=False):
         "gen_calls": int(getattr(m, "gen_calls", 0)),
         "tokens": {"prompt": getattr(led, "gen_prompt_tokens", 0),
                    "output": getattr(led, "gen_output_tokens", 0)},
+        # JSON 容错记录（Lead 要求：启用过修复必须打标，禁止静默修复）
+        "json_repair_kinds": list(getattr(m, "last_repair_kinds", []) or []),
+        "json_repaired": bool(getattr(m, "last_repair_kinds", []) or []),
     }
 
     if st is None:
@@ -611,6 +642,15 @@ def aggregate(records, rows, outdir, args):
 
     eff = [r for r in records if r.get("effective")]
     n_eff = len(eff)
+    # ---- 两套 AUC（Lead 要求）：全量 vs 只算未启用 JSON 修复的题 ----
+    # 若两者结论不同，以「只算未修复」为准。
+    rows_norep = [r for r in rows if r["iid"] in
+                  {rec["iid"] for rec in records
+                   if not rec.get("json_repaired")}]
+    a_v_norep = auc([r["verified_resp"] for r in rows_norep if r["is_gold"]],
+                    [r["verified_resp"] for r in rows_norep if not r["is_gold"]])
+    ci_norep, _nv, _ns = cluster_bootstrap_ci(rows_norep, "verified_resp")
+    n_repaired = sum(1 for r in records if r.get("json_repaired"))
     verdict, vtext = decide(a_v, ci_cl, n_eff)
     if BIAS.get("evaluated") and not BIAS.get("ok"):
         verdict = "BIAS_FAILED"
@@ -642,7 +682,22 @@ def aggregate(records, rows, outdir, args):
         "n_effective": n_eff,
         "effective_rate": round(n_eff / len(records), 4) if records else None,
         # ---- 主指标 ----
+        "n_json_repaired": n_repaired,
+        "json_repaired_rate": (round(n_repaired / len(records), 4)
+                               if records else None),
+        "repair_kinds": sorted({k for r in records
+                                for k in (r.get("json_repair_kinds") or [])}),
         "auc_verified": round(a_v, 4) if a_v is not None else None,
+        # 只算未启用修复的题（**两者冲突时以这套为准**）
+        "auc_verified_unrepaired_only": (round(a_v_norep, 4)
+                                         if a_v_norep is not None else None),
+        "auc_ci_cluster_unrepaired_only": ([round(x, 4) for x in ci_norep]
+                                           if ci_norep else None),
+        "n_pos_unrepaired_only": len([r for r in rows_norep if r["is_gold"]]),
+        "n_neg_unrepaired_only": len([r for r in rows_norep if not r["is_gold"]]),
+        "truncation_suspect": sum(
+            1 for r in records
+            if (r.get("tokens") or {}).get("output", 0) >= 1950),
         "auc_claimed": round(a_c, 4) if a_c is not None else None,
         "auc_ci_cluster": [round(x, 4) for x in ci_cl] if ci_cl else None,
         "auc_ci_cluster_claimed": [round(x, 4) for x in ci_cl_c] if ci_cl_c else None,
@@ -798,7 +853,11 @@ def main():
     print("%-42s %s" % ("回答率 100% 的题数",
                         (summary["n_effective"], summary["n_tasks_done"])))
     print("%-42s %s" % ("fail:incomplete", summary["n_incomplete"]))
-    print("%-42s %s" % ("AUC(verified)", summary["auc_verified"]))
+    print("%-42s %s" % ("json 修复过的题数", summary["n_json_repaired"]))
+    print("%-42s %s" % ("修复种类", summary["repair_kinds"]))
+    print("%-42s %s" % ("截断疑似(out_tok>=1950)", summary["truncation_suspect"]))
+    print("%-42s %s" % ("AUC(verified) 全量", summary["auc_verified"]))
+    print("%-42s %s" % ("AUC(verified) 只算未修复", summary["auc_verified_unrepaired_only"]))
     print("%-42s %s" % ("CI cluster", summary["auc_ci_cluster"]))
     print("%-42s %s" % ("n_pos / n_neg", (summary["n_pos"], summary["n_neg"])))
     print("%-42s %s" % ("BM25 头名命中 gold",

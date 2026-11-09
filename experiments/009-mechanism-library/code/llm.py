@@ -132,6 +132,11 @@ def _repair_json(s):
 
     obj = _try_parse(t)
     if obj is not None:
+        # 顶层是合法 JSON 数组、元素为 dict -> 归一化成第一个 dict（R2）
+        # **必须先做这一步**：否则 [_try_parse] 会直接返回 list，
+        # 上层拿到 list 后 .get("judgments") 会 AttributeError。
+        if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+            return obj[0], kinds + ["toplevel_array"]
         return obj, kinds
 
     t2 = re.sub(r',\s*"\s*\{', ",{", t)
@@ -153,12 +158,11 @@ def _repair_json(s):
         lst = _try_parse(t)
         if isinstance(lst, list) and lst and isinstance(lst[0], dict):
             return lst[0], kinds + ["toplevel_array"]
-        i, j = t.find("{"), t.rfind("}")
-        if i >= 0 and j > i:
-            obj = _try_parse(t[i:j + 1])
-            if obj is not None:
-                return obj, kinds + ["toplevel_array"]
 
+    # 最后一招：取第一个 { 到最后一个 } 的子串（原有行为）
+    # 注意 i/j 必须在此处无条件重算 —— 上一版把它们只写在 R2 分支内，
+    # 非数组输入会 UnboundLocalError（实测 14182 直接 fail:exc）。
+    i, j = t.find("{"), t.rfind("}")
     if i >= 0 and j > i:
         obj = _try_parse(t[i:j + 1])
         if obj is not None:
