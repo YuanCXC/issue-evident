@@ -76,7 +76,7 @@ SEED = 20261109
 N_TARGET = 100
 MIN_PER_REPO = 3
 PER_TASK = 4
-BOOTSTRAP_N = 2000
+BOOTSTRAP_N = 1000   # Lead 指定 1000 次（原 2000）
 BOOTSTRAP_SEED = 20261112
 CI_ALPHA = 0.05
 
@@ -535,16 +535,55 @@ def run_one(iid, gold_targets, force_gold=False, dry_mock=False):
         "judgments": jrows,
     })
 
-    # ---- 回答率 100% 硬门槛 ----
+    # ---- 回答率门槛（2026-11-10 Lead 运行前修订，取代原「必须 100%」） ----
+    # 原门槛的目的是排除「模型没答」被误读成「模型判 unknown」。这个目的靠三条
+    # 更精确的条件就能达到，且不会砍掉像 7746 这种「gold 全答、只缺尾部」的有效样本：
+    #   ① 回答率 >= 90%
+    #   ② 缺失的对里**不含 gold**（该题 gold 函数必须全部被答）
+    #   ③ 缺失位置记为尾部连续 / 非连续，后者单独报警（非连续可能暗示解析问题）
+    # 理由：「缺 gold」与「缺非 gold」对结论的伤害不对称 —— 缺 gold 少一个正例
+    # （直接压 AUC 分子），缺非 gold 只是少一个对照。原门槛把两者一起砍是过严的。
     if expected_pairs <= 0:
         base.update({"status": "fail:incomplete", "effective": False,
                      "incomplete_reason": "expected_pairs<=0（无约束或无函数）"})
         return base, []
-    if got != expected_pairs:
+
+    answered = {(r["path"], r["qname"], r["cid"]) for r in jrows}
+    missing = []
+    for f in read_keys:
+        for c in cons_used:
+            cid_c = getattr(c, "cid", None) or (c.get("cid") if isinstance(c, dict) else None)
+            if (f[0], f[1], cid_c) not in answered:
+                missing.append((f, cid_c))
+    gold_keys_set = set(gold_targets)
+    missing_gold = [m for m in missing if (m[0][0], m[0][1]) in gold_keys_set]
+    # 缺失函数的读序位置（判断尾部连续 / 非连续）
+    fpos = {k: i for i, k in enumerate(read_keys, 1)}
+    miss_pos = sorted({fpos.get((m[0][0], m[0][1])) for m in missing
+                       if fpos.get((m[0][0], m[0][1]))})
+    n_read = len(read_keys)
+    is_tail = bool(miss_pos) and miss_pos == list(
+        range(miss_pos[0], miss_pos[0] + len(miss_pos))) and miss_pos[-1] == n_read
+    base.update({
+        "n_missing_pairs": len(missing),
+        "missing_gold_n": len(missing_gold),
+        "missing_func_positions": miss_pos,
+        "missing_is_tail": is_tail,
+    })
+    rate = got / expected_pairs
+    reasons = []
+    if rate < 0.90:
+        reasons.append("回答率 %.1f%% < 90%%" % (100 * rate))
+    if missing_gold:
+        reasons.append("缺失对中含 %d 个 gold 函数（%s）"
+                       % (len(missing_gold),
+                          [m[0][1] for m in missing_gold]))
+    if missing and not is_tail:
+        base["missing_nontail_warn"] = ("缺失不是尾部连续（位置 %s / 共 %d 个），"
+                                        "可能暗示解析问题而非长度效应")
+    if reasons:
         base.update({"status": "fail:incomplete", "effective": False,
-                     "incomplete_reason": "回答 %d / 应有 %d 对（漏 %d），不补不重试"
-                                         % (got, expected_pairs,
-                                            expected_pairs - got)})
+                     "incomplete_reason": "; ".join(reasons)})
         return base, []
 
     # ---- 函数级合并（分析单位 = 函数）----
@@ -569,6 +608,8 @@ def run_one(iid, gold_targets, force_gold=False, dry_mock=False):
         "n_functions_judged": len(per_func),
         "n_responsible_claimed": n_resp_c,
         "n_responsible_verified": n_resp_v,
+        "n_responsible_on_gold": sum(1 for k, d in per_func.items()
+                                     if d["is_gold"] and d["claimed_resp"]),
         "bm25_head_in_resp": (head in resp_keys),
     })
     rows = [{"iid": iid, "is_gold": d["is_gold"],
@@ -665,7 +706,7 @@ def aggregate(records, rows, outdir, args):
 
     summary = {
         "experiment": "S2e-judge-discrimination",
-        "note": ("强制全部判定；回答率 100% 硬门槛；分析单位=函数；"
+        "note": ("强制全部判定；门槛=回答率>=90%且缺失不含gold；分析单位=函数；"
                  "非 gold 同文件优先+S0 兜底；提示词已加完整性要求"),
         "tag": args.tag,
         "force_gold": bool(args.force_gold),
@@ -676,6 +717,11 @@ def aggregate(records, rows, outdir, args):
         "answer_pairs_got": n_got,
         "overall_answer_rate": round(n_got / n_exp, 4) if n_exp else None,
         "n_incomplete": len(inc),
+        "n_missing_pairs_total": sum(r.get("n_missing_pairs", 0) for r in records),
+        "n_with_missing": sum(1 for r in records if r.get("n_missing_pairs")),
+        "n_missing_gold_total": sum(r.get("missing_gold_n", 0) for r in records),
+        "n_nontail_warn": sum(1 for r in records if r.get("missing_nontail_warn")),
+        "gate": "回答率>=90% 且 缺失对不含gold（Lead 2026-11-10 运行前修订）",
         "incomplete_detail": [{"iid": r["iid"],
                                "reason": r.get("incomplete_reason"),
                                "rate": r.get("answer_rate")} for r in inc],
@@ -714,6 +760,13 @@ def aggregate(records, rows, outdir, args):
         # ---- 偏置 ----
         "position_bias_pooled": BIAS,
         # ---- 逐题 ----
+        "per_task_responsible_on_gold": [
+            {"iid": r.get("iid"),
+             "n_resp_on_gold": r.get("n_responsible_on_gold", 0),
+             "n_gold_in_read": r.get("n_gold_in_read", 0),
+             "n_resp_total": r.get("n_responsible_claimed", 0),
+             "status": r.get("status")}
+            for r in records],
         "per_task": [{"iid": r.get("iid"),
                       "status": r.get("status"),
                       "n_expected": r.get("n_expected_pairs"),
