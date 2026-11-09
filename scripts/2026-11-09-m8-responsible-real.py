@@ -80,8 +80,22 @@ BOOTSTRAP_SEED = 20261110
 CI_ALPHA = 0.05
 
 
-def allocate(by_repo, n_target=N_TARGET):
-    """按 repo 配额（保底 + 比例 + 最大余数法）。复制自 sample60，规则一致。"""
+def allocate(by_repo, n_target=N_TARGET, cap_to_avail=True):
+    """按 repo 配额（保底 + 比例 + 最大余数法）。复制自 sample60，规则一致。
+
+    **N_TARGET=100 时原规则不可行**（实测）：保底 3 之后按比例分配，
+    pallets 只有 3 题却分到 4 题配额，random.sample 抛 ValueError。
+    sample60 的 N=60 不会溢出，这是「同一规则、不同 N」暴露出的规则缺陷，
+    不是复制错误。已上报 Lead 裁定处理方式。
+
+    cap_to_avail=True 时的处理（**改动，必须显式标注**）：
+      1. 原规则算出配额；
+      2. 超出可用题数的 repo 截到可用数（pallets: 4 -> 3）；
+      3. 缺口按「剩余容量」顺延给还有余量的 repo（每轮各 +1，按容量降序、
+         容量相同按 repo 名升序，保证确定性）。
+    这样总数仍精确等于 N_TARGET，且不改变「保底 + 比例」的骨架。
+    cap_to_avail=False 则完全照抄 sample60，N=100 时会抛错（保留以便复核）。
+    """
     repos = sorted(by_repo)
     base = {r: min(MIN_PER_REPO, len(by_repo[r])) for r in repos}
     remain = n_target - sum(base.values())
@@ -96,7 +110,35 @@ def allocate(by_repo, n_target=N_TARGET):
     order = sorted(repos, key=lambda r: (-(frac[r] - floor[r]), r))
     for r in order[:left]:
         floor[r] += 1
-    return {r: base[r] + floor[r] for r in repos}
+    alloc = {r: base[r] + floor[r] for r in repos}
+
+    if not cap_to_avail:
+        return alloc
+
+    # 截到可用数，并记录溢出
+    capped = {}
+    for r in repos:
+        if alloc[r] > len(by_repo[r]):
+            capped[r] = len(by_repo[r])
+        else:
+            capped[r] = alloc[r]
+    deficit = sum(alloc.values()) - sum(capped.values())
+    guard = 0
+    while deficit > 0 and guard < 1000:
+        guard += 1
+        room = [r for r in repos if capped[r] < len(by_repo[r])]
+        if not room:
+            break
+        room.sort(key=lambda r: (-(len(by_repo[r]) - capped[r]), r))
+        for r in room:
+            if deficit <= 0:
+                break
+            capped[r] += 1
+            deficit -= 1
+    if deficit > 0:
+        raise ValueError("题池总量不足以抽 %d 题（还差 %d）"
+                         % (n_target, deficit))
+    return capped
 
 
 def sample100(gold):
@@ -153,7 +195,10 @@ def hanley_mcneil_ci(pos, neg):
            + (n_neg - 1) * (q2 - a * a)) / (n_pos * n_neg)
     se = math.sqrt(max(var, 0.0))
     z = 1.959963985
-    return se, (a - z * se, a + z * se)
+    # 截到 [0, 1]：AUC 的定义域是 [0,1]，n_pos 很小时正态近似会越界
+    # （dry-mock: 1 正例 17 负例 -> SE=0.305 -> [-0.098, 1.098]）。
+    # 越界值本身是「样本太小」的信号，但不该作为 CI 写进产物。
+    return se, (max(0.0, a - z * se), min(1.0, a + z * se))
 
 
 def cluster_bootstrap_ci(rows, n_boot=BOOTSTRAP_N, seed=BOOTSTRAP_SEED,
@@ -217,7 +262,10 @@ def make_mock_caller(gold_targets):
                  "anchors": ["main"], "source_span": "main"}],
                 "start_symbol": start, "relation": "contain",
                 "edit_hypothesis": "h"}, {})
-        fmap = dict(re.findall(r"\[(F\d+)\] path=(\S+) symbol=(\S+)", prompt))
+        # 注意：fmap 的正则有 3 个捕获组（Fk, path, symbol），不能直接 dict()，
+        # 必须显式映射成 {Fk: (path, symbol)}。
+        fmap = {k: (p, s) for k, p, s in re.findall(
+            r"\[(F\d+)\] path=(\S+) symbol=(\S+)", prompt)}
         cmap = dict(re.findall(r"\[(C\d+)\] cid=(\S+)", prompt))
         body = dict(re.findall(
             r"\[(F\d+)\][^\n]*\n```python\n(.*?)\n```", prompt, re.S))
@@ -394,7 +442,7 @@ def aggregate(records, rows, gold, sample, outdir):
         "h1_verbatim_and_relevant_rate": h1mean("verbatim_and_relevant_rate"),
         "h1_not_responsible_relevant_rate": h1mean(
             "not_responsible_relevant_rate"),
-        "h1_shuffle_gap": h1mean("shuffle_gap"),
+        "h1_shuffle_gap": h1mean("h1_shuffle_gap"),
         # ---- 可判分子集 ----
         "judgeable_n_tasks": len(judgeable),
         "judgeable_auc_verified_resp": (round(a_j, 4)
