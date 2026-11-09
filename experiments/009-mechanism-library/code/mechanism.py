@@ -263,6 +263,54 @@ STAGE_MAP = {
            "dropped": ("紧凑符号描述表示（论文原生的三视角 S1 排序）",
                        "要走的调用关系（库无调用边，只有包含与 import）"),
            "why": "编辑假设驱动检查规划，连接问题理解与源码检查，拆开即失去核心"},
+    # ---- 本框架自研机制（无对应论文），以及 M4 的两条消融臂 ----
+    # 2026-11-09 补登记：此前 STAGE_MAP 未收录 M4F/M4Fsig，导致 info()['tier']
+    # 回退到默认 'P0'，而两臂实际跑在 P1World（可读池外源码）。任何按
+    # info()['tier'] 取「宇宙边界」的工具都会误用池前 200——§17.30.11 已记录该缺陷。
+    "M4F": {"stage": "S4", "spans": ("S1", "S4"), "isolatable": False,
+            "tier": "P1", "tier_run": "P1", "fidelity": "F2",
+            "kept": ("单次规划联合决策", "确定性检索执行", "读取真实函数体"),
+            "dropped": ("论文原生三视角 S1 排序", "调用关系（库无调用边）"),
+            "why": "在 M4 的 plan 之后接通「读函数体 → 二次模型判断」，"
+                   "补上 M4 缺失的源码检查消费者"},
+    "M4Fsig": {"stage": "S4", "spans": ("S1", "S4"), "isolatable": False,
+               "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+               "kept": ("调用次数与提示结构同 M4F",),
+               "dropped": ("真实函数体（换成签名）",),
+               "why": "M4F 的内容消融臂：只把证据从函数体换成签名，"
+                      "用于隔离「源码内容」的独立贡献"},
+    # M8 各臂：F3 而非 F2——它不是复现任何论文，是本框架自研机制。
+    # spans 标 S4→S5 是实情：状态更新发生在检查之后，消费在最终排序。
+    # 但按 Mechanism 的约定，stage 只能单值，跨阶段用 spans 表达。
+    "M8A1": {"stage": "S4", "spans": ("S1", "S4"), "isolatable": False,
+             "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+             "kept": ("约束拆分并用于检索重排",),
+             "dropped": ("证据闸门", "状态更新", "五动作"),
+             "why": "阶梯 L1：只验证「约束重排」这一项，检查与判断与 A0 同"},
+    "M8A2": {"stage": "S4", "spans": ("S1", "S4", "S5"), "isolatable": False,
+             "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+             "kept": ("约束拆分", "证据闸门", "证据状态更新", "程序化排序"),
+             "dropped": ("五动作（全部禁用）",),
+             "why": "阶梯 L2：约束驱动检查判断，但读取顺序固定、无动态控制"},
+    "M8A3": {"stage": "S4", "spans": ("S1", "S4", "S5"), "isolatable": False,
+             "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+             "kept": ("约束拆分", "证据闸门", "证据状态更新", "程序化排序",
+                      "continue/pause/switch"),
+             "dropped": ("resume", "expand"),
+             "why": "阶梯 L3：加入搜索收缩，禁用双向控制"},
+    "M8A3r": {"stage": "S4", "spans": ("S1", "S4", "S5"), "isolatable": False,
+              "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+              "kept": ("调用数/读预算/闸门/排序与 A3 全同",),
+              "dropped": ("约束作为动作依据（换成 issue 相关性）",),
+              "why": "对照臂 X1：CoSIL 式相关性剪枝。A3 − A3r 才是约束的"
+                     "额外决策价值"},
+    "M8A4": {"stage": "S4", "spans": ("S1", "S4", "S5"), "isolatable": False,
+             "tier": "P1", "tier_run": "P1", "fidelity": "F3",
+             "kept": ("约束拆分", "证据闸门", "证据状态更新", "程序化排序",
+                      "五动作全开"),
+             "dropped": (),
+             "why": "阶梯 L4：完整闭环（continue/pause/switch/resume/expand）"},
+
     # SemNav：受限动作空间 + Compare 候选比较并重排，④→⑤
     "M6": {"stage": "S4", "spans": ("S4", "S5"), "isolatable": False,
            "tier": "P2", "fidelity": "F2",
