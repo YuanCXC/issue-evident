@@ -102,27 +102,81 @@ def _post(payload, timeout=120):
         return json.loads(r.read().decode("utf-8"))
 
 
-def _extract_json(s):
-    """从自由文本里取出第一个 JSON 对象。模型常带 ```json 围栏或前后废话。"""
-    if not s:
-        return None
-    s = s.strip()
-    # 去围栏
-    m = re.search(r"```(?:json)?\s*(.*?)```", s, re.S)
-    if m:
-        s = m.group(1).strip()
+REPAIR_NONE = ""
+
+
+def _try_parse(s):
     try:
         return json.loads(s)
     except Exception:
-        pass
-    # 找第一个 { 到最后一个 }
-    i, j = s.find("{"), s.rfind("}")
+        return None
+
+
+def _repair_json(s):
+    """返回 (obj, repair_kinds)。空 list 表示未修复。**只做语法层修复。**
+
+    允许（2026-11-10 Lead 批准，严格限定）：
+      fence       去 ```json 围栏与前后废话（原有行为）
+      comma_quote 对象之间多一个孤立引号   ,"{  ->  ,{
+      trailing_comma 尾逗号                ,}  ->  }
+      toplevel_array 顶层被数组包裹        [{"judgments":...}] -> {...}
+    禁止：补全缺失 judgment、猜测 verdict、修补 evidence 内容、
+          任何改变 verdict/evidence 语义的改动。
+    """
+    kinds = []
+    t = s
+    m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
+    if m and m.group(1).strip() != t.strip():
+        t = m.group(1).strip()
+        kinds.append("fence")
+
+    obj = _try_parse(t)
+    if obj is not None:
+        return obj, kinds
+
+    t2 = re.sub(r',\s*"\s*\{', ",{", t)
+    if t2 != t:
+        obj = _try_parse(t2)
+        if obj is not None:
+            return obj, kinds + ["comma_quote"]
+        t = t2
+
+    t3 = re.sub(r",\s*([\]}])", r"\1", t)
+    if t3 != t:
+        obj = _try_parse(t3)
+        if obj is not None:
+            return obj, kinds + ["trailing_comma"]
+        t = t3
+
+    # R2：顶层被数组包裹 —— 先按 JSON 解析整个数组，若得到 [dict] 就取第一个 dict
+    if t.lstrip().startswith("["):
+        lst = _try_parse(t)
+        if isinstance(lst, list) and lst and isinstance(lst[0], dict):
+            return lst[0], kinds + ["toplevel_array"]
+        i, j = t.find("{"), t.rfind("}")
+        if i >= 0 and j > i:
+            obj = _try_parse(t[i:j + 1])
+            if obj is not None:
+                return obj, kinds + ["toplevel_array"]
+
     if i >= 0 and j > i:
-        try:
-            return json.loads(s[i:j + 1])
-        except Exception:
-            return None
-    return None
+        obj = _try_parse(t[i:j + 1])
+        if obj is not None:
+            return obj, kinds + ["substring"]
+
+    return None, kinds + ["FAILED"]
+
+
+def _extract_json(s):
+    """从自由文本里取出第一个 JSON 对象（旧接口，返回 obj 或 None）。"""
+    return _extract_json_ex(s)[0]
+
+
+def _extract_json_ex(s):
+    """返回 (obj, repair_kinds)。repair_kinds 为 [] 表示**未做任何修复**。"""
+    if not s:
+        return None, []
+    return _repair_json(s.strip())
 
 
 def call_text(prompt, max_tokens=400, temperature=0.0,
