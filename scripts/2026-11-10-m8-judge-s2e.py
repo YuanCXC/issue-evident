@@ -320,12 +320,29 @@ class S2eArm(M8.M8Mechanism):
     """
 
     ARM = "A2"
-    FORCE_READ = []
-    N_CONS_LIMIT = 1
+    # S2e v2：**A2 原样**，不再用 K=4 特殊构造（那与「必须答 K x N 条」的提示词冲突，
+    # 且已被证明不必要：提示词修好后 A2 原生路径就能答满）。
+    # FORCE_GOLD=True 时只做一件事：把 gold 也塞进候选池让它被读，
+    # 其余（选读逻辑、约束、提示词、闸门）完全不变 —— 这是「上界」口径。
+    FORCE_GOLD = False
+    GOLD_KEYS = set()
+    FORCE_GOLD_SEED_KEY = ""   # 由 run_one 填入 iid，保证随机化可复现
+    N_CONS_LIMIT = None      # None = 用 A2 产出的全部约束
 
     def _run_ladder(self, world, q_terms, text, budget, plan):
+        """A2 **原样**跑。FORCE_GOLD 时把 gold 插到读序**中段**。
+
+        为什么不复用父类再打补丁：A2 的读序由 start_key + eng.cands 插入顺序 +
+        兜底填充三处共同决定，逐处打补丁既脆弱又难验证。这里显式重建，
+        路径仍走同一个 ActionEngine / 同一个 judge() / 同一个闸门。
+
+        gold 位置：FORCE_GOLD 时把 gold 放在**第 2 位**（不是 F1）。
+        理由：S2c 的 artifact 是「gold 恒在 F1 + 模型从 F1 开始答」->
+        覆盖率虚高。中段位置既保证 gold 被读（上界口径要求），
+        又不系统性地压在模型最先看到的位置。
+        """
         spec = M8.ARMS[self.ARM]
-        cons = (self.last_constraints or [])[:self.N_CONS_LIMIT]
+        cons = self.last_constraints or []
         _files, seeds, allf = self.build_candidates(world)
         st = M8State(cons, link_mode=M8.LINK_MODE)
         reader = lambda f: world.read_function(f, max_lines=M8.BODY_MAX_LINES)
@@ -335,15 +352,40 @@ class S2eArm(M8.M8Mechanism):
                               max_expand_added=M8.MAX_EXPAND_ADDED)
         eng.add_many(seeds)
         eng.add_many(allf[:M8.POOL_FLOOR])
-        for f in self.FORCE_READ:
-            eng.add(f)
-        for f in self.FORCE_READ:
-            k = (f["path"], f["qname"])
-            if k not in eng.read_keys:
-                eng.read_now(k)
-        read_keys = list(eng.read_seq)
+
+        start = plan.get("start")
+        start_key = (start["path"], start["qname"]) if start else None
+        if start_key and start_key not in eng.cands:
+            eng.add(start)
+        if start_key is None or start_key not in eng.cands:
+            start_key = min(eng.cands, key=lambda k: st.funcs[k].s0_rank)
+
+        # ---- 构造读序 ----
+        budget_read = M8.ARMS[self.ARM].read_budget
+        gold_in = []
+        if self.FORCE_GOLD and self.GOLD_KEYS:
+            by_key = {(f["path"], f["qname"]): f for f in allf}
+            gold_in = [by_key[k] for k in sorted(self.GOLD_KEYS) if k in by_key]
+        order = [start_key] + [k for k in eng.cands if k != start_key]
+        if gold_in:
+            gkeys = [(f["path"], f["qname"]) for f in gold_in]
+            rest = [k for k in order if k not in set(gkeys)]
+            # gold 插到第 2 位（0-based index 1），保证被读且不占首位
+            order = [rest[0]] + gkeys + rest[1:]
+            for f in gold_in:
+                if (f["path"], f["qname"]) not in eng.cands:
+                    eng.add(f)
+        read_keys = []
+        for k in order:
+            if len(read_keys) >= max(budget_read, len(gold_in) + 1):
+                break
+            if k in read_keys:
+                continue
+            eng.read_now(k)
+            read_keys.append(k)
         eng.current = read_keys[0] if read_keys else None
 
+        # ---------- 第 2 次调用：原样调用父类 judge ----------
         self.last_judge_ok = None
         judgments = []
         if spec.judge and read_keys and cons:
@@ -376,37 +418,53 @@ class S2eArm(M8.M8Mechanism):
         return [(a, b) for a, b in ranked]
 
 
-def run_one(iid, gold_targets, per_task, n_cons, dry_mock=False):
-    """跑一题。**回答率不达 100% 即 fail:incomplete，不进分母，不重试不补。**"""
+def run_one(iid, gold_targets, force_gold=False, dry_mock=False):
+    """跑一题（A2 原样）。**回答率不达 100% 即 fail:incomplete，不进分母。**
+
+    期望对数 = 实际读入的函数数 x 实际使用的约束数，全部从臂自己产出里取，
+    不再有「构造的 force 列表」与「提示词 K x N」不一致的可能。
+    """
     t0 = time.time()
     terms, text = P0.issue_terms(iid)
     w = P1.P1World(iid)
     try:
         w.build(terms)
-        force, meta = build_read_set(w, gold_targets, per_task, BOOTSTRAP_SEED,
-                                     iid_hint="%s|%d" % (iid, n_cons))
         m = S2eArm()
-        m.FORCE_READ = force
-        m.N_CONS_LIMIT = n_cons
+        m.FORCE_GOLD = force_gold
+        m.GOLD_KEYS = set(gold_targets)
+        m.FORCE_GOLD_SEED_KEY = iid
         if dry_mock:
             m.caller = make_mock_caller()
-        m.run_world(w, terms, text, budget=max(10, len(force)))
+        m.run_world(w, terms, text, budget=10)
         st = m.last_state
+        rep = m.last_arm_report or {}
         led = w.ledger
+        # 读集合内 BM25 头名的判据需要 s0_rank；world 已给出，不引入新信息
+        w_s0 = {}
+        for f in w.all_functions():
+            w_s0[(f["path"], f["qname"])] = f.get("s0_rank") or 10 ** 9
     finally:
         w.close()
 
+    read_keys = [tuple(k) for k in (rep.get("read_keys") or [])]
+    gold_keys = set(gold_targets)
+    # BM25 头名 = 读集合里 s0_rank 最小的那个（零额外信息，仅用 world 给定名次）
+    bm25_head = tuple(min(read_keys,
+                          key=lambda kk: (w_s0.get(kk) or 10 ** 9)) if read_keys else ())
+    gidx = [i for i, k in enumerate(read_keys, 1) if k in gold_keys]
     base = {
         "iid": iid,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "wall_s": round(time.time() - t0, 2),
-        "n_cons_limit": n_cons,
-        "n_gold_in_read": meta["n_gold_in_read"],
-        "n_nongold_in_read": meta["n_nongold_in_read"],
-        "read_order": meta["order"],
-        "gold_order_idx": meta["gold_order_idx"],
-        "bm25_head_is_gold": meta["bm25_head_is_gold"],
-        "bm25_head_key": list(meta["bm25_head_key"]),
+        "force_gold": force_gold,
+        "n_read": len(read_keys),
+        "n_gold_in_read": len(gidx),
+        "n_nongold_in_read": len(read_keys) - len(gidx),
+        "read_order": [k[1] for k in read_keys],
+        "gold_order_idx": gidx,
+        "bm25_head_key": list(bm25_head),
+        "bm25_head_is_gold": bool(bm25_head) and bm25_head in gold_keys,
+        "gold_pos": gidx[0] if gidx else None,
         "gen_calls": int(getattr(m, "gen_calls", 0)),
         "tokens": {"prompt": getattr(led, "gen_prompt_tokens", 0),
                    "output": getattr(led, "gen_output_tokens", 0)},
@@ -417,8 +475,8 @@ def run_one(iid, gold_targets, per_task, n_cons, dry_mock=False):
                      "n_judgments": 0, "judgments": []})
         return base, []
 
-    cons_used = (m.last_constraints or [])[:n_cons]
-    n_funcs = len(force)
+    cons_used = list(m.last_constraints or [])
+    n_funcs = len(read_keys)
     expected_pairs = n_funcs * len(cons_used)
     jrows = []
     for j in getattr(m, "last_judgments", None) or []:
@@ -471,8 +529,8 @@ def run_one(iid, gold_targets, per_task, n_cons, dry_mock=False):
                 d["verified_resp"] = 1.0
     n_resp_c = sum(1 for d in per_func.values() if d["claimed_resp"])
     n_resp_v = sum(1 for d in per_func.values() if d["verified_resp"])
-    # BM25 头名在 responsible 集合里的占比（关键对照）
-    head = tuple(base["bm25_head_key"])
+    # BM25 头名（读集合内 s0_rank 最小者）在 responsible 集合里的占比
+    head = tuple(bm25_head)
     resp_keys = {k for k, d in per_func.items() if d["claimed_resp"]}
     base.update({
         "status": "ok" if m.last_judge_ok else "fail:judge",
@@ -570,7 +628,7 @@ def aggregate(records, rows, outdir, args):
         "note": ("强制全部判定；回答率 100% 硬门槛；分析单位=函数；"
                  "非 gold 同文件优先+S0 兜底；提示词已加完整性要求"),
         "tag": args.tag,
-        "n_cons_limit": args.n_cons,
+        "force_gold": bool(args.force_gold),
         "n_tasks_requested": args.n,
         "n_tasks_done": len(records),
         # ---- 回答率（本轮核心） ----
@@ -620,8 +678,9 @@ def aggregate(records, rows, outdir, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=40)
-    ap.add_argument("--n-cons", type=int, default=1,
-                    help="每题用几条约束（smoke A=1, B=2）")
+    ap.add_argument("--force-gold", action="store_true",
+                    help="把 gold 塞进候选池让它有机会被读（这是**上界口径**，"
+                         "不改任何选读逻辑，只让 gold 进入候选池）")
     ap.add_argument("--tag", default="s2e")
     ap.add_argument("--sleep-between", type=float, default=25.0)
     ap.add_argument("--max-tasks", type=int, default=None)
@@ -646,8 +705,7 @@ def main():
     print("=" * 80)
     print("S2e judge 判别力（%s）"
           % ("DRY-MOCK" if args.dry_mock else "真模型"))
-    print("  每题 %d 函数 x %d 约束；**回答率必须 100%%**"
-          % (PER_TASK, args.n_cons))
+    print("  A2 原样；force_gold=%s；**回答率必须 100%%**" % args.force_gold)
     print("  输出目录 %s" % outdir)
     print("=" * 80)
 
@@ -682,7 +740,7 @@ def main():
         gs = {(t[0], t[1]) for t in (gold.get(iid) or {}).get("targets") or []
               if isinstance(t, (list, tuple)) and len(t) >= 2}
         try:
-            rec, rws = run_one(iid, gs, PER_TASK, args.n_cons,
+            rec, rws = run_one(iid, gs, force_gold=args.force_gold,
                                dry_mock=args.dry_mock)
         except Exception as ex:
             tb = traceback.format_exc()

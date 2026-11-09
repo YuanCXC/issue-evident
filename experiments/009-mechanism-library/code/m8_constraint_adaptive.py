@@ -720,7 +720,10 @@ class M8Mechanism(P1Mechanism):
             "## 约束\n" + "\n".join(clines) + "\n\n"
             "## 已读函数体\n" + "\n\n".join(blocks)
         )
-        obj, usage = self._call(prompt, max_tokens=1200, tag="call2")
+        # 2026-11-10 Lead 批准 1200 -> 2000：18 对 x 约 60 token/条 ≈ 1100，
+        # 原本贴着 1200 边界（实测 14182 在 out_tok=1191 处截断）。
+        # 这不是「让它答更多」，是**排除截断这个混淆因素**。
+        obj, usage = self._call(prompt, max_tokens=2000, tag="call2")
         js, rej = parse_judgments(obj, fmap, cmap)
         return js, rej, fmap, usage
 
