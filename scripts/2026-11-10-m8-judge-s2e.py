@@ -594,6 +594,11 @@ def run_one_once(iid, gold_targets, force_gold=False, dry_mock=False):
     })
     rate = got / expected_pairs
     reasons = []
+    # Lead 2026-11-10：substring 兜底已禁用。若本次用到它（或彻底解析失败），
+    # 该题直接判 fail:incomplete，不进分母。
+    _kinds = list(getattr(m, "last_repair_kinds", []) or [])
+    if "substring_DISABLED" in _kinds:
+        reasons.append("需要已禁用的 substring 兜底才能解析，拒收")
     if rate < 0.90:
         reasons.append("回答率 %.1f%% < 90%%" % (100 * rate))
     if missing_gold:
@@ -770,21 +775,27 @@ def aggregate(records, rows, outdir, args):
         "n_unescaped_quotes": sum(
             1 for r in records if "unescaped_quotes" in (r.get("json_repair_kinds") or [])),
         "n_structural_repair": sum(
-            1 for r in records if any(k != "unescaped_quotes"
+            1 for r in records if any(k not in ("unescaped_quotes", "FAILED",
+                                                "substring_DISABLED")
                                       for k in (r.get("json_repair_kinds") or []))),
+        "n_substring_needed": sum(
+            1 for r in records
+            if "substring_DISABLED" in (r.get("json_repair_kinds") or [])),
         # 按种类分列（Lead 要求：一个都不能合并）
         "repair_counts_by_kind": {
             k: sum(1 for r in records
                    if k in (r.get("json_repair_kinds") or []))
             for k in ("comma_quote", "trailing_comma", "toplevel_array",
-                      "fence", "substring", "unescaped_quotes", "FAILED")},
+                      "fence", "unescaped_quotes", "substring_DISABLED",
+                      "FAILED")},
         # 白名单外的修复种类（Lead 只批了 comma_quote/trailing_comma/
         # toplevel_array/fence + 条件批准的 unescaped_quotes）
         "repair_kinds_outside_whitelist": sorted(
             {k for r in records
              for k in (r.get("json_repair_kinds") or [])
              if k not in ("fence", "comma_quote", "trailing_comma",
-                          "toplevel_array", "unescaped_quotes", "FAILED")}),
+                          "toplevel_array", "unescaped_quotes", "FAILED",
+                          "substring_DISABLED")}),
         "n_retried_tasks": sum(1 for r in records if r.get("retried")),
         "retried_iids": [r["iid"] for r in records if r.get("retried")],
         "auc_verified": round(a_v, 4) if a_v is not None else None,
@@ -888,9 +899,56 @@ def main():
     print("  输出目录 %s" % outdir)
     print("=" * 80)
 
+    # ---- 单写者锁：同一个 outdir 只允许一个进程写 ----
+    # 2026-11-10 实测事故：kill 掉 pwsh 包装进程后 python 子进程仍在跑，
+    # 我又启动了第二个进程，两者按各自的 done 快照各自跑，导致 9 题被跑两遍、
+    # 同一题出现一 fail 一 ok 两条记录，AUC 被重复计数。
+    # 这个锁保证第二次启动会直接失败退出，而不是静默污染数据。
+    lock_path = outdir / ".s2e.lock"
+
+    def _pid_alive(pid):
+        """跨平台判断 pid 是否存活。
+
+        为什么不能用 os.kill(pid, 0)：Windows 上对非子进程会抛
+        `[WinError 87] 参数错误`，被当成「已死」，导致锁完全失效
+        （2026-11-10 实测：锁文件里写的是存活的 PowerShell PID，
+        但 os.kill 报 WinError 87，于是误判为陈旧锁并接管）。
+        改用 psutil 不可用时的退路：tasklist 查询。
+        """
+        if pid <= 0:
+            return False
+        try:
+            import subprocess as _sp
+            out = _sp.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
+                          capture_output=True, text=True, timeout=15).stdout or ""
+            return (" %d " % pid) in (" " + out.replace("\n", " ") + " ") or \
+                   ("%d" % pid) in out and "python" in out.lower()
+        except Exception:
+            return False
+
+    try:
+        import os as _os
+        if lock_path.exists():
+            _old = lock_path.read_text().strip()
+            _pid = int(_old) if _old.isdigit() else -1
+            if _pid > 0 and _pid_alive(_pid):
+                print("[致命] 目录已被另一个进程占用（PID %d）：%s" % (_pid, outdir))
+                print("       同时跑两个进程会把同一题写两遍，数据不可用。")
+                print("       请先结束该进程，或删除 %s" % lock_path)
+                return 3
+            print("[提示] 陈旧锁（PID %d 已不在），接管" % _pid)
+        lock_path.write_text(str(_os.getpid()))
+    except Exception as _e:
+        print("[警告] 锁机制不可用：%s" % _e)
+
     tasks_path = outdir / "tasks.jsonl"
     done = {}
     if args.resume and tasks_path.exists():
+        # 逐行读，**同一 iid 出现多次时保留最后一个 ok 的记录**。
+        # 为什么需要这条：2026-11-10 实测出现同一题两行（两个进程同时写同一目录，
+        # 各自按自己的 done 快照跑），导致 9 题被重复计算、AUC 被重复计数。
+        # 这里做去重只是**容错**；真正的修法是同时只允许一个进程写（见文件锁）。
+        seen_multi = []
         for line in tasks_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line:
@@ -899,8 +957,23 @@ def main():
                 r = json.loads(line)
             except Exception:
                 continue
-            if r.get("status") in ("ok", "fail:incomplete"):
-                done[r["iid"]] = r
+            iid = r.get("iid")
+            if not iid:
+                continue
+            if iid in done:
+                seen_multi.append(iid)
+            prev = done.get(iid)
+            # 后到的 ok 覆盖先到的；已有 ok 则不被 fail 覆盖
+            if prev is None or r.get("status") == "ok" or \
+                    prev.get("status") not in ("ok", "fail:incomplete"):
+                done[iid] = r
+            elif prev.get("status") != "ok" and r.get("status") in ("ok", "fail:incomplete"):
+                done[iid] = r
+        if seen_multi:
+            print("  [警告] tasks.jsonl 里有 %d 条重复记录（%d 个不同 iid），"
+                  "已按「保留最后一个 ok」去重"
+                  % (len(seen_multi), len(set(seen_multi))))
+            print("         重复 iid: %s" % sorted(set(seen_multi))[:10])
         print("  --resume：已有 %d 题记录，跳过" % len(done))
 
     records, rows, n_new = [], [], 0
@@ -1005,6 +1078,10 @@ def main():
     print("判定：%s" % summary["verdict"])
     print("  %s" % summary["verdict_text"])
     print("=" * 80)
+    try:
+        lock_path.unlink()
+    except Exception:
+        pass
     print("产物 %s" % outdir)
     return 0
 

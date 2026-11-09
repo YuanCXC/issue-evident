@@ -224,14 +224,17 @@ def _repair_json(s):
                 return obj, kinds + ["unescaped_quotes"]
         t = t_esc
 
-    # 最后一招：取第一个 { 到最后一个 } 的子串（原有行为）
-    # 注意 i/j 必须在此处无条件重算 —— 上一版把它们只写在 R2 分支内，
-    # 非数组输入会 UnboundLocalError（实测 14182 直接 fail:exc）。
+    # 【substring 兜底已禁用】2026-11-10 Lead 裁定：
+    # 取第一个 { 到最后一个 } 会在**任何**解析失败时兜底，
+    # 无法区分「前面有废话」和「JSON 本身坏了」，可能把结构性错误悄悄掩盖，
+    # 且一旦生效就无法审计。故不启用：需要它时直接 FAILED，
+    # 上层据此把该题判 fail:incomplete，不进分母。
+    # 仍做检测以便告警（字段名带 _DISABLED），但不返回解析结果。
     i, j = t.find("{"), t.rfind("}")
-    if i >= 0 and j > i:
+    if i > 0 and j > i:
         obj = _try_parse(t[i:j + 1])
         if obj is not None:
-            return obj, kinds + ["substring"]
+            return None, kinds + ["substring_DISABLED"]
 
     return None, kinds + ["FAILED"]
 
