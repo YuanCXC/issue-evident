@@ -36,6 +36,7 @@ import evaluate as E
 import pool as P0
 import p1_access as P1
 import p1_mechanism as PM
+import trace as TRACE
 
 ROOT = Path(__file__).resolve().parents[3]
 ALL_CAPS = ("open_pool", "structure", "source")
@@ -53,15 +54,22 @@ def load_p1_mechanisms():
     return M
 
 
-def run_one(mech, iid, gold, enable, verbose=False):
-    """跑单题。返回 (eval_result, ledger_summary)。"""
+def run_one(mech, iid, gold, enable, verbose=False, trace_on=False):
+    """跑单题。返回 (eval_result, ledger_summary, trace)。
+
+    **隔离的关键顺序**：先 `mech.run_world` 产出定位结果并收集轨迹，
+    **然后才**调 `E.evaluate_one` 关联 gold。轨迹在 `evaluate_one` 之前就已
+    完整，故轨迹在时间顺序上不可能包含答案。
+    """
     terms, text = P0.issue_terms(iid)
-    w = P1.P1World(iid, enable=enable)
+    tr = TRACE.Trace(iid=iid) if trace_on else None
+    w = P1.P1World(iid, enable=enable, trace=tr)
     try:
         w.build(terms)
         pred = mech.run_world(w, terms, text, budget=10)
+        # 到此为止轨迹已定型；evaluate 在构造上无法回写轨迹（Trace 不接受 gold）
         ev = E.evaluate_one(gold[iid], pred)
-        return ev, w.ledger.summary()
+        return ev, w.ledger.summary(), tr
     finally:
         w.close()
 
@@ -74,6 +82,8 @@ def main():
                     help="开启的能力，逗号分隔；留空字符串 = 全关（退化对照）")
     ap.add_argument("--compare", default=None,
                     help="对照的 P0 机制 id（如 M0），用于迁移矩阵")
+    ap.add_argument("--trace", action="store_true",
+                    help="落盘检查轨迹到 <outdir>/trace.jsonl.gz；不影响任何行为")
     ap.add_argument("--outdir", default=None)
     args = ap.parse_args()
 
@@ -109,12 +119,15 @@ def main():
     print(f"\n题 {len(iids)}（主口径 {E.GOLD_KEY}）\n")
 
     per_task, ledgers, errs = {}, [], {}
+    traces = []
     t0 = time.time()
     for n, iid in enumerate(iids, 1):
         try:
-            ev, lg = run_one(mech, iid, gold, enable)
+            ev, lg, tr = run_one(mech, iid, gold, enable, trace_on=args.trace)
             per_task[iid] = ev
             ledgers.append(lg)
+            if tr is not None:
+                traces.append(tr)
         except Exception as e:
             errs[iid] = f"{type(e).__name__}: {e}"
             if n <= 5:
@@ -229,6 +242,21 @@ def main():
         "complementarity": comp,
         "errors": errs,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # 轨迹落盘：**在评测结果写完之后**，且与 result.json 分开存放。
+    # 轨迹只含事实，不含 gold；`trace_verify.py` 负责校验这一点。
+    if args.trace:
+        sink = TRACE.TraceSink(outdir / "trace.jsonl.gz")
+        sink.write(traces)
+        tot_reads = sum(t.stats()["n_reads"] for t in traces)
+        tot_recs = sum(t.stats()["n_records"] for t in traces)
+        print(f"\n轨迹: {len(traces)} 题 -> {sink.path}")
+        print(f"  记录 {tot_recs:,} 条，其中内容读取 {tot_reads:,} 条 "
+              f"（读函数 {cost['funcs_read']:,}，读行 {cost['lines_read']:,}）")
+        jud = {j: sum(t.stats()["judgments"][j] for t in traces)
+               for j in TRACE.JUDGMENTS}
+        print(f"  判断分布: {jud}（本轮应全部为 undetermined）")
+
     print(f"\n产物: {outdir}")
     return 0
 

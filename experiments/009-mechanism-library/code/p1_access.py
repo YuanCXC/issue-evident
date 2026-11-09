@@ -124,10 +124,16 @@ class P1World:
     """
 
     def __init__(self, iid: str, db: str = DB,
-                 enable=("open_pool", "structure", "source")):
+                 enable=("open_pool", "structure", "source"),
+                 trace=None):
         self.iid = iid
         self.enable = set(enable)      # 可单独关闭，用于退化一致性测试
         self.ledger = Ledger()
+        # 检查轨迹：**纯观察者**。None 表示不开（默认），开了也不改变任何行为。
+        # 见 trace.py 的五条约束。只记录事实，判断槽位恒为 undetermined。
+        self._trace = trace
+        if trace is not None and getattr(trace, "iid", None) != iid:
+            raise ValueError("trace.iid 与 world.iid 不一致")
         self._con = sqlite3.connect(db, uri=True)
         sid, repo = self._lookup(iid)
         self.snapshot_id = sid
@@ -305,31 +311,61 @@ class P1World:
         return [p for p, mods in self.imports.items() if module in mods]
 
     # ---------- 3. 源码证据读取 ----------
-    def read_lines(self, path, start, end):
-        """读任意行区间（1-based，闭区间）。"""
+    def read_lines(self, path, start, end, _op="read_lines", _func=None):
+        """读任意行区间（1-based，闭区间）。
+
+        **这是全模块唯一的源码内容出口，也是唯一的轨迹落点点。**
+        `read_function` / `signature_of` / `compact_summary` 都经由这里，
+        只是把 `_op` 与 `_func` 透传下来，用于在轨迹里标注这次读取属于哪个
+        公开接口、针对哪个函数。二者**都不参与任何逻辑分支**。
+        """
         if "source" not in self.enable:
             return ""
         self.ledger.add(retrievals=1)
+        target = {"path": path}
+        if _func:
+            target["qname"] = _func.get("qname")
+            target["start"] = _func.get("start")
+            target["end"] = _func.get("end")
+
+        def _miss(reason, span):
+            if self._trace is not None:
+                self._trace.record_access(_op, target=target, lines=span,
+                                          reason=reason,
+                                          budget_after=self.ledger.summary())
+
         c = self.content.get(path)
         if not c:
+            _miss("no_content", (int(start), int(end)))
             return ""
         lines = c.splitlines()
         s = max(1, int(start))
         e = min(len(lines), int(end))
         if s > e:
+            _miss("empty_span", (s, e))
             return ""
         out = "\n".join(lines[s - 1:e])
         self.ledger.add(lines_read=e - s + 1, chars_read=len(out))
+        if self._trace is not None:
+            self._trace.record_read(_op, target=target, lines=(s, e),
+                                    content=out,
+                                    budget_after=self.ledger.summary())
         return out
 
-    def read_function(self, func, max_lines=None):
+    def read_function(self, func, max_lines=None, _op="read_function"):
         """读真实函数体。P0 完全做不到（池内无函数体）。"""
         s, e = func.get("start"), func.get("end")
         if not s or not e:
+            if self._trace is not None:
+                self._trace.record_access(
+                    _op, target={"path": func.get("path"),
+                                 "qname": func.get("qname")},
+                    reason="no_line_span",
+                    budget_after=self.ledger.summary())
             return ""
         if max_lines:
             e = min(e, s + max_lines - 1)
-        body = self.read_lines(func["path"], s, e)
+        body = self.read_lines(func["path"], s, e, _op=_op, _func=func)
         if body:
             self.ledger.add(funcs_read=1)
         return body
@@ -342,7 +378,7 @@ class P1World:
         if "source" not in self.enable:
             return ""
         self.ledger.add(retrievals=1)
-        body = self.read_function(func, max_lines=6)
+        body = self.read_function(func, max_lines=6, _op="signature_of")
         if not body:
             return ""
         lines = body.splitlines()
@@ -351,17 +387,19 @@ class P1World:
             out.append(ln)
             if ln.rstrip().endswith(":"):
                 break
-        sig = "\n".join(out)
-        return sig
+        return "\n".join(out)
 
     def compact_summary(self, func, n_lines=3):
         """紧凑摘要：签名 + 前 n 行 docstring/主体。对应 Rivet 的 compact summary。
 
         **这是本框架的近似**，论文未写 compact summary 的具体生成方式
         （见核心操作清单的存疑项）。故凡使用它的机制不得定级 F1。
+
+        注意：本方法会**真的读两次源码**（签名一次、主体一次），轨迹里就记两条。
+        这是如实记录，不做合并——合并会让「读了多少」失真。
         """
         sig = self.signature_of(func)
-        body = self.read_function(func, max_lines=12)
+        body = self.read_function(func, max_lines=12, _op="compact_summary")
         if not body:
             return sig
         rest = body.splitlines()
