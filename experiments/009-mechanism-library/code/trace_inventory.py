@@ -43,7 +43,13 @@ def main():
     traces = []
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
-            traces.append(json.loads(line))
+            d = json.loads(line)
+            # 兼容两种落盘格式：带 stats 的（TraceSink）与只有 records 的
+            if "stats" not in d:
+                tr = TRACE.Trace(iid=d["iid"])
+                tr.records = d["records"]
+                d["stats"] = tr.stats()
+            traces.append(d)
 
     print(f"轨迹文件 {path}")
     print(f"题数 {len(traces)}\n")
