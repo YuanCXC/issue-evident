@@ -10,6 +10,27 @@
 阶段常量
 --------
 S1 问题理解 / S2 检索 / S3 候选组织 / S4 源码检查 / S5 最终定位
+
+信息权限档位（A 层）
+------------------
+同一套评测协议下，**不同机制需要的访问权限不同**。把权限不同的结果直接排成
+一张表是不公平的：开放候选获取的机制能拿到池外函数，固定池机制不能。
+故每个机制必须声明所需档位（`tier`），runner 按档位校验，档位不同的分数
+不得直接比较。
+
+  A0 固定候选池   只能看 U_200；不能新增候选；不能读源码内容；单次决策
+  A1 开放候选获取 可访问修复前仓库索引；可产生池外候选；单次决策
+  A2 多阶段状态   在 A1 之上可跨阶段读源码、改候选/查询、多轮迭代
+
+复现忠实度（F 层）
+----------------
+  F1 忠实复现   关键算法、输入信息、决策过程与论文一致；缺一项即降级
+  F2 机制适配   只提取论文的一部分思想，在统一框架中验证
+  F3 消融对照   人为简化，用于研究某个因素的作用
+
+三者都保留，但**不得混为一谈**。等级必须**预注册**：在跑实验前写进机制的
+`params`/声明里，不允许看到分数之后再贴标签——否则任何低于基线的结果都能被
+解释成「这只是简化版」，任何高结果都能被说成「这是完整复现」。
 """
 from __future__ import annotations
 
@@ -22,6 +43,20 @@ STAGE_NAMES = {
     "S3": "候选组织",
     "S4": "源码检查",
     "S5": "最终定位",
+}
+
+TIER_NAMES = {
+    "A0": "固定候选池",
+    "A1": "开放候选获取",
+    "A2": "多阶段状态",
+}
+
+TIER_ORDER = {"A0": 0, "A1": 1, "A2": 2}
+
+FIDELITY_NAMES = {
+    "F1": "忠实复现",
+    "F2": "机制适配",
+    "F3": "消融对照",
 }
 
 
@@ -52,12 +87,24 @@ class Mechanism:
     calls: str                  # "none" / "embedding" / "generative"
     spans: tuple = ()           # 跨越的阶段链；空则等于 (stage,)
     isolatable: bool = True     # 能否只替换一个阶段
+    tier: str = "A0"            # 所需信息权限档位 A0/A1/A2
+    fidelity: str = "F2"        # 复现忠实度 F1/F2/F3
+    kept: tuple = ()            # 保留了论文的哪些核心操作（必须是核心操作）
+    dropped: tuple = ()         # 丢掉了哪些核心操作
     note: str = ""
     params: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.spans:
             self.spans = (self.stage,)
+        if self.tier not in TIER_NAMES:
+            raise ValueError(f"{self.mid}: 未知档位 {self.tier}")
+        if self.fidelity not in FIDELITY_NAMES:
+            raise ValueError(f"{self.mid}: 未知忠实度 {self.fidelity}")
+        if self.fidelity == "F1" and self.dropped:
+            raise ValueError(
+                f"{self.mid}: 声明 F1 忠实复现却记录了丢弃的核心操作 {self.dropped}；"
+                f"F1 不允许丢核心操作，请降级为 F2")
 
     @property
     def cross_stage(self) -> bool:
@@ -74,6 +121,14 @@ class Mechanism:
         sm = STAGE_MAP.get(self.mid, {})
         spans = tuple(sm.get("spans") or self.spans)
         cross = len(spans) > 1
+        tier = sm.get("tier", self.tier)
+        fid = sm.get("fidelity", self.fidelity)
+        # 已跑实现的实际权限。仅对**已实现**的机制有意义：
+        # 未实现的机制没有读数，不得声称它「以某档位跑过」。
+        implemented = self.mid in REGISTRY
+        tier_run = sm.get("tier_run", tier) if implemented else None
+        sufficient = (TIER_ORDER.get(tier_run, 0) >= TIER_ORDER.get(tier, 0)
+                      if tier_run else None)
         return {
             "mid": self.mid, "name": self.name, "paper": self.paper,
             "stage": sm.get("stage", self.stage),
@@ -83,8 +138,37 @@ class Mechanism:
             "cross_stage": cross,
             "isolatable": sm.get("isolatable", self.isolatable),
             "why_span": sm.get("why", ""),
+            "tier": tier, "tier_name": TIER_NAMES.get(tier, "?"),
+            "implemented": implemented,
+            "tier_run": tier_run,
+            "tier_run_name": TIER_NAMES.get(tier_run, "未跑") if tier_run else "未跑",
+            "tier_sufficient": sufficient,
+            "fidelity": fid, "fidelity_name": FIDELITY_NAMES.get(fid, "?"),
+            "kept": list(sm.get("kept") or self.kept),
+            "dropped": list(sm.get("dropped") or self.dropped),
             "calls": self.calls, "note": self.note, "params": self.params,
         }
+
+
+def info_of(mid: str) -> dict:
+    """取机制的完整声明信息；未注册的机制也能取（用于矩阵汇总）。"""
+    if mid in REGISTRY:
+        return REGISTRY[mid]().info()
+    sm = STAGE_MAP.get(mid, {})
+    tier = sm.get("tier", "A0")
+    return {
+        "mid": mid, "name": "", "paper": "",
+        "stage": sm.get("stage", ""), "spans": list(sm.get("spans") or ()),
+        "cross_stage": len(sm.get("spans") or ()) > 1,
+        "isolatable": sm.get("isolatable"), "why_span": sm.get("why", ""),
+        "tier": tier, "tier_name": TIER_NAMES.get(tier, "?"),
+        "implemented": False, "tier_run": None, "tier_run_name": "未跑",
+        "tier_sufficient": None,
+        "fidelity": sm.get("fidelity", "F2"),
+        "fidelity_name": FIDELITY_NAMES.get(sm.get("fidelity", "F2"), "?"),
+        "kept": list(sm.get("kept") or ()), "dropped": list(sm.get("dropped") or ()),
+        "calls": "", "note": "", "params": {},
+    }
 
 
 REGISTRY: dict[str, type] = {}
@@ -105,36 +189,76 @@ def all_mechanisms():
     return [REGISTRY[k]() for k in sorted(REGISTRY)]
 
 
+def comparable(a: str, b: str) -> bool:
+    """两个机制的分数能否直接比较：档位必须相同。
+
+    档位不同意味着信息权限不同，高分可能只是权限更大，不是机制更好。
+    """
+    return STAGE_MAP.get(a, {}).get("tier", "A0") == \
+        STAGE_MAP.get(b, {}).get("tier", "A0")
+
+
 # ---------------------------------------------------------------- 阶段跨度表
 # 依据 `docs/design/2026-11-07-文献档案.md` 逐条核对，不凭印象。
 # 「跨阶段」的含义是：该论文的创新**就在两个阶段之间的连接**上，
 # 强行压成单阶段会让消融测到一个被拆散的残缺机制。
+#
+# tier / fidelity 为**预注册**声明：跑实验前写下，事后不得改。
+# M3/M5 的 F2 判定依据：两者都只实现了论文的一部分核心操作（见 kept/dropped）。
 STAGE_MAP = {
     "M0": {"stage": "S3", "spans": ("S3",), "isolatable": True,
+           "tier": "A0", "fidelity": "F3",
            "why": "框架基线，非论文"},
     # RepoNav：后检索接口，把 snippet 重组为以文件为中心的脚手架，不改分数
     # → 纯阶段③（候选组织），可单阶段消融
     "M3": {"stage": "S3", "spans": ("S3",), "isolatable": True,
+           "tier": "A0", "fidelity": "F2",
+           "kept": ("三块固定信息区域", "配额切分", "不改检索分数"),
+           "dropped": ("智能体如何利用这些区域进行导航", "最终判断环节"),
            "why": "后检索接口，只改候选组织方式，不改检索分数"},
     # Rivet：Signal Grounding → Utility Linking → Budget Shaping
     # 创新在「沿关系扩证据」与「按 tier 分层裁剪」之间，即③→④
+    # **档位为 A1，但现有 M5 实现跑在 A0**：这是已知的权限不足，不是实现选择。
+    # 池内无函数体，`⟨full, signature, compact summary⟩` 表示阶梯物理上无法产出；
+    # 且池内无任何边数据，Utility Linking 无从进行。故 A0 版 M5 的读数
+    # **不能作为 Rivet 的否证**，只能作 A0 下界。
     "M5": {"stage": "S3", "spans": ("S3", "S4"), "isolatable": False,
+           "tier": "A1", "tier_run": "A0", "fidelity": "F2",
+           "kept": ("固定预算裁剪", "按跨度分 tier"),
+           "dropped": ("Signal Grounding 的信号采集", "沿 import/caller 的效用连接",
+                       "⟨full, signature, compact summary⟩ 表示阶梯"),
            "why": "效用连接（沿 import/caller 扩证据）本身跨越候选组织与源码检查"},
     # SpIDER：空间感知的稠密检索 → 阶段②
     "M2": {"stage": "S2", "spans": ("S2",), "isolatable": True,
+           "tier": "A1", "fidelity": "F2",
+           "kept": ("结构关系扩展",),
+           "dropped": ("稠密检索表示",),
            "why": "只换检索表示与空间扩展，不改后续阶段"},
     # BLAgent：结构/行为双视角查询变换 → 影响①的问题表示并喂给②检索
     "M1": {"stage": "S1", "spans": ("S1", "S2"), "isolatable": False,
+           "tier": "A1", "fidelity": "F2",
+           "kept": ("双视角查询变换",),
+           "dropped": ("path-augmented AST chunking", "两阶段有界重排"),
            "why": "双视角查询是问题理解产物，其价值只能经由检索阶段兑现，单独开关测不到"},
     # CuraLoc：单次规划联合选择「起始符号 + 代码关系 + 编辑假设」→ 确定性检索执行
     # 创新在①的编辑假设如何决定④的检查路径
+    # 档位 A1 而非 A2：档案 L98「**单次**规划决策……之后**确定性**检索执行」
     "M4": {"stage": "S4", "spans": ("S1", "S4"), "isolatable": False,
+           "tier": "A1", "fidelity": "F2",
+           "kept": ("单次规划联合决策", "确定性检索执行"),
+           "dropped": ("紧凑符号描述表示", "要走的代码关系（需边数据）"),
            "why": "编辑假设驱动检查规划，连接问题理解与源码检查，拆开即失去核心"},
     # SemNav：受限动作空间 + Compare 候选比较并重排，④→⑤
     "M6": {"stage": "S4", "spans": ("S4", "S5"), "isolatable": False,
+           "tier": "A2", "fidelity": "F2",
+           "kept": ("受限动作空间", "候选比较重排"),
+           "dropped": (),
            "why": "证据驱动的候选更新与比较发生在检查与定位之间"},
     # SHERLOC：自判证据充分性 + 终止/收束，④→⑤
     "M7": {"stage": "S4", "spans": ("S4", "S5"), "isolatable": False,
+           "tier": "A2", "fidelity": "F2",
+           "kept": ("证据充分性自判", "终止决策"),
+           "dropped": (),
            "why": "诊断充分性判断决定何时停止检查并提交定位，跨④⑤"},
 }
 

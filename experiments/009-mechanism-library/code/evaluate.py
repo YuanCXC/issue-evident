@@ -27,13 +27,28 @@ LABELS = ROOT / "runs/002/20261108T0117-mtcensus/labels_full2294.jsonl"
 XCHECK = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
 
 
-def load_gold(iids=None):
-    """返回 {iid: {targets, gold_files, m}}。
+GOLD_KEY = "S1"
+"""真值口径。**必须**与 001/004/005/007 一致。
+
+002 的《多目标定位普查报告》预注册冻结的**主口径是 S1**（每 hunk 取最小命中符号，
+并列全收）；S2 全收是上界、S4 顶层是下界，二者仅作敏感性分析。
+`coverage004.py --gold-key` 的默认值同样是 S1。
+
+本模块曾在 2026-11-09 之前误按 S4 优先取目标集，导致 74/294 题的目标集与主口径
+不一致（多收 84 个、漏 17 个），指标与既有实验不可比。已修正为只读主口径。
+切换口径时必须改此常量，并在报告里显式标注——不允许静默换口径。
+"""
+
+
+def load_gold(iids=None, gold_key: str = GOLD_KEY):
+    """返回 {iid: {targets, gold_files, m, function_level}}。
 
     覆盖 Lite 300 全量：labels 有 300/300，其中 **6 题的改动不落在任何函数上**
     （只改配置文件/类定义），故它们 `targets` 为空、但 `gold_files` 有 1 个。
     这 6 题**只参与文件级指标**，不参与函数级指标——这是数据性质，
     不是抽样限制，分母必须在报告里写明。
+
+    `targets` 只保留 `gold_key` 一个口径，避免下游再次随手挑到非主口径。
     """
     out = {}
     with LABELS.open(encoding="utf-8") as f:
@@ -41,28 +56,24 @@ def load_gold(iids=None):
             d = json.loads(line)
             if iids is not None and d["iid"] not in iids:
                 continue
-            targets = {}
-            for k in ("S1", "S2", "S3", "S4"):
-                v = d.get("targets", {}).get(k) or []
-                if v:
-                    targets[k] = [(t[0], t[1]) for t in v]
+            raw = (d.get("targets") or {}).get(gold_key) or []
+            tset = [(t[0], t[1]) for t in raw]
             gfiles = [g["path"] for g in (d.get("gold_files") or [])
                       if isinstance(g, dict) and g.get("path")]
             # 至少要有函数级或文件级目标之一才可评
-            if targets or gfiles:
-                out[d["iid"]] = {"targets": targets,
+            if tset or gfiles:
+                out[d["iid"]] = {"targets": tset,
+                                 "gold_key": gold_key,
                                  "gold_files": gfiles,
-                                 "m": sum(len(v) for v in targets.values()),
-                                 "function_level": bool(targets)}
+                                 "m": len(tset),
+                                 "function_level": bool(tset)}
     return out
 
 
 def _best_target(gold):
-    """取「最细粒度」的目标集：优先 S4/S3（函数级），回退 S1。"""
-    for k in ("S4", "S3", "S2", "S1"):
-        if k in gold["targets"]:
-            return set(gold["targets"][k]), k
-    return set(), "none"
+    """取该题的目标集。已由 `load_gold` 按主口径裁好，此处不再挑选口径。"""
+    tset = gold["targets"]
+    return set(tset), (gold.get("gold_key", GOLD_KEY) if tset else "none")
 
 
 def evaluate_one(gold, pred, k=10):
@@ -231,3 +242,41 @@ def stratified(per_task, gold=None):
         buckets[key].append(v)
     return {k: aggregate({str(i): x for i, x in enumerate(v)}) | {"n": len(v)}
             for k, v in buckets.items() if v}
+
+
+def reach_split(per_task, pool_of_iid):
+    """按「目标是否在候选池内」拆分读数。**A0 读数必须这样报，否则会被误读。**
+
+    背景（实测，见 docs/design 的 009 章节）
+      gold 函数 372 个中 245 个（65.9%）落在 U_200 内；
+      **83/294 题（28.2%）的 gold 一个都不在池内**。
+
+    这 28.2% 的题在任何 A0（固定候选池）机制下都**必然失败**，与机制好坏
+    无关，纯属信息权限。把它们的失败算进「机制的失败集合」，会让一个机制
+    看起来只有 30% 出头的能力，而实际上那是 A0 的天花板。
+
+    故 A0 机制必须报三档：
+      reachable    池内至少有一个 gold —— 该机制的分数在这里才有解释力
+      unreachable  池内一个 gold 都没有 —— 机制无过，是权限所限
+      gap          两者的覆盖率差，衡量「池内可达部分被机制兑现了多少」
+    """
+    reach, unreach = {}, {}
+    for iid, v in per_task.items():
+        pool = pool_of_iid.get(iid)
+        if pool is None or v.get("recall") is None:
+            continue
+        pset = {(c["path"], c["qname"]) for c in pool}
+        gs = v["recovered"] | v["missed"]
+        (reach if (gs & pset) else unreach)[iid] = v
+    out = {"n_all": len(reach) + len(unreach),
+           "n_reachable": len(reach), "n_unreachable": len(unreach)}
+    for tag, d in (("reachable", reach), ("unreachable", unreach)):
+        a = aggregate(d)
+        out[tag] = {k: a.get(k) for k in
+                    ("n_function_level", "recall@10", "ndcg@10", "full@10",
+                     "file_mrr", "total_hits", "total_gold")}
+    if reach and unreach:
+        out["gap_recall"] = (out["reachable"].get("recall@10") or 0) - \
+                            (out["unreachable"].get("recall@10") or 0)
+    return out
+

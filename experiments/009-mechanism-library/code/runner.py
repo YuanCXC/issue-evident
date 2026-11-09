@@ -186,14 +186,23 @@ def main():
         ROOT / "runs/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-{args.mech}")
     outdir.mkdir(parents=True, exist_ok=True)
+    # 可达性拆分：A0 读数必须报「池内可达 / 池内不可达」两档，否则会被误读
+    try:
+        pool_of = {iid: PC.CachedPool(iid).pool(POOL_TOP)
+                   for iid in per_task if _HAS_CACHE}
+    except Exception:
+        pool_of = {}
+    reach = E.reach_split(per_task, pool_of) if pool_of else None
     with (outdir / "result.json").open("w", encoding="utf-8", newline="\n") as f:
         json.dump({
             "mech": args.mech,
             "mech_info": M.get(args.mech).info(),
+            "gold_key": E.GOLD_KEY,          # 口径必须留档，否则无法判断是否可比
             "pool_top": POOL_TOP,
             "n": len(per_task),
             "aggregate": agg,
             "capability": cb,
+            "reach_split": reach,
             "cost": costs[0],
             "stratified": E.stratified(per_task, gold),
             "complementarity": comp,
