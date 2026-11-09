@@ -54,7 +54,9 @@ from m8_state import M8State
 
 SEED = 20261109
 BOOTSTRAP_SEED = 20261113
-ARMS = ("A", "B", "C")   # 原始顺序 / gold 移到 F5 / 完全随机
+ARMS = ("F1", "F3", "F5", "R")   # gold 固定位置 F1/F3/F5 + R（F1 固定、其后随机）
+# v1 的 A/B/C 已废弃：C 组「完全随机」会打乱 start_key(F1)，
+# 实测 C 组解析失败率 75%（A 25%、B 0%），三组不可比。详见 build_orders_v2 注释。
 GOLD_TARGET_POS = 5      # B 组把 gold 放到第 5 位（1-based）
 
 class ProbeArm(M8.M8Mechanism):
@@ -216,9 +218,52 @@ def make_mock_caller():
         return ({"judgments": js}, {})
     return caller
 
+def build_orders_v2(base_keys, gold_keys, iid):
+    """v2 设计（Lead 2026-11-10 修正）。
+
+    为什么改：v1 的 C 组「完全随机」把 F1 也打乱了，而 F1 是 A2 的 start_key，
+    改动它等于换了一个语义场景，不是纯粹的「位置偏移」。v1 实测 C 组解析失败率 75%
+    （A 组 25%、B 组 0%），三组不可比。
+
+    新三组：
+      F1  gold 固定在 F1（原始状态）
+      F3  gold 固定在 F3
+      F5  gold 固定在 F5
+      R   gold 位置随机，但 **F1 保持不动**（只打乱 F2 以后）
+    这样「位置」是唯一被操纵的变量。
+    """
+    gk = [k for k in base_keys if k in gold_keys]
+    nk = [k for k in base_keys if k not in gold_keys]
+    head = base_keys[0] if base_keys else None    # F1 固定不动
+    g0 = gk[0] if gk else None
+    rest = [k for k in nk if k != head]
+
+    def place(pos):
+        """把 gold 放到 1-based 的第 pos 位，其余保持相对顺序。"""
+        if g0 is None or head is None:
+            return list(base_keys)
+        if pos == 1:
+            return [g0] + [k for k in base_keys if k != g0]
+        slots = [k for k in ([head] + rest) if k != g0]
+        out = list(slots)
+        ins = min(pos - 1, len(out))
+        out.insert(ins, g0)
+        return out
+
+    orders = {
+        "F1": place(1),
+        "F3": place(3),
+        "F5": place(5),
+    }
+    # R：F1 固定，只打乱其后
+    if head is not None:
+        tail = [k for k in base_keys if k != head]
+        random.Random(zlib.crc32(("%s|R|%d" % (iid, BOOTSTRAP_SEED)).encode())).shuffle(tail)
+        orders["R"] = [head] + tail
+    return orders
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=10)
+    ap.add_argument("--n", type=int, default=15)
     ap.add_argument("--dry-mock", action="store_true")
     ap.add_argument("--sleep-between", type=float, default=25.0)
     ap.add_argument("--outdir", default=None)
@@ -285,7 +330,7 @@ def main():
             if not base_keys:
                 print("  %-32s 无基准读序，跳过" % iid[:32])
                 continue
-            orders = build_orders(base_keys, gs, iid)
+            orders = build_orders_v2(base_keys, gs, iid)
         finally:
             w.close()
 
@@ -315,18 +360,36 @@ def summarize(recs, outdir, args):
     print("=" * 78)
     print("结果汇总（%d 条有效）" % len(ok))
     print("=" * 78)
-    by = {}
-    for r in ok:
-        by.setdefault(r["arm"], []).append(r)
+    # **按 arm 报解析失败率**（Lead 要求：必须一开始就报，不能等 summary 才看出来）
+    by, failed = {}, {}
+    for r in recs:
+        if "error" in r:
+            continue
+        if (r.get("n_judged") or 0) == 0:
+            failed.setdefault(r["arm"], []).append(r)
+        else:
+            by.setdefault(r["arm"], []).append(r)
+    print("  arm | 总数 | 解析失败(n_judged=0) | 失败率 | 有效 | gold_resp | 剔除后率")
+    print("  " + "-" * 74)
+    for arm in ARMS:
+        rs, fl = by.get(arm) or [], failed.get(arm) or []
+        tot = len(rs) + len(fl)
+        if not tot:
+            continue
+        hit = sum(r["gold_resp"] for r in rs)
+        print("  %-3s | %-4d | %-3d | %-6s | %-4d | %-3d | %s"
+              % (arm, tot, len(fl),
+                 "%.0f%%" % (100.0 * len(fl) / tot),
+                 len(rs), hit,
+                 "%.0f%%" % (100.0 * hit / len(rs)) if rs else "-"))
+    print()
     for arm in ARMS:
         rs = by.get(arm) or []
         if not rs:
             continue
-        hit = sum(r["gold_resp"] for r in rs)
         gpos = [r["gold_idx"][0] for r in rs if r.get("gold_idx")]
-        print("  %s 组: gold 被判 responsible %d/%d = %.1f%%   平均 gold 位置 %.2f"
-              % (arm, hit, len(rs), 100.0 * hit / max(1, len(rs)),
-                 sum(gpos) / len(gpos) if gpos else 0))
+        print("  %s 组有效记录 gold 平均位置 %.2f" % (
+            arm, sum(gpos) / len(gpos) if gpos else 0))
     print()
     # 逐题对照表
     print("逐题对照（1 = gold 被判出）")

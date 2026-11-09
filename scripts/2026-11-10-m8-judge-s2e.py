@@ -737,6 +737,17 @@ def aggregate(records, rows, outdir, args):
     n_exp = sum(r.get("n_expected_pairs", 0) for r in records)
     n_got = sum(r.get("n_judgments", 0) for r in records)
     inc = [r for r in records if r.get("status") == "fail:incomplete"]
+    # Lead 2026-11-10 要求：任何 n_judged==0 的记录必须**显式**出现在失败分类里，
+    # 不允许静默计入。这个组合已把「工具失败」伪装成「模型行为」三次，
+    # 故这里做成硬断言：一旦有 n_judged=0 却没被归入任何失败类别，直接报错。
+    zero_judged = [r for r in records if (r.get("n_judgments") or 0) == 0
+                   and r.get("status") != "fail:plan"]
+    silent = [r for r in zero_judged
+              if r.get("effective") or r.get("status") == "ok"]
+    if silent:
+        raise AssertionError(
+            "有 %d 题 n_judged=0 却被标为成功（会污染分母）：%s"
+            % (len(silent), [r["iid"] for r in silent][:5]))
     bm25_heads = [r for r in records if r.get("bm25_head_is_gold")]
     resp_heads = [r for r in records if r.get("bm25_head_in_resp")]
     n_resp_v = sum(r.get("n_responsible_verified", 0) for r in records)
@@ -754,6 +765,9 @@ def aggregate(records, rows, outdir, args):
         "answer_pairs_got": n_got,
         "overall_answer_rate": round(n_got / n_exp, 4) if n_exp else None,
         "n_incomplete": len(inc),
+        # 解析成功但未映射到任何 (F,C) 对 —— 测量失败，与模型行为无关
+        "n_zero_judged": len(zero_judged),
+        "zero_judged_iids": [r["iid"] for r in zero_judged],
         "n_missing_pairs_total": sum(r.get("n_missing_pairs", 0) for r in records),
         "n_with_missing": sum(1 for r in records if r.get("n_missing_pairs")),
         "n_missing_gold_total": sum(r.get("missing_gold_n", 0) for r in records),
@@ -1051,6 +1065,7 @@ def main():
     print("%-42s %s" % ("回答率 100% 的题数",
                         (summary["n_effective"], summary["n_tasks_done"])))
     print("%-42s %s" % ("fail:incomplete", summary["n_incomplete"]))
+    print("%-42s %s" % ("n_judged=0（测量失败，已排除）", summary["n_zero_judged"]))
     print("%-42s %s" % ("json 修复过的题数", summary["n_json_repaired"]))
     print("%-42s %s" % ("修复种类", summary["repair_kinds"]))
     print("%-42s %s" % ("截断疑似(out_tok>=1950)", summary["truncation_suspect"]))

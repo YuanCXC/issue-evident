@@ -897,6 +897,14 @@ class M8Mechanism(P1Mechanism):
             self.last_judge_rejected = rej
             if js is None:
                 self.last_judge_ok = False
+            elif not js:
+                # **关键修复**（2026-11-10）：JSON 解析出来了，但没映射到任何
+                # (函数, 约束) 对 —— 这不是「模型判了 unknown」，是**测量失败**。
+                # 此前这里置 True，导致 n_judged=0 被当成「模型在该位置没判出」，
+                # 已经把「工具失败」伪装成「模型行为」三次（S2e FAILED、substring、
+                # 位置实验 C 组 75% 解析失败）。
+                # 现在一律判 False：上层据此把该题标为无效，不进分母。
+                self.last_judge_ok = False
             else:
                 self.last_judge_ok = True
                 judgments = js
