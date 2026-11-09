@@ -766,7 +766,14 @@ def aggregate(records, rows, outdir, args):
         "overall_answer_rate": round(n_got / n_exp, 4) if n_exp else None,
         "n_incomplete": len(inc),
         # 解析成功但未映射到任何 (F,C) 对 —— 测量失败，与模型行为无关
+        # 两个口径都要报，否则读者无法对账：
+        #   all   = 全部记录里 n_judgments==0 的条数（含 fail:plan，这些题本就没有 judgments）
+        #   non_plan = 排除 fail:plan 后的条数（真正的「测量失败」）
         "n_zero_judged": len(zero_judged),
+        "n_zero_judged_all": sum(1 for r in records
+                                 if (r.get("n_judgments") or 0) == 0),
+        "n_zero_judged_scope_note": ("n_zero_judged 已排除 fail:plan；"
+                                     "n_zero_judged_all 为全部记录口径"),
         "zero_judged_iids": [r["iid"] for r in zero_judged],
         "n_missing_pairs_total": sum(r.get("n_missing_pairs", 0) for r in records),
         "n_with_missing": sum(1 for r in records if r.get("n_missing_pairs")),
@@ -829,9 +836,15 @@ def aggregate(records, rows, outdir, args):
                                            if ci_norep else None),
         "n_pos_unrepaired_only": len([r for r in rows_norep if r["is_gold"]]),
         "n_neg_unrepaired_only": len([r for r in rows_norep if not r["is_gold"]]),
-        "truncation_suspect": sum(
-            1 for r in records
-            if (r.get("tokens") or {}).get("output", 0) >= 1950),
+        # 截断疑似：**不能用 tokens.output 判**。
+        # 该字段是**两次生成调用的累计值**（call1 + call2），单次上限 2000，
+        # 累计自然可能超过 2000（实测 sympy-20212 累计 2349，但两次都未撞顶）。
+        # 用它判截断会得出假阳性，故该口径作废。
+        # 真正的截断信号是「judge 调用返回的 completion_tokens 恰好等于 max_tokens」，
+        # 当前脚本未逐调用记录该项，故此处**如实报为不可测**，不臆造数字。
+        "truncation_suspect": None,
+        "truncation_note": ("tokens.output 为两次调用累计值，不能用于判截断；"
+                            "逐调用 completion_tokens 未记录，故不可测"),
         "auc_claimed": round(a_c, 4) if a_c is not None else None,
         "auc_ci_cluster": [round(x, 4) for x in ci_cl] if ci_cl else None,
         "auc_ci_cluster_claimed": [round(x, 4) for x in ci_cl_c] if ci_cl_c else None,
@@ -1068,7 +1081,7 @@ def main():
     print("%-42s %s" % ("n_judged=0（测量失败，已排除）", summary["n_zero_judged"]))
     print("%-42s %s" % ("json 修复过的题数", summary["n_json_repaired"]))
     print("%-42s %s" % ("修复种类", summary["repair_kinds"]))
-    print("%-42s %s" % ("截断疑似(out_tok>=1950)", summary["truncation_suspect"]))
+    print("%-42s %s" % ("截断疑似", summary["truncation_suspect"]))
     print("%-42s %s" % ("AUC(verified) 全量", summary["auc_verified"]))
     print("%-42s %s" % ("AUC(verified) 只算未修复", summary["auc_verified_unrepaired_only"]))
     print("%-42s %s" % ("AUC(verified) 不含重试题", summary["auc_verified_excluding_retried"]))
