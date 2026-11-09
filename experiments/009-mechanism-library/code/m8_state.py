@@ -211,6 +211,55 @@ def gate(verdict, evidence, body):
     return V_UNKNOWN, "not_verbatim"
 
 
+# ---------------------------------------------------------------- 关联扩展（S1d）
+# 2026-11-09 运行前修订（Lead 裁定）。实测 M2 = 未读候选 linked 到任一 cid 仅
+# 0.11%（我独立复算 4 题 / 1841 个未读候选），8/12 题「未读且 linked 到 unresolved」
+# 为 0。对未读候选 value = 0.5 * |unresolved 交 linked| + 0.1 * s0norm，前者恒为 0 时
+# value 严格单调于 s0norm，故 argmax 恒等于 BM25 头名。这是恒等后果，不是经验发现，
+# 所以加轮数 / 换模型都不会改变它。
+#
+# 根因：auto_link 对未读函数只能用 qname/path 做锚点匹配，锚点必须出现在函数名里
+# 才连得上。用户方案第 3 步「构建约束—候选—检查分支关联」只做了一路。本模块把它
+# 扩成三路并集，且强 / 弱分开记账。
+
+LINK_MODE_NAME_ONLY = "name_only"
+LINK_MODE_THREE_WAY = "three_way"
+LINK_MODE_STRUCT_ONLY = "struct_only"
+LINK_MODE_LEX_ONLY = "lex_only"
+LINK_MODES = (LINK_MODE_NAME_ONLY, LINK_MODE_THREE_WAY,
+              LINK_MODE_STRUCT_ONLY, LINK_MODE_LEX_ONLY)
+"""struct_only / lex_only 是**诊断模式，不是实验臂**。
+
+存在理由：三路全开时 M1=100%，但 W4 显示词面路在 2/3 题与 BM25 序 Spearman>=0.95。
+若不拆开，无法判断 M1 是「关联扩展真的带来转向」还是「一个近似 BM25 的噪声项在
+扰动 argmax」。这两个模式只用于归因，产物里必须标注 diag=True。"""
+
+LINK_SRC_NAME = "name"
+LINK_SRC_STRUCT = "struct"
+LINK_SRC_LEX = "lex"
+
+W_LINK_STRONG = 0.5
+"""强关联（名字命中）在 value 里的系数。等于预注册的 W_UNRESOLVED_LINKED，
+不新增语义——名字路的权重就是既有那条，于是 name_only 模式与旧实现逐位相等（W5）。"""
+
+W_LINK_WEAK = 0.25
+"""弱关联（结构 / 词面）的系数。预注册 0.25 < 0.5。理由：若弱关联也取 0.5，
+等于把锚点铺满全仓，value 就退化成「谁被关联得多谁靠前」，与「哪个函数真的要改」
+无关。这是新常量，不动 W_*，且可一键关闭（link_mode=name_only）。"""
+
+N_STRUCT = 8
+"""每条约束经结构路最多扩几个候选（按 s0_rank 取最近）。预注册，不在 Lite 300 上调。"""
+
+LEX_MIN_SHARED = 2
+"""词面路要求约束标识符与候选词元至少共享几个子词。预注册。
+取 2 而非 1：1 个子词的命中（如 span）几乎每个函数都有，会把弱关联铺满。"""
+
+LEX_COMMON = frozenset(
+    "return if else self def class for in not and or is none true false import "
+    "from the a an to of value values args kwargs result data type name path".split()
+)
+"""词面路要排除的通用标识符。否则任何一行源码都会命中。"""
+
 # ---------------------------------------------------------------- H1 判别力检验
 def relevance_of(evidence, constraint):
     """evidence 与某条约束的**可复核**相关性。0.0 表示不相关。
@@ -313,7 +362,10 @@ class FuncState:
     qname: str
     s0_rank: int = 10 ** 9
     status: str = ST_UNCHECKED
-    linked: set = field(default_factory=set)          # cid 集合
+    # S1d：强 / 弱关联分开记账，每个 cid 都能追溯到具体路（W1 可审计）
+    linked_strong: set = field(default_factory=set)   # 名字命中（强）
+    linked_weak: dict = field(default_factory=dict)   # cid -> link_src(struct/lex)
+    link_src: dict = field(default_factory=dict)      # cid -> 命中的路列表
     claims: list = field(default_factory=list)        # 模型的原始声明（未过闸）
     claimed: dict = field(default_factory=lambda: {V_SUPPORT: set(), V_COUNTER: set(),
                                                    V_UNKNOWN: set()})
@@ -330,6 +382,22 @@ class FuncState:
     def key(self):
         return (self.path, self.qname)
 
+    @property
+    def linked(self):
+        """强并弱。**只读**：写关联一律走 add_link，保证集合与来源表永远一致。"""
+        return set(self.linked_strong) | set(self.linked_weak)
+
+    def add_link(self, cid, src):
+        """登记一条关联并记来源。强路命中时把弱条目清掉（强优先）。"""
+        lst = self.link_src.setdefault(cid, [])
+        if src not in lst:
+            lst.append(src)
+        if src == LINK_SRC_NAME:
+            self.linked_strong.add(cid)
+            self.linked_weak.pop(cid, None)
+        elif cid not in self.linked_strong:
+            self.linked_weak[cid] = src
+
     def verified_counter_cids(self):
         return set(self.verified[V_COUNTER])
 
@@ -341,9 +409,17 @@ class FuncState:
 class M8State:
     """约束—假设—证据状态。纯数据 + 纯规则。"""
 
-    def __init__(self, constraints, rule_w=False):
+    def __init__(self, constraints, rule_w=False,
+                 link_mode=LINK_MODE_NAME_ONLY):
         # Rule W 在新语义下默认关闭，理由见 certify()。开关保留以便审计。
         self.rule_w = bool(rule_w)
+        if link_mode not in LINK_MODES:
+            raise ValueError("未知 link_mode %r，可选 %s" % (link_mode, LINK_MODES))
+        self.link_mode = link_mode
+        # 结构路是否还有扩展余量（每 cid 上限 N_STRUCT 由 _struct_quota 管）
+        self._struct_pending = link_mode in (LINK_MODE_THREE_WAY,
+                                             LINK_MODE_STRUCT_ONLY)
+        self._struct_quota = {}     # cid -> 已扩出的数量（预注册上限 N_STRUCT）
         self.cons = {}
         self.corder = []
         for c in constraints:
@@ -368,40 +444,102 @@ class M8State:
         return st
 
     def auto_link(self, f, body=None):
-        """按锚点把函数关联到约束。名字精确 > 路径/源码词面。
+        """按**三路并集**把函数关联到约束（S1d）。这是 linked 的唯一来源。
 
-        未读函数只能用名字/路径关联；读过之后 body 参与关联（词面命中）。
-        这是 linked 的**唯一**来源，不允许模型直接指定关联。
+        link_mode=name_only（默认关闭扩展）：只走名字路，**与旧实现逐位相等**（W5）。
+        link_mode=three_way：三路并集，强 / 弱分开记账。
+
+        三路定义（全部写死、可复核）:
+          名字 name    锚点出现在 qname/path；或（已读时）出现在函数体中。
+                       命中即**强关联**，权重 W_LINK_STRONG=0.5（= 既有预注册权重）。
+          结构 struct  若存在同文件、已 linked 到 c_i 的函数 g，则 f 继承 c_i 的
+                       弱关联，link_src="struct"。每 c_i 最多 N_STRUCT=8 个，
+                       按 s0_rank 取最近的。这是用户方案第 ③ 步「候选—约束关联」
+                       的近似：关系信息只能走同文件 / 同类包含（库无调用边）。
+          词面 lex     c_i 的 expected/trigger/actual 的标识符子词，与候选的
+                       qname/path 子词（已读时并入 body 子词）至少共享
+                       LEX_MIN_SHARED=2 个非通用子词 → 弱关联，link_src="lex"。
+
+        为什么结构路必须由"已 linked"出发：否则它只能从锚点出发，而锚点本来就是
+        名字路，两路会退化成同一路。这里以"当前已被关联的候选"为种子向外扩一层。
         """
         st = self.fu(f)
-        bn = st.body_norm if body is None else norm_ws(body).lower()
         q = (f.get("qname") or "").lower()
         p = (f.get("path") or "").lower()
+        bn = st.body_norm if body is None else norm_ws(body).lower()
         newly = set()
+
+        # ---------------- 路 1：名字（强） ----------------
         for cid in self.corder:
             c = self.cons[cid]
-            hit = False
-            for a in c.anchors:
-                al = str(a).strip().lower()
-                if not al:
+            if self._name_hit(c, q, p, bn):
+                if cid not in st.linked_strong:
+                    st.add_link(cid, LINK_SRC_NAME)
+                    newly.add(cid)
+
+        if self.link_mode == LINK_MODE_NAME_ONLY:
+            return newly
+
+        # ---------------- 路 2：结构（弱） ----------------
+        # 种子 = 同文件里**已经**被强关联到 c_i 的函数（不含自己）
+        if self.link_mode in (LINK_MODE_THREE_WAY, LINK_MODE_STRUCT_ONLY):
+            by_file = {}
+            for k, s2 in self.funcs.items():
+                if k == st.key or not s2.linked_strong:
                     continue
-                if q == al or q.endswith("." + al) or q.endswith("_" + al):
-                    hit = True
-                    break
-                if al in q or al in p:
-                    hit = True
-                    break
-                if bn and al in bn:
-                    hit = True
-                    break
-            if hit and cid not in st.linked:
-                st.linked.add(cid)
-                newly.add(cid)
+                by_file.setdefault(s2.path, []).append(s2)
+            seeds = by_file.get(st.path, [])
+            for cid in self.corder:
+                if cid in st.linked_strong or cid in st.linked_weak:
+                    continue
+                if self._struct_quota.get(cid, 0) >= N_STRUCT:
+                    continue          # 预注册上限：每 cid 最多扩 N_STRUCT 个
+                hit = any(cid in s2.linked_strong for s2 in seeds)
+                if hit:
+                    st.add_link(cid, LINK_SRC_STRUCT)
+                    self._struct_quota[cid] = self._struct_quota.get(cid, 0) + 1
+                    newly.add(cid)
+
+        # ---------------- 路 3：词面（弱） ----------------
+        if self.link_mode not in (LINK_MODE_THREE_WAY, LINK_MODE_LEX_ONLY):
+            return newly
+        cand_tok = set(tokens(q)) | set(tokens(p))
+        if bn:
+            cand_tok |= set(tokens(bn))
+        cand_tok -= LEX_COMMON
+        if cand_tok:
+            for cid in self.corder:
+                if cid in st.linked_strong or cid in st.linked_weak:
+                    continue
+                c = self.cons[cid]
+                ctok = set()
+                for part in (c.expected, c.trigger, c.actual):
+                    ctok |= set(tokens(part))
+                ctok -= LEX_COMMON
+                if len(ctok & cand_tok) >= LEX_MIN_SHARED:
+                    st.add_link(cid, LINK_SRC_LEX)
+                    newly.add(cid)
         return newly
 
-    def link(self, key, cid):
+    @staticmethod
+    def _name_hit(c, q, p, bn):
+        """名字路的判据（与旧实现逐字节相同，W5 依赖这一点）。"""
+        for a in c.anchors:
+            al = str(a).strip().lower()
+            if not al:
+                continue
+            if q == al or q.endswith("." + al) or q.endswith("_" + al):
+                return True
+            if al in q or al in p:
+                return True
+            if bn and al in bn:
+                return True
+        return False
+
+    def link(self, key, cid, src=LINK_SRC_NAME):
+        """显式登记一条关联（expand 等动作使用）。默认按强关联记。"""
         if key in self.funcs and cid in self.cons:
-            self.funcs[key].linked.add(cid)
+            self.funcs[key].add_link(cid, src)
 
     # ---------- 证据安装（声明层） ----------
     def install(self, f, cid, verdict, evidence, body):
@@ -414,7 +552,9 @@ class M8State:
         st.judged = True
         if verdict in VERDICTS:
             st.claimed[verdict].add(cid)
-        st.linked.add(cid)
+        # 模型判过某条约束 => 该函数与这条约束确有关联。按**强**关联记：
+        # 有判断比锚点匹配更可信，故覆盖弱关联（add_link 内部强优先）。
+        st.add_link(cid, LINK_SRC_NAME)
         return True
 
     # ---------- 结算（认证层） ----------
@@ -505,15 +645,34 @@ class M8State:
         src = st.claimed if layer == "claimed" else st.verified
         n_sup = len(src[V_SUPPORT])
         n_cnt = len(src[V_COUNTER])
-        n_unl = len(st.linked & set(self.unresolved(layer)))
+        # S1d：强 / 弱分开计入，**W_* 预注册权重一个都没改**。
+        #   strong（名字命中）权重 = W_UNRESOLVED_LINKED（0.5，既有那条）
+        #   weak（结构 / 词面）权重 = W_LINK_WEAK（0.25，新常量，可一键关闭）
+        # 保留 unresolved_linked 为"强+弱"的未加权计数，供报告与旧断言兼容。
+        unres = set(self.unresolved(layer))
+        s_unl = len(st.linked_strong & unres)
+        w_unl = len(set(st.linked_weak) & unres)
         return {"support": n_sup, "counter": n_cnt,
-                "unresolved_linked": n_unl, "s0norm": round(s0norm(st.s0_rank), 6)}
+                "unresolved_linked": s_unl + w_unl,
+                "unresolved_linked_strong": s_unl,
+                "unresolved_linked_weak": w_unl,
+                "s0norm": round(s0norm(st.s0_rank), 6)}
 
     def value(self, key, layer="claimed"):
+        """预注册 value(f)，S1d 把 linked 拆成强 / 弱两项，权重不同。
+
+        value = W_SUPPORT*|responsible| + W_UNRESOLVED_LINKED*strong
+              + W_LINK_WEAK*weak - |not_responsible| + W_S0*s0norm
+
+        link_mode=name_only 时 weak 恒为 0，故与旧实现**逐位相等**（W5）。
+        """
         t = self.value_terms(key, layer=layer)
         st = self.funcs[key]
-        return value_from_counts(t["support"], t["unresolved_linked"],
-                                 t["counter"], st.s0_rank)
+        return (W_SUPPORT * t["support"]
+                + W_UNRESOLVED_LINKED * t["unresolved_linked_strong"]
+                + W_LINK_WEAK * t["unresolved_linked_weak"]
+                + W_COUNTER * t["counter"]
+                + W_S0 * s0norm(st.s0_rank))
 
     def rank_key(self, key):
         """最终排序键。主键 support 降序，次键 counter 升序，再次 unresolved 交 linked 降序。"""

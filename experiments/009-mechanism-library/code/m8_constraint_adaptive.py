@@ -81,7 +81,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from m4_curaloc import REL_CONTAIN, REL_IMPORT, REL_NONE, _compact_symbol
 from m8_state import (ACT_CONTINUE, ACT_PAUSE, ACT_SWITCH, ACTIONS,
-                      LEGACY_ALIAS, M8State, ST_QUEUED, VALUE_EPS, V_COUNTER,
+                      LEGACY_ALIAS, LINK_MODE_NAME_ONLY, LINK_MODE_THREE_WAY,
+                      LINK_MODES, M8State, ST_QUEUED, VALUE_EPS, V_COUNTER,
                       V_NOT_RESPONSIBLE, V_RESPONSIBLE, V_SUPPORT, V_UNKNOWN,
                       ActionEngine, Constraint, norm_ws, tokens)
 from mechanism import register
@@ -151,6 +152,13 @@ MAX_EXPAND_ADDED = 12
 
 ANCHOR_MIN_LEN = 3
 """锚点最短长度。太短的锚点会把全仓都关联上，等于没有约束。"""
+
+LINK_MODE = LINK_MODE_NAME_ONLY
+"""全局关联模式默认值。**默认 name_only**，保证既有 A1–A4 / R3 系列读数不变（W5）。
+
+three_way 是 S1d 新增的扩展路，由 ArmSpec.link_mode / 环境变量单独开启，
+不改变任何已发布臂的行为。
+"""
 
 R_ROUNDS = 4
 """多轮臂的判断轮数。1 次拆分 + 4 轮判断 = **5 次调用**（单独计费，不与主臂混算）。
@@ -487,6 +495,7 @@ class M8Mechanism(P1Mechanism):
                 "propagate": spec.propagate,
                 "multi_round": spec.rounds > 1,
                 "cand_mode": CAND_MODE,
+                "link_mode": LINK_MODE,
                 "cand_f_files": CAND_F_FILES,
                 "cand_per_file": CAND_PER_FILE,
                 "pool_floor": POOL_FLOOR,
@@ -824,7 +833,7 @@ class M8Mechanism(P1Mechanism):
         _files, seeds, _lan_allf = self.build_candidates(world)
         allf = _lan_allf
 
-        st = M8State(cons)
+        st = M8State(cons, link_mode=LINK_MODE)
         reader = (lambda f: world.read_function(f, max_lines=BODY_MAX_LINES))
         kw = dict(world=world, state=st, enable=spec.actions, reader=reader,
                   expand_per_route=EXPAND_PER_ROUTE,
@@ -1034,7 +1043,7 @@ class M8Mechanism(P1Mechanism):
         per_round = max(1, spec.per_round)
         self._judge_rounds = rounds
 
-        st = M8State(cons)
+        st = M8State(cons, link_mode=LINK_MODE)
         reader = (lambda f: world.read_function(f, max_lines=BODY_MAX_LINES))
         kw = dict(world=world, state=st, enable=spec.actions, reader=reader,
                   expand_per_route=EXPAND_PER_ROUTE,

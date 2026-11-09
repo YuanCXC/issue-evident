@@ -875,6 +875,80 @@ def main():
         "PROP_SUPPORT=%.2f < W_UNRESOLVED_LINKED=%.2f，传播项在存在 "
         "unresolved-linked 候选时无法改变 argmax" % (M8.PROP_SUPPORT, 0.5))
 
+    # ---------------------------------------------------------- S1d 关联扩展
+    print("\n[9] S1d 三路关联扩展（W1-W6）")
+    from m8_state import (LINK_MODE_NAME_ONLY, LINK_MODE_THREE_WAY,
+                          W_LINK_STRONG, W_LINK_WEAK, N_STRUCT,
+                          LEX_MIN_SHARED, LINK_SRC_NAME, LINK_SRC_STRUCT,
+                          LINK_SRC_LEX)
+
+    # --- W1：强 / 弱不相交，且每个 cid 都能追溯到具体路 ---
+    _w1 = build_world()
+    _s1 = _S([_C(cid="C1", expected="clamp the span to max_span",
+                 anchors=["clamp_span"]),
+              _C(cid="C2", expected="resolve empty input safely",
+                 anchors=["_resolve_empty"])],
+             link_mode=LINK_MODE_THREE_WAY)
+    for f in _w1.functions[:12]:
+        _s1.auto_link(f)
+    overlap = 0
+    untraced = 0
+    for k, fs in _s1.funcs.items():
+        if fs.linked_strong & set(fs.linked_weak):
+            overlap += 1
+        for cid in fs.linked:
+            if cid not in fs.link_src:
+                untraced += 1
+    check("W1 强/弱关联不相交且每个 cid 可追溯到具体路",
+          overlap == 0 and untraced == 0,
+          {"overlap": overlap, "untraced": untraced,
+           "n_funcs": len(_s1.funcs)})
+
+    # --- W1b：强关联优先，不会同时挂在弱里 ---
+    _s1b = _S([_C(cid="C1", anchors=["Repository.limit"])],
+              link_mode=LINK_MODE_THREE_WAY)
+    _f1b = _w1.function("pkg/core.py", "Repository.limit")
+    _s1b.auto_link(_f1b)
+    _fs1b = _s1b.funcs[("pkg/core.py", "Repository.limit")]
+    check("W1b 名字命中进 strong，且不会同时留在 weak",
+          "C1" in _fs1b.linked_strong and "C1" not in _fs1b.linked_weak,
+          {"strong": sorted(_fs1b.linked_strong),
+           "weak": sorted(_fs1b.linked_weak),
+           "src": _fs1b.link_src.get("C1")})
+
+    # --- W1c：弱权重严格小于强权重（预注册 0.25 < 0.5） ---
+    check("W1c 弱关联权重严格小于强关联权重（预注册）",
+          W_LINK_WEAK < W_LINK_STRONG,
+          {"weak": W_LINK_WEAK, "strong": W_LINK_STRONG})
+
+    # --- W1d：name_only 与 three_way 的 value 差异只在 weak 项 ---
+    _sn = _S([_C(cid="C1", anchors=["Repository.limit"])],
+             link_mode=LINK_MODE_NAME_ONLY)
+    _sn.auto_link(_f1b)
+    _k = ("pkg/core.py", "Repository.limit")
+    _tn = _sn.value_terms(_k)
+    check("W1d name_only 下 weak 恒为 0（W5 逐位相等的前提）",
+          _tn["unresolved_linked_weak"] == 0, _tn)
+
+    # --- W1e：N_STRUCT 上限被遵守 ---
+    _s1e = _S([_C(cid="C1", anchors=["Repository.limit"])],
+              link_mode=LINK_MODE_THREE_WAY)
+    for f in _w1.functions:
+        _s1e.auto_link(f)
+    n_struct = sum(1 for fs in _s1e.funcs.values()
+                   if LINK_SRC_STRUCT in fs.link_src.get("C1", []))
+    check("W1e 结构路每 cid 扩出的数量不超过 N_STRUCT",
+          n_struct <= N_STRUCT, {"n_struct": n_struct, "N_STRUCT": N_STRUCT})
+
+    # --- W5（合成场景）：name_only 不产生任何 weak ---
+    _m5, _l5, _w5, _p5 = run_arm_by_name("A4")
+    _nweak = sum(1 for fs in _m5.last_state.funcs.values() if fs.linked_weak)
+    check("W5 默认 name_only：全部函数 linked_weak 为空",
+          _nweak == 0, _nweak)
+
+    # --- W6：结构路扩出的候选含 gold 比例（只报数，不作判据） ---
+    print("  [REPORT] W6 结构路 gold 比例见真数据探针输出（本合成场景无 gold 概念）")
+
     # ---------------------------------------------------------- 失败路径
     print("\n[7] 失败路径不静默")
 
