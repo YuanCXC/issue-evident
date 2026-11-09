@@ -112,6 +112,12 @@ def main():
     ci, nv, ns = s2e.cluster_bootstrap_ci(fr, "v")
     claim["func_ci_lo"] = (round(ci[0], 4) if ci else None, 0.7141)
     claim["func_ci_hi"] = (round(ci[1], 4) if ci else None, 0.9106)
+    # CI 必须连同 seed 一起可复现：与 summary.json 的持久化值核对
+    sj = json.loads((Path(d_real) / "summary.json").read_text(encoding="utf-8"))
+    saved_ci = sj.get("auc_ci_cluster") or [None, None]
+    claim["summary_ci_lo"] = (saved_ci[0], 0.7141)
+    claim["summary_ci_hi"] = (saved_ci[1], 0.9106)
+    claim["bootstrap_seed"] = (s2e.BOOTSTRAP_SEED, 20261112)
 
     pr = pair_rows(recs)
     ppos = [r["v"] for r in pr if r["is_gold"]]
@@ -150,6 +156,9 @@ def main():
         "func_ci_hi": "聚类 bootstrap 1000 次",
         "pair_n_pos": "对级聚合",
         "pair_n_neg": "对级聚合",
+        "summary_ci_lo": "summary.json auc_ci_cluster[0]",
+        "summary_ci_hi": "summary.json auc_ci_cluster[1]",
+        "bootstrap_seed": "脚本 BOOTSTRAP_SEED 常量",
         "probe_records_v2": "position-probe 的 v2 两批",
     }
     fails = 0
