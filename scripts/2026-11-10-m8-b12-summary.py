@@ -70,44 +70,99 @@ def main():
         print("  (missing B1 or B2)")
     print()
 
-    print("== G-B2-3 span / G-B2-4 fallback ==")
+    # **口径已按 2026-11-10 用户裁定变更**：行区间指标整体废弃，
+    # 只保留文件层与函数层。G-B2-3 从「evidence_span 行区间校验通过率」
+    # 改为「源码事实（函数层）有效率」：一条 fact 若其 statement 里的非 issue
+    # 标识符真的出现在所指函数的**函数体**中，即算有效。分子分母都是 fact 条数。
+    # **这个数不能与旧的行区间通过率直接相减**（核验基准从「若干行」放宽到
+    # 「整个函数体」，同一批输出在新口径下必然更高）。
+    print("== G-B2-3 fact 有效率（函数层） / G-B2-4 fallback ==")
     b2 = [r for r in ok if r["arm"] == "B2"]
     if b2:
-        n_pick = sum(len(r.get("picks") or []) for r in b2)
-        n_span = sum(r.get("span_pass") or 0 for r in b2)
+        n_fact = sum(r.get("n_facts") or 0 for r in b2)
+        n_okf = sum(r.get("span_pass") or 0 for r in b2)
         n_fb = sum(1 for r in b2 if r.get("fallback"))
-        span_rate = n_span / max(1, n_pick)
+        fact_rate = n_okf / max(1, n_fact)
         fb_rate = n_fb / max(1, len(b2))
-        summ["G_B2_3_span"] = {"picks": n_pick, "span_pass": n_span,
-                               "rate": round(span_rate, 4)}
+        n_pick = sum(len(r.get("picks") or []) for r in b2)
+        n_link = sum(r.get("picks_with_verified_fact") or 0 for r in b2)
+        summ["G_B2_3_fact"] = {"facts": n_fact, "facts_ok": n_okf,
+                               "rate": round(fact_rate, 4),
+                               "caliber": "statement_symbol_in_function_body"}
         summ["G_B2_4_fallback"] = {"n_tasks": len(b2), "n_fallback": n_fb,
                                    "rate": round(fb_rate, 4)}
-        print("  span %d/%d = %.1f%%  PASS>=80%% -> %s"
-              % (n_span, n_pick, 100 * span_rate,
-                 "PASS" if span_rate >= 0.80 else "FAIL"))
+        summ["feedback_linkage"] = {"picks": n_pick,
+                                    "picks_with_verified_fact": n_link,
+                                    "rate": round(n_link / max(1, n_pick), 4)}
+        print("  fact 有效 %d/%d = %.1f%%  PASS>=80%% -> %s"
+              % (n_okf, n_fact, 100 * fact_rate,
+                 "PASS" if fact_rate >= 0.80 else "FAIL"))
         print("  fallback %d/%d = %.1f%%  PASS<=20%% -> %s"
               % (n_fb, len(b2), 100 * fb_rate,
                  "PASS" if fb_rate <= 0.20 else "FAIL"))
+        print("  **反馈承接率** pick 挂在已核验 fact 上 %d/%d = %.1f%%"
+              % (n_link, n_pick, 100 * n_link / max(1, n_pick)))
+        # **必须分层报**：首批读集合若全是测试文件，模型提不出可核验的源文件事实。
+        # 这不是 B2 的机制问题，是首轮读集合质量问题；两者混算会把 S2a 的
+        # 结论算到 B2 头上。
+        def _is_src(p):
+            return not (p.startswith("tests/") or "/test_" in p
+                        or p.endswith("test.py") or "/tests/" in p)
+        layers = {"srcfile_read": [0, 0], "only_testfile_read": [0, 0]}
+        for r in b2:
+            keys = r.get("read_keys") or []
+            n_src = sum(1 for k in keys if _is_src(k[0]))
+            lay = "srcfile_read" if n_src > 0 else "only_testfile_read"
+            layers[lay][0] += r.get("span_pass") or 0
+            layers[lay][1] += r.get("n_facts") or 0
+        summ["G_B2_3_by_layer"] = {}
+        for lay, (o, t) in layers.items():
+            summ["G_B2_3_by_layer"][lay] = {"ok": o, "facts": t,
+                                            "rate": round(o / max(1, t), 4)}
+            print("     [分层] %-20s fact 有效 %d/%d = %.1f%%"
+                  % (lay, o, t, 100 * o / max(1, t)))
+        print("     **两层不可混算**：only_testfile_read 的失败源于首轮读集合，"
+              "不是 B2 机制问题")
+        print("    （这一项没有预设门槛，但为 0 说明「反馈驱动」只是措辞，"
+              "picks 与该批事实无证据链）")
         why = defaultdict(int)
         for r in b2:
-            for pk in (r.get("picks") or []):
-                why[str(pk.get("span_why"))] += 1
+            for f in (r.get("facts") or []):
+                why[str(f.get("span_why"))] += 1
         summ["G_B2_3_reasons"] = dict(why)
         print("  reasons:", dict(sorted(why.items(), key=lambda x: -x[1])[:6]))
     print()
 
+    def show(tag, c, key):
+        """两种口径分别打印，**不合成单一数字**（§8.0 可比性纪律）。"""
+        f, g = c["caliber_function"], c["caliber_file"]
+        print("== %s ==" % tag)
+        print("  [函数层] %s %d/%d = %.1f%%  ->  %s %d/%d = %.1f%%   差 %+.2f pp"
+              % (c_armA, f["%s_hit" % c_armA], f["den_total"],
+                 100 * f["%s_rate" % c_armA],
+                 c_armB, f["%s_hit" % c_armB], f["den_total"],
+                 100 * f["%s_rate" % c_armB], f["delta_pp"]))
+        print("           CI95 [%+.2f, %+.2f]  McNemar p=%.4g  (n_pairs=%d)"
+              % (f["ci95"][0], f["ci95"][1], f["mcnemar_p"], c["n_pairs"]))
+        print("  [文件层] %s %d/%d = %.1f%%  ->  %s %d/%d = %.1f%%   差 %+.2f pp"
+              % (c_armA, g["%s_hit" % c_armA], g["den_total"],
+                 100 * g["%s_rate" % c_armA],
+                 c_armB, g["%s_hit" % c_armB], g["den_total"],
+                 100 * g["%s_rate" % c_armB], g["delta_pp"]))
+        print("           CI95 [%+.2f, %+.2f]  McNemar p=%.4g"
+              % (g["ci95"][0], g["ci95"][1], g["mcnemar_p"]))
+        print()
+
     if "B2" in arms and "B1" in arms:
-        print("== G-B2-1  B2 - B1 ==")
+        c_armA, c_armB = "B1", "B2"
         c1 = b12.paired_compare(rows, "B1", "B2")
         summ["G_B2_1"] = c1
-        print(json.dumps(c1, ensure_ascii=False, indent=1))
-        print()
+        show("G-B2-1  B2 - B1", c1, "G_B2_1")
     if "B2" in arms and "B0" in arms:
-        print("== G-B2-2  B2 - B0 ==")
+        c_armA, c_armB = "B0", "B2"
         c2 = b12.paired_compare(rows, "B0", "B2")
         summ["G_B2_2"] = c2
-        print(json.dumps(c2, ensure_ascii=False, indent=1))
-        print()
+        show("G-B2-2  B2 - B0'", c2, "G_B2_2")
     if "B1" in arms and "B0" in arms:
         print("== ref  B1 - B0 ==")
         c3 = b12.paired_compare(rows, "B0", "B1")

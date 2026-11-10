@@ -80,14 +80,28 @@ def targets_of(gold, iid):
 
 
 def score_set(rec, tgt, chosen):
-    """chosen 命中了多少「窗口内、首轮未读」的 gold。"""
+    """两套口径同时记（用户 2026-11-10 裁定：文件层 + 函数层，不用行区间）。
+
+    func 层：chosen 命中「窗口内、首轮未读」的 gold 函数
+    file 层：chosen 命中 gold 函数所在文件的命中情况（文件去重后计）
+
+    file 层不是 func 层的替代，而是**更粗一档的读数**：函数选错但文件选对，
+    在 file 层仍算命中。两个数必须分别报，不得混算。
+    """
     read = {tuple(k) for k in (rec.get("read_keys") or [])}
     sl = {(x["path"], x["qname"]) for x in (rec.get("shortlist") or [])}
     pool = (tgt - read) & sl
     hit = [k for k in chosen if k in pool]
+    # 文件层：pool gold 涉及的窗口文件 & chosen 涉及的文件
+    pool_files = {p for (p, q) in pool}
+    chosen_files = {p for (p, q) in chosen}
+    hit_files = chosen_files & pool_files
     return {"n_pool_gold": len(pool), "n_hit": len(hit),
             "hit": [list(k) for k in hit],
-            "pool": sorted(list(k) for k in pool)}
+            "pool": sorted(list(k) for k in pool),
+            "n_pool_files": len(pool_files), "n_hit_files": len(hit_files),
+            "hit_files": sorted(hit_files),
+            "pool_files": sorted(pool_files)}
 
 
 def b0_prime(rec):
@@ -159,19 +173,30 @@ PROMPT_HEAD = """你是仓库级缺陷定位的检查规划器。
 PROMPT_B2_TAIL = """
 
 **输出契约（必须严格遵守）**：只输出 JSON，形如
-{"picks":[{"path":"...","qname":"...","reason":"...",
-"fact_kind":"role|missing_behavior|data_flow|contract",
-"evidence_span":[起始行,结束行],"constraint_cid":"C1"}]}
+{"facts":[{"path":"...","qname":"...",
+           "fact_kind":"role|missing_behavior|data_flow|contract",
+           "statement":"...","constraint_cid":"C1"}],
+ "picks":[{"path":"...","qname":"...","reason":"...","from_facts":[0,2]}]}
 
-其中：
-- evidence_span 是 **[该函数的真实绝对行号]** 区间，必须**抄自上面代码块左侧的行号列**。
-  例如代码块里显示 "  1719| def foo(...)" 与 "  1725|     return bar(...)"，
-  那么引用这段就写 [1719, 1725]。**不要自己编号，不要用相对行号。**
-- 该区间里的代码要真的包含 reason 里引用的符号。
-- constraint_cid 必须是上面列出的真实约束编号。
-- picks 必须恰好 4 条，按推荐优先级排序。
-- **只能从「候选短名单」里选**，不得选「第一批已读函数体」里的函数。
-- 若你无法给出可靠事实，输出 {"fallback": true, "picks": []}。
+**facts 段**（先写，是「观察到的源码事实」）：
+- **path 与 qname 必须分开写**：path 只写文件路径（如 astropy/modeling/separable.py），
+  qname 只写函数名（如 _separable）。**不得**把 path 写成 "路径::函数名" 的合并形式。
+- path/qname 必须是**上面已读函数体**里的某个函数，不能是短名单里的函数。
+- statement 用一句话陈述你从该函数代码**读出的事实**（不是复述 issue）。
+  statement 里至少要出现一个**该函数体里真实存在的标识符**（函数名、变量名、
+  被调用名等），否则这条 fact 判为无效。
+- **不需要输出行号**；引用粒度是「函数」而非「行」。
+- fact_kind 四选一；constraint_cid 必须是上面列出的真实约束编号。
+
+**picks 段**（后写，是「推荐检查的函数」）：
+- 必须恰好 4 条，按优先级排序，**只能从「候选短名单」里选**，
+  不得选「第一批已读函数体」里的函数。
+- **from_facts 是必填的整数下标数组**，指向 facts 里支撑该选择的那几条（如 [0] 或 [0,2]）。
+  允许写 [] 表示「没有源码事实支撑」，但**不允许留空不写**；若 reason 里提到
+  "Fact 0"，则 from_facts 必须含 0。
+- reason 必须说明：**哪条 fact（用 from_facts 的下标引用）**让你认为该函数是
+  「尚未被解释的行为」最可能的所在。
+- 若你无法给出可靠事实，输出 {"fallback": true, "facts": [], "picks": []}。
 """
 
 PROMPT_B1_TAIL = """
@@ -230,54 +255,55 @@ def parse_picks(obj, sl_set):
         k = norm_key(it)
         if k not in sl_set:
             rej.append({"reason": "not_in_shortlist", "key": list(k)}); continue
+        # **from_facts 必须原样透传**。早期版本这里只取了 5 个字段，把 from_facts
+        # 丢掉，导致下游「pick 是否挂在已核验 fact 上」恒为 0——那是解析丢字段，
+        # 不是模型没填。同理 evidence_span 已废弃（指标改为文件层/函数层）。
         out.append({"key": k, "reason": it.get("reason"),
                     "fact_kind": it.get("fact_kind"),
-                    "evidence_span": it.get("evidence_span"),
-                    "constraint_cid": it.get("constraint_cid")})
+                    "constraint_cid": it.get("constraint_cid"),
+                    "from_facts": it.get("from_facts")})
     return out, rej
 
 
-def verify_span(pick, bodies, issue_terms):
-    """B2 的证据行区间校验（协议 §4.14.6）。返回 (ok, why)。
+def verify_fact(fact, bodies, issue_terms, body_index, body_ids):
+    """校验一条 fact。返回 (ok, why)。
 
-    三条都要满足，任何一条不过整条作废：
-      1. evidence_span 是 [lo, hi] 且落在某个**已读函数的真实绝对行区间**内；
-      2. reason 里至少含一个**不在 issue 文本里**的标识符；
-      3. 该区间文本里真的出现 reason 中的那个标识符。
+    **指标口径（2026-11-10 用户裁定）**：只保留**文件层**与**函数层**指标，
+    **不再使用行区间**。因此 evidence_span 不再是判据，也不再要求模型输出。
 
-    第 2 条是关键：若 reason 只用 issue 里已有的词，模型就是在复述 issue，
-    不是「从源码里读出的事实」。
+    校验对象仍是 fact，不是 pick：pick 指向「尚未读的函数」，模型看不到它的体，
+    任何要求 pick 自带源码证据的契约都是结构性不可满足的（早期版本把行区间挂在
+    pick 上，pass 率被压到 42.9%，那是契约错不是模型错）。
+
+    两条都要满足，任何一条不过整条作废：
+      1. (path,qname) 必须是**已读函数**之一（函数层可核验）；
+      2. statement 里至少含一个**不在 issue 文本里**的标识符，且该标识符
+         真的出现在该函数的**函数体**里（不再限定到某几行）。
+
+    第 2 条是关键：若 statement 只用 issue 里已有的词，模型就是在复述 issue，
+    不是「从源码里读出的事实」。取消行区间后，核验基准从「某些行」放宽到
+    「整个函数体」——这会让通过率上升，**必须如实标注口径变化**，不能与
+    带行区间的旧数字直接相减。
     """
-    sp = pick.get("evidence_span")
-    if not (isinstance(sp, (list, tuple)) and len(sp) == 2):
-        return False, "span_missing"
-    try:
-        lo, hi = int(sp[0]), int(sp[1])
-    except Exception:
-        return False, "span_not_int"
-    if lo > hi:
-        return False, "span_inverted"
-    hit = None
-    for (path, qn), txt, s, e in bodies:
-        if s is None or e is None:
-            continue
-        lines = (txt or "").splitlines()
-        real_hi = s + len(lines) - 1
-        if s <= lo and hi <= real_hi:
-            seg = lines[lo - s: hi - s + 1]
-            hit = (seg, "%s::%s" % (path, qn), s)
-            break
-    if hit is None:
-        return False, "span_not_in_any_read_body"
-    seg, where, base = hit
-    seg_text = chr(10).join(seg)
-    words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", pick.get("reason") or ""))
+    key = norm_key(fact)
+    if key not in body_index and "::" in key[0]:
+        # 兜底：模型有时把 path 写成 "路径::函数名"。这是**提示词示例**导致的
+        # 格式偏差，不是事实错误，按等价 key 接受，但要在 why 里留痕。
+        p2, _, q2 = key[0].partition("::")
+        key = (p2.strip(), (key[1] or q2).strip())
+    elif key not in body_index and "::" in key[1]:
+        p2, _, q2 = key[1].partition("::")
+        key = (key[0].strip(), q2.strip())
+    if key not in body_index:
+        return False, "fact_not_an_already_read_function"
+    txt, s, e = body_index[key]
+    words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", fact.get("statement") or ""))
     words -= issue_terms
     if not words:
-        return False, "reason_has_no_non_issue_identifier"
-    if not (words & set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", seg_text))):
-        return False, "reason_symbol_not_in_span"
-    return True, "ok:%s" % where
+        return False, "statement_has_no_non_issue_identifier"
+    if not (words & body_ids.get(key, set())):
+        return False, "statement_symbol_not_in_function_body"
+    return True, "ok:%s::%s" % key
 def run_arm(rec, arm, gold_idxs):
     """跑一题一个臂，返回可落盘记录。"""
     iid = rec["iid"]
@@ -331,18 +357,43 @@ def run_arm(rec, arm, gold_idxs):
     picks, rej = parse_picks(obj, sl_set)
     base["rejected"] = rej[:8]
     base["n_rejected"] = len(rej)
-    base["fallback"] = any(r.get("reason") == "fallback" for r in rej)
+    base["fallback"] = bool(obj.get("fallback")) or any(
+        r.get("reason") == "fallback" for r in rej)
 
     if arm == "B2":
         issue_terms = set(P0.issue_terms(iid)[0])
+        idx = {k: (txt, s, e) for k, txt, s, e in bodies}
+        body_ids = {k: set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", txt or ""))
+                    for k, (txt, s, e) in idx.items()}
+        facts = [f for f in (obj.get("facts") or []) if isinstance(f, dict)][:8]
         n_ok = 0
-        for p in picks:
-            ok, why = verify_span(p, bodies, issue_terms)
-            p["span_ok"] = ok
-            p["span_why"] = why
+        for f in facts:
+            ok, why = verify_fact(f, bodies, issue_terms, idx, body_ids)
+            f["span_ok"] = ok
+            f["span_why"] = why
             n_ok += 1 if ok else 0
+        base["facts"] = facts
+        base["n_facts"] = len(facts)
         base["span_pass"] = n_ok
-        base["span_rate"] = round(n_ok / max(1, len(picks)), 4) if picks else None
+        base["span_rate"] = round(n_ok / max(1, len(facts)), 4) if facts else None
+        # 有多少 pick 明确挂到了一条**通过校验**的 fact 上——这才是「反馈驱动」
+        ok_idx = {i for i, f in enumerate(facts) if f["span_ok"]}
+        for p in picks:
+            ff = p.get("from_facts")
+            ff = [j for j in ff if isinstance(j, int)] if isinstance(ff, list) else []
+            p["from_facts"] = ff
+            p["linked_ok_fact"] = any(j in ok_idx for j in ff)
+        base["picks_with_verified_fact"] = sum(
+            1 for p in picks if p["linked_ok_fact"])
+        # 正文提到 "Fact k" 却没在 from_facts 里填 —— 契约违反率，单独计
+        n_mention = 0
+        for p in picks:
+            ms = re.findall(r"[Ff]act\s*(\d+)", p.get("reason") or "")
+            if ms:
+                n_mention += 1
+                if not p["from_facts"]:
+                    p["contract_violation"] = "mentions_fact_but_empty_index"
+        base["n_reason_mentions_fact"] = n_mention
 
     keys = [p["key"] for p in picks]
     s = score_set(rec, tgt, keys)
@@ -375,36 +426,47 @@ def paired_compare(rows, armA, armB):
     pairs = [(v[armA], v[armB]) for v in by.values() if armA in v and armB in v]
     if not pairs:
         return {"n_pairs": 0}
-    tot = sum(a["n_pool_gold"] for a, b in pairs)
-    ha = sum(a["n_hit"] for a, b in pairs)
-    hb = sum(b["n_hit"] for a, b in pairs)
-    b_only = sum(1 for a, b in pairs if b["n_hit"] > a["n_hit"])
-    a_only = sum(1 for a, b in pairs if a["n_hit"] > b["n_hit"])
-    both = sum(1 for a, b in pairs if a["n_hit"] == b["n_hit"])
-    rng = random.Random(20261112)
-    deltas = []
-    for _ in range(1000):
-        samp = [pairs[rng.randrange(len(pairs))] for _ in range(len(pairs))]
-        t = sum(a["n_pool_gold"] for a, b in samp) or 1
-        d = 100.0 * (sum(b["n_hit"] for a, b in samp) -
-                     sum(a["n_hit"] for a, b in samp)) / t
-        deltas.append(d)
-    deltas.sort()
-    return {
-        "n_pairs": len(pairs),
-        "n_pool_gold_total": tot,
-        "%s_hit" % armA: ha,
-        "%s_hit" % armB: hb,
-        "%s_rate" % armA: round(ha / max(1, tot), 4),
-        "%s_rate" % armB: round(hb / max(1, tot), 4),
-        "delta_pp": round(100.0 * (hb - ha) / max(1, tot), 2),
-        "ci95": [round(deltas[24], 2), round(deltas[974], 2)],
-        "boot_valid": len(deltas),
-        "b_better_tasks": b_only,
-        "a_better_tasks": a_only,
-        "tied_tasks": both,
-        "mcnemar_p": round(mcnemar_p(a_only, b_only), 6),
-    }
+    def block(key_den, key_num):
+        tot = sum(a[key_den] for a, b in pairs)
+        ha = sum(a[key_num] for a, b in pairs)
+        hb = sum(b[key_num] for a, b in pairs)
+        b_only = sum(1 for a, b in pairs if b[key_num] > a[key_num])
+        a_only = sum(1 for a, b in pairs if a[key_num] > b[key_num])
+        both = sum(1 for a, b in pairs if a[key_num] == b[key_num])
+        rng = random.Random(20261112)
+        deltas = []
+        for _ in range(1000):
+            samp = [pairs[rng.randrange(len(pairs))] for _ in range(len(pairs))]
+            t = sum(a[key_den] for a, b in samp) or 1
+            d = 100.0 * (sum(b[key_num] for a, b in samp) -
+                         sum(a[key_num] for a, b in samp)) / t
+            deltas.append(d)
+        deltas.sort()
+        return {
+            "den_total": tot,
+            "%s_hit" % armA: ha, "%s_hit" % armB: hb,
+            "%s_rate" % armA: round(ha / max(1, tot), 4),
+            "%s_rate" % armB: round(hb / max(1, tot), 4),
+            "delta_pp": round(100.0 * (hb - ha) / max(1, tot), 2),
+            "ci95": [round(deltas[24], 2), round(deltas[974], 2)],
+            "b_better_tasks": b_only, "a_better_tasks": a_only,
+            "tied_tasks": both,
+            "mcnemar_p": round(mcnemar_p(a_only, b_only), 6),
+        }
+
+    # 两种口径**分别**算两套数字：行区间已废弃，file / func 各自独立成对。
+    fn = block("n_pool_gold", "n_hit")
+    fl = block("n_pool_files", "n_hit_files")
+    out = {"n_pairs": len(pairs),
+           "caliber_function": fn,
+           "caliber_file": fl}
+    # 顶层保留 func 口径的旧字段名，避免 summary 脚本一次性全改；但**口径必须写明**
+    for k, v in fn.items():
+        out.setdefault(k, v)
+    out["delta_pp_file"] = fl["delta_pp"]
+    out["ci95_file"] = fl["ci95"]
+    out["mcnemar_p_file"] = fl["mcnemar_p"]
+    return out
 
 
 def divergence(rows, armA, armB):
