@@ -88,6 +88,29 @@ def build_h1(st):
     return h
 
 
+def _kept_flag(st, j):
+    """该判断是否过闸门。**H1-f 分母就靠这个字段**。"""
+    try:
+        from m8_state import gate
+        fstat = st.funcs.get((j["func"]["path"], j["func"]["qname"]))
+        body = getattr(fstat, "body_raw", "") or ""
+        kept, _reason = gate(j["verdict"], j.get("evidence") or "", body)
+        return kept == j["verdict"]
+    except Exception:
+        return None
+
+
+def _gate_reason(st, j):
+    try:
+        from m8_state import gate
+        fstat = st.funcs.get((j["func"]["path"], j["func"]["qname"]))
+        body = getattr(fstat, "body_raw", "") or ""
+        _kept, reason = gate(j["verdict"], j.get("evidence") or "", body)
+        return reason
+    except Exception:
+        return None
+
+
 def _ledger_dict(led):
     """Ledger 是 dataclass，没有 as_dict；用 dataclasses.asdict 并补 read_tokens。"""
     try:
@@ -171,14 +194,24 @@ def run_one(arm, iid, terms, text):
             "exec_order": [list(k) for k in exec_order(rep)],
             "n_read": len(exec_order(rep)),
             # ---- 逐条判断：**含 evidence**（s2e 缺的就是这个）----
+            # 逐条判断。**kept 必须落盘**（2026-11-10 Lead 要求）：
+            # H1-f 的分母是「过闸门的 counter 数」，而只存 evidence 无法离线判定
+            # 是否过闸（gate 还要求 evidence 是函数体逐字子串）。缺 kept 时
+            # H1-f 只能给区间 [40.85%, 53.37%]，不能精确定值，也就无法判定。
+            # body_len 用于事后核查 evidence 长度是否可能来自该函数体。
             "jrows": [
                 {
                     "path": j["func"]["path"],
                     "qname": j["func"]["qname"],
                     "cid": j["cid"],
                     "verdict": j["verdict"],
-                    "evidence": j["evidence"],          # <-- 关键
+                    "evidence": j["evidence"],
                     "evidence_len": len(j.get("evidence") or ""),
+                    "kept": _kept_flag(st, j),
+                    "gate_reason": _gate_reason(st, j),
+                    "body_len": len((st.funcs.get(
+                        (j["func"]["path"], j["func"]["qname"])) or
+                        type("X", (), {"body_raw": ""})()).body_raw or ""),
                 } for j in judgments
             ],
             # ---- H1 五个数 ----
