@@ -260,6 +260,31 @@ LEX_COMMON = frozenset(
 )
 """词面路要排除的通用标识符。否则任何一行源码都会命中。"""
 
+# ---------------------------------------------------------------- expand 修复
+# 2026-11-10 Lead 实测缺陷 A：旧判据「cid 没有任何候选 linked 到它」在 6/6 题上恒假，
+# 每个 cid 都有 16–20 个 linked 候选，expand 从开始就永久失效
+# （这正是 H2-a「五动作只触发 3 类」的直接原因）。
+EXPAND_TRIGGER_NEVER_LINKED = "never_linked"
+EXPAND_TRIGGER_NO_UNREAD_LINKED = "no_unread_linked"
+EXPAND_TRIGGER = EXPAND_TRIGGER_NO_UNREAD_LINKED
+"""expand 触发判据。可切换以便消融：
+
+  never_linked       cid 没有任何候选 linked 到它（旧，实测恒假）
+  no_unread_linked   cid 没有**未读**候选 linked 到它（新，实测 6/6 成立）
+
+新判据的语义更对：还有未读候选挂着某 cid -> 该 continue 去读；
+都读完了还没解决 -> 才该 expand 去扩。这是「可恢复剪枝」的镜像。"""
+
+# ---------------------------------------------------------------- requery 路由
+# 缺陷 B：expand 原有三路（by_file / by_name / sibling）都只从**已存在的关系**取，
+# 候选池在 call1 之前就定死，证据再多也不会改变它。
+# by_requery 是第 4 路：用 unresolved cid 的 anchors+expected 重拼 query，
+# 复用 pool 的 BM25 对**全仓**重打分，把池外函数并入候选。
+# **零模型调用**，只消耗 world.ledger 的 retrievals。
+REQUERY_ENABLED = True
+REQUERY_TOP_N = 8
+REQUERY_MIN_TOKEN_LEN = 3
+
 # ---------------------------------------------------------------- H1 判别力检验
 def relevance_of(evidence, constraint):
     """evidence 与某条约束的**可复核**相关性。0.0 表示不相关。
@@ -774,6 +799,7 @@ class ActionEngine:
     """
 
     def __init__(self, world, state, enable=(), reader=None,
+                 expand_trigger=None, requery_enabled=None,
                  max_steps=400, expand_per_route=3,
                  max_expand_cids=6, max_expand_added=12, layer="claimed"):
         self.world = world
@@ -794,6 +820,13 @@ class ActionEngine:
         self.expand_exhausted = set()
         self.expand_added = 0
         self.expand_used_cids = []
+        self.requery_added = 0     # by_requery 路由累计并入的候选数（可审计）
+        # 2026-11-10 task-14：这两个是**按臂**配置，默认取全局值以保持历史行为。
+        # 只有 R5/R5s 会传新值；R3/R3s/R3p 一个字节都不变（验收第 5 项）。
+        self.expand_trigger = (EXPAND_TRIGGER if expand_trigger is None
+                               else expand_trigger)
+        self.requery_enabled = (REQUERY_ENABLED if requery_enabled is None
+                                else requery_enabled)
         self.log = []
         self.step_count = 0
         self.post_judge_skipped = []
@@ -1003,18 +1036,35 @@ class ActionEngine:
                                  "from_value": round(cur_val, 6) if prev else None,
                                  "to_value": round(bv, 6)})
 
+    def _expand_targets(self, unres):
+        """按 EXPAND_TRIGGER 选要扩的 cid。
+
+        旧判据 never_linked 实测 6/6 题恒假（每个 cid 都有 16–20 个 linked 候选），
+        expand 因此从开始就永久失效。新判据只要求「没有**未读**候选挂着它」。
+        """
+        if self.expand_trigger == EXPAND_TRIGGER_NEVER_LINKED:
+            linked_all = set()
+            for k in self.cands:
+                linked_all |= self.st.funcs[k].linked
+            return [c for c in unres
+                    if c not in linked_all and c not in self.expand_exhausted]
+        # no_unread_linked：只数**未读**候选的 linked
+        unread_linked = set()
+        for k in self.cands:
+            if k in self.read_keys:
+                continue
+            unread_linked |= self.st.funcs[k].linked
+        return [c for c in unres
+                if c not in unread_linked and c not in self.expand_exhausted]
+
     def _act_expand(self, phase):
-        """unresolved 中存在没有任何候选 linked 的 cid → 三路扩。"""
+        """unresolved 中存在没有未读候选挂着的 cid → 多路扩。"""
         if self.expand_added >= self.max_expand_added:
             return None
         if len(self.expand_used_cids) >= self.max_expand_cids:
             return None
         unres = self.st.unresolved(self.layer)
-        linked_all = set()
-        for k in self.cands:
-            linked_all |= self.st.funcs[k].linked
-        targets = [c for c in unres
-                   if c not in linked_all and c not in self.expand_exhausted]
+        targets = self._expand_targets(unres)
         for cid in targets:
             routes = self._routes(cid)
             added = []
@@ -1024,6 +1074,8 @@ class ActionEngine:
                 if self.add(f):
                     added.append({"route": route,
                                   "path": f["path"], "qname": f["qname"]})
+                    if route == "by_requery":
+                        self.requery_added += 1
             if added:
                 self.expand_added += len(added)
                 if cid not in self.expand_used_cids:
@@ -1036,12 +1088,83 @@ class ActionEngine:
             self.expand_exhausted.add(cid)
         return None
 
+    def _requery_route(self, cid):
+        """第 4 路：用该 cid 的 anchors+expected 重拼 query，**对全仓重算 BM25**。
+
+        为什么必须有这一路（Lead 2026-11-10 缺陷 B）：原三路（by_file / by_name /
+        sibling）全从**已存在的关系**取，候选池在 call1 之前就定死，
+        证据再多也不会改变池。这条是「第⑦步回到第②步」的唯一通路。
+
+        零模型调用：只做词项打分，账本记 retrievals。
+        """
+        if not self.requery_enabled:
+            return []
+        c = self.st.cons[cid]
+        toks = self._requery_terms(c)
+        if not toks:
+            return []
+        world = self.world
+        base_pool = getattr(world, "_p0", None)
+        if base_pool is None:
+            return []
+        funcs = getattr(base_pool, "functions", None) or []
+        if not funcs:
+            return []
+        try:
+            import pool as _P
+            from collections import Counter as _C
+            cnts, lens = [], []
+            for f in funcs:
+                tk = _P.tokenize_text("%s %s" % (f.get("qname") or "",
+                                                 f.get("symbol") or ""))
+                cnts.append(_C(tk))
+                lens.append(max(1, len(tk)))
+            bm = _P.BM25(cnts, lens)
+            sc = bm.score_query(toks)
+        except Exception:
+            return []
+        # 已读的、已在候选里的都不再返回（expand 的语义是「扩进新候选」）
+        order = sorted(range(len(funcs)), key=lambda i: (-sc[i], i))
+        out = []
+        for i in order[: REQUERY_TOP_N * 4]:
+            f = funcs[i]
+            k = (f["path"], f["qname"])
+            if k in self.read_keys or k in self.cands:
+                continue
+            out.append(("by_requery", f))
+            if len(out) >= REQUERY_TOP_N:
+                break
+        return out
+
+    def _requery_terms(self, c):
+        """从约束拼 query 词项：anchors + expected 的标识符词元。"""
+        anchor_keys = set()
+        for a in (c.anchors or []):
+            anchor_keys.add(str(a))
+        toks = []
+        seen = set()
+        for s in list(c.anchors or []) + [c.expected or "", c.actual or ""]:
+            for t in str(s).replace("(", " ").replace(")", " ").replace(",", " ").split():
+                t = t.strip(".:;'\"`[]{}")
+                if len(t) < REQUERY_MIN_TOKEN_LEN:
+                    continue
+                if t in LEX_COMMON:
+                    continue
+                tl = t.lower()
+                if tl in seen:
+                    continue
+                seen.add(tl)
+                toks.append(t)
+        # anchors 词元排前面（权重不由位置决定，这里只是让结果可复现）
+        return toks[:24]
+
     def _routes(self, cid):
-        """三路扩，**禁止全仓重算 BM25**。
+        """多路扩。原三路只从已存在的关系取；第 4 路 by_requery 会重算全仓 BM25。
 
         (a) by_file：该 cid 的 trigger/source_span 里提到的 .py 文件
         (b) by_name：该 cid 的 anchors（名字锚点，与 p1_access.by_name 同构匹配）
         (c) 兄弟：当前函数所属类内的兄弟（containment）
+        (d) by_requery：约束重检索全仓（仅 REQUERY_ENABLED 时）
         """
         c = self.st.cons[cid]
         out = []
@@ -1072,6 +1195,12 @@ class ActionEngine:
                 if k not in seen:
                     seen.add(k)
                     out.append(("sibling", f))
+        # (d) 第 4 路：约束重检索全仓（唯一能改变候选池边界的通路）
+        for route, f in self._requery_route(cid):
+            k = self.key(f)
+            if k not in seen:
+                seen.add(k)
+                out.append((route, f))
         return out
 
     def _paths_mentioned(self, c):

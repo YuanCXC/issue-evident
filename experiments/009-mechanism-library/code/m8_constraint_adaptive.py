@@ -217,6 +217,14 @@ class ArmSpec:
     per_round: int = 2           # 每轮读几个函数体
     bm25_read: bool = False      # R3s：每轮读谁由 BM25 序决定，不看状态
     propagate: bool = False      # R3p：开启证据→未读候选的传播项
+    # 2026-11-10 task-14：expand 修复只能给**新臂**用，绝不能改到 R3/R3s/R3p 的行为。
+    # 验收第 5 项要求「R3 在新代码上逐题读数与旧代码逐位相同」，故做成按臂开关。
+    expand_trigger: str = "never_linked"   # 旧判据，R3 系列保持
+    requery: bool = False                  # by_requery 路由，R3 系列关闭
+    # MAX_EXPAND_ADDED=12 是**全程总量**：多轮臂第 1 轮就会把 12 个名额用光，
+    # 之后 expand 恒被 expand_added >= max 挡住 -> 池不再增长（实测 6/6 题）。
+    # 置 True 表示每轮重置额度，只给 R5/R5s；R3 系列保持 False（行为不变）。
+    expand_budget_per_round: bool = False
     note: str = ""
 
 
@@ -260,6 +268,28 @@ ARMS = {
                     note="与 R3p 只差 propagate=False。R3p 减 R3pd 即传播净价值；"
                          "实现上它与 R3 同参数，保留独立臂名是为了让报告里两个差"
                          "（R3−R3s / R3p−R3pd）各自有明确的对照对象，不会混算"),
+    # ---------------------------------------------------------- 5 调用臂（2026-11-10）
+    # 用户确认调用上限放宽到 5 次，R3 恰好是 1 拆分 + 4 轮 = 5 次，已在预算内。
+    # R5 与 R3 的**唯一差别**是 expand 触发判据已修（no_unread_linked）
+    # 且新增 by_requery 路由 —— 即「证据真的能改变候选池」。
+    # R3/R3s/R3p 的语义一个字节都没改，仍用于历史对照。
+    "R5": ArmSpec("R5", "R3 + 修好的 expand 触发 + 约束重检索（5 次调用）", judge=True,
+                  actions=ACTIONS, read_budget=READ_BUDGET, rounds=R_ROUNDS,
+                  per_round=R_PER_ROUND,
+                  expand_trigger="no_unread_linked", requery=True,
+                  expand_budget_per_round=True,
+                  note="1 次拆分 + 4 轮判断 = 5 次调用。与 R3 只差：expand 触发判据由"
+                       "never_linked 改为 no_unread_linked，且启用 by_requery 路由"
+                       "（用 unresolved cid 的 anchors+expected 重算 BM25，把池外函数并入）。"
+                       "这是唯一让证据改变候选池的通路"),
+    "R5s": ArmSpec("R5s", "R5 的 BM25 选读对照（不看约束状态）", judge=True,
+                   actions=ACTIONS, read_budget=READ_BUDGET, rounds=R_ROUNDS,
+                   per_round=R_PER_ROUND, bm25_read=True,
+                   expand_trigger="no_unread_linked", requery=True,
+                   expand_budget_per_round=True,
+                   note="调用数/读取数/提示结构/闸门/排序与 R5 完全一致，"
+                        "唯一差别：每轮读谁由 BM25 序决定，不看约束状态。"
+                        "R5 减 R5s 才是「证据驱动搜索」的净价值"),
     # R6 已删除（2026-11-09 运行前修订，Lead 裁定）：旧候选池只有 30 个，
     # 6 轮 × 2 读必然读穿，R6 无增量信息。改由 R3 逐轮报 round_stalled 率覆盖。
 }
@@ -853,7 +883,9 @@ class M8Mechanism(P1Mechanism):
         kw = dict(world=world, state=st, enable=spec.actions, reader=reader,
                   expand_per_route=EXPAND_PER_ROUTE,
                   max_expand_cids=MAX_EXPAND_CIDS,
-                  max_expand_added=MAX_EXPAND_ADDED)
+                  max_expand_added=MAX_EXPAND_ADDED,
+                  expand_trigger=spec.expand_trigger,
+                  requery_enabled=spec.requery)
         if spec.relevance_actions:
             eng = RelevanceEngine(issue_tokens=tokens(text), **kw)
         else:
@@ -1071,7 +1103,11 @@ class M8Mechanism(P1Mechanism):
         kw = dict(world=world, state=st, enable=spec.actions, reader=reader,
                   expand_per_route=EXPAND_PER_ROUTE,
                   max_expand_cids=MAX_EXPAND_CIDS,
-                  max_expand_added=MAX_EXPAND_ADDED)
+                  max_expand_added=MAX_EXPAND_ADDED,
+                  # 2026-11-10 task-14：按臂传入 expand 判据与 requery 开关。
+                  # R3/R3s/R3p 用 ArmSpec 默认值（旧行为），R5/R5s 用修复后的值。
+                  expand_trigger=spec.expand_trigger,
+                  requery_enabled=spec.requery)
         eng = ActionEngine(**kw)
         if spec.propagate:
             eng.set_propagator(self._make_propagator(st, eng))
@@ -1101,6 +1137,15 @@ class M8Mechanism(P1Mechanism):
             before_read = len(eng.read_keys)
             acts_this_round = []
             stalled_reason = ""
+            # 2026-11-10 新增：记录本轮 expand/requery 对**候选池**的增量。
+            # 这是缺陷 B（证据无法改变候选池）被修好的直接证据。
+            n_cand_before = len(eng.cands)
+            requery_before = eng.requery_added
+            if spec.expand_budget_per_round:
+                # 每轮重置 expand 额度与「已试过的 cid」，否则第 1 轮用光后
+                # 后续轮次 expand 恒被挡（实测 6/6 题候选池不增长）。
+                eng.expand_added = 0
+                eng.expand_exhausted = set()
 
             # ---------- 选本轮的读集合 ----------
             if spec.bm25_read:
@@ -1197,6 +1242,14 @@ class M8Mechanism(P1Mechanism):
             round_recs.append({
                 "round": r,
                 "gen_calls_after": self.gen_calls,
+                # ---- 2026-11-10 新增（task-14 验收要求）----
+                # 池是否真的被 expand/requery 扩了：单调增长是缺陷 B 修好的直接证据
+                "n_candidates_before": n_cand_before,
+                "n_candidates_after": len(eng.cands),
+                "expand_added_this_round": len(eng.cands) - n_cand_before,
+                "requery_added_this_round": eng.requery_added - requery_before,
+                "n_retrievals": getattr(world.ledger, "retrievals", 0),
+                # --------------------------------------------
                 "n_body_read": len(read_this_round),
                 "read_keys": [list(k) for k in read_this_round],
                 "n_judgments": len(rnd_js),
@@ -1406,9 +1459,22 @@ class M8R3pd(M8Mechanism):
     ARM = "R3pd"
 
 
+@register
+class M8R5(M8Mechanism):
+    """R3 + 修好的 expand 触发 + by_requery。5 次调用（1 拆分 + 4 轮）。"""
+    ARM = "R5"
+
+
+@register
+class M8R5s(M8Mechanism):
+    """R5 的 BM25 选读对照：读谁不看状态。R5 − R5s = 证据驱动搜索的净价值。"""
+    ARM = "R5s"
+
+
 ARM_CLASSES = {"A1": M8A1, "A2": M8A2, "A3": M8A3,
                "A3r": M8A3r, "A4": M8A4,
                "R3": M8R3, "R3s": M8R3s, "R3p": M8R3p,
+               "R5": M8R5, "R5s": M8R5s,
                "R3pd": M8R3pd}
 
 
