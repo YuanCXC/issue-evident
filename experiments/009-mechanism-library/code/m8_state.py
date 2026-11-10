@@ -759,18 +759,31 @@ class M8State:
         n_rel = sum(1 for c in decided
                     if c["kept"] and relevance_of(c["evidence"], c["constraint"]) > 0)
         cnts = [c for c in decided if c["verdict"] == V_COUNTER]
-        n_cnt_rel = sum(1 for c in cnts
-                        if c["kept"]
-                        and relevance_of(c["evidence"], c["constraint"]) > 0)
+        # **分母必须与分子同口径**（2026-11-10 Lead 复核指出）。
+        # 分子要求 c["kept"]（过闸门），分母若用 len(cnts)（全部 counter），
+        # 算的是「过闸且相关 / 全部 counter」——与 H1-b' 那个错误完全同型。
+        # 协议 §4.1 第 526 行：「rel_rate 的分母是通过闸门的判断数……这一条写死，
+        # 防止事后挑分母」。H1-f 是 verbatim_and_relevant_rate 的 counter 子集，
+        # 分母同理应为「过闸门的 counter 数」。
+        cnts_kept = [c for c in cnts if c["kept"]]
+        n_cnt_rel = sum(1 for c in cnts_kept
+                        if relevance_of(c["evidence"], c["constraint"]) > 0)
         sh = h1_shuffle_test(decided, seed=seed)
         return {
             "n_responsible_not_responsible": n_dec,
             "n_verbatim": n_verb,
             "n_verbatim_and_relevant": n_rel,
             "verbatim_rate": round(n_verb / n_dec, 4) if n_dec else None,
-            "verbatim_and_relevant_rate": round(n_rel / n_dec, 4) if n_dec else None,
+            # 分母 = 过闸门数（协议 §4.1）；旧值保留在 _wrong_den 便于追溯
+            "verbatim_and_relevant_rate": (round(n_rel / n_verb, 4)
+                                           if n_verb else None),
+            "verbatim_and_relevant_rate_wrong_den": (round(n_rel / n_dec, 4)
+                                                     if n_dec else None),
             "n_not_responsible": len(cnts),
+            "n_not_responsible_kept": len(cnts_kept),
             "not_responsible_relevant_rate": (
+                round(n_cnt_rel / len(cnts_kept), 4) if cnts_kept else None),
+            "not_responsible_relevant_rate_wrong_den": (
                 round(n_cnt_rel / len(cnts), 4) if cnts else None),
             "h1_rule": ("verbatim_and_relevant_rate >= 0.40 且 打乱 gap >= 0.10 "
                         "且 not_responsible_relevant_rate >= 0.60"),
