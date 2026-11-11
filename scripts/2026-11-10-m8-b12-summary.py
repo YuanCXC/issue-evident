@@ -28,10 +28,34 @@ def load(d):
     return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+def _firstread_readkeys(path):
+    """从首轮记录取 read_keys，供缺字段的旧记录回退。
+
+    为什么需要：三臂目录是**续跑拼接**的，最早那批记录写于
+    `n_read_srcfile` / `read_keys` 落盘之前。若只在本目录里找，
+    会有一半题「缺首读来源字段」而被分层跳过——那是**字段缺失**，
+    不是「该题没有源文件读取」。
+    """
+    p = Path(path) / "tasks.jsonl"
+    if not p.exists():
+        return {}
+    out = {}
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        out[r["iid"]] = [list(k) for k in (r.get("read_keys") or [])]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
+    ap.add_argument("--firstread",
+                    default="runs/009-mechanism-library/20261110T1920-s2a3-firstread300",
+                    help="首轮记录目录，用于回退读取 read_keys")
     a = ap.parse_args()
+    fr_rk = _firstread_readkeys(a.firstread)
     rows = load(a.run)
     arms = sorted({r["arm"] for r in rows})
     print("run:", a.run)
@@ -110,8 +134,18 @@ def main():
                         or p.endswith("test.py") or "/tests/" in p)
         layers = {"srcfile_read": [0, 0], "only_testfile_read": [0, 0]}
         for r in b2:
-            keys = r.get("read_keys") or []
-            n_src = sum(1 for k in keys if _is_src(k[0]))
+            # 优先用落盘的 n_read_srcfile；旧记录没有该字段时回退到 read_keys。
+            # 两者都缺则**显式报未知**，不得默认归入任何一层——
+            # 默认归类会产生「某层 0/0」这种看着像结论的假读数。
+            if "n_read_srcfile" in r:
+                n_src = r["n_read_srcfile"]
+            else:
+                rk_l = r.get("read_keys") or fr_rk.get(r["iid"])
+                n_src = (sum(1 for k in rk_l if _is_src(k[0]))
+                         if rk_l is not None else None)
+            if n_src is None:
+                print("     [警告] %s 缺首读来源字段，分层跳过该题" % r["iid"])
+                continue
             lay = "srcfile_read" if n_src > 0 else "only_testfile_read"
             layers[lay][0] += r.get("span_pass") or 0
             layers[lay][1] += r.get("n_facts") or 0
@@ -123,6 +157,24 @@ def main():
                   % (lay, o, t, 100 * o / max(1, t)))
         print("     **两层不可混算**：only_testfile_read 的失败源于首轮读集合，"
               "不是 B2 机制问题")
+        # 更严格的一层：**fact 指向的函数本身**是源文件还是测试文件。
+        # 「形式有效但指向测试函数」的 fact 能过核验，却对定位源缺陷无用，
+        # 若并入分子会高估 B2 的实际贡献。
+        cat = {"ok_src": 0, "ok_test": 0, "bad_src": 0, "bad_test": 0}
+        for r in b2:
+            for f in (r.get("facts") or []):
+                s = _is_src(f.get("path") or "")
+                k = ("ok_" if f.get("span_ok") else "bad_") + ("src" if s else "test")
+                cat[k] += 1
+        n_tot = sum(cat.values())
+        summ["fact_category"] = dict(cat)
+        summ["usable_source_facts"] = {
+            "n": cat["ok_src"], "of": n_tot,
+            "rate": round(cat["ok_src"] / max(1, n_tot), 4)}
+        print("     [严格] 可用源码事实（有效 且 指向源文件）%d/%d = %.1f%%"
+              % (cat["ok_src"], n_tot, 100 * cat["ok_src"] / max(1, n_tot)))
+        print("            其中 有效但指向测试文件 %d（能过核验，对定位源缺陷无用）"
+              % cat["ok_test"])
         print("    （这一项没有预设门槛，但为 0 说明「反馈驱动」只是措辞，"
               "picks 与该批事实无证据链）")
         why = defaultdict(int)

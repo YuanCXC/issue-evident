@@ -304,15 +304,47 @@ def verify_fact(fact, bodies, issue_terms, body_index, body_ids):
     if not (words & body_ids.get(key, set())):
         return False, "statement_symbol_not_in_function_body"
     return True, "ok:%s::%s" % key
-def run_arm(rec, arm, gold_idxs):
-    """跑一题一个臂，返回可落盘记录。"""
+_BODY_CACHE = {}
+
+
+def get_bodies_cached(iid, rec):
+    """取回该题首读函数体，同题只建一次 world。"""
+    if iid in _BODY_CACHE:
+        return _BODY_CACHE[iid]
+    b = fetch_bodies(iid, rec.get("read_keys") or [])
+    _BODY_CACHE[iid] = b
+    return b
+
+
+def run_arm(rec, arm, gold_idxs, bodies=None):
+    """跑一题一个臂，返回可落盘记录。
+
+    `bodies` 可由调用方传入，使同一题的三个臂**共用一个 world**。
+    这一点是必需的，不是优化：P1World.close() 会清空类级共享缓存
+    (pool.Pool._cache)，而 close 的理由是 300 题曾把 RSS 打到 17.7 GB。
+    三臂各建一次 world 会让同一快照被重复全量重建，实测在 49/114 处
+    触发 `sqlite3.OperationalError: disk I/O error`（数据库本身完好）。
+    """
     iid = rec["iid"]
-    bodies = fetch_bodies(iid, rec.get("read_keys") or [])
+    if bodies is None:
+        bodies = _BODY_CACHE.get(iid)
+        if bodies is None:
+            bodies = fetch_bodies(iid, rec.get("read_keys") or [])
+            _BODY_CACHE[iid] = bodies
     sl = rec.get("shortlist") or []
     sl_set = {(x["path"], x["qname"]) for x in sl}
     tgt = gold_idxs
+    # **必须把首读来源文件的类型一起落盘**。汇总脚本要按「首轮是否读到源文件」
+    # 分层，若只存 n_read_first，分层只能靠回读首轮记录，容易漏字段导致
+    # 全部落进同一层（实测曾出现 srcfile_read 层 0/0 的假读数）。
+    rk = rec.get("read_keys") or []
+    def _is_src(pth):
+        return not (pth.startswith("tests/") or "/test_" in pth
+                    or pth.endswith("test.py") or "/tests/" in pth)
     base = {"arm": arm, "iid": iid, "k": K,
-            "n_read_first": len(rec.get("read_keys") or []),
+            "n_read_first": len(rk),
+            "n_read_srcfile": sum(1 for k in rk if _is_src(k[0])),
+            "read_keys": [list(k) for k in rk],
             "n_shortlist": len(sl),
             "n_bodies": len(bodies)}
 
@@ -564,15 +596,23 @@ def main():
                 print("[跳过] %s issue 读取失败：%s" % (iid, e))
                 continue
             tgt = targets_of(gold, iid)
-            for arm in arms:
-                if (iid, arm) in done:
-                    continue
+            todo = [x for x in arms if (iid, x) not in done]
+            # **同一题只建一次 world**：三臂共用 bodies。见 run_arm 注释，
+            # 重复建 world 会让同一快照被反复全量重建（8.2 GB 库）。
+            bodies = None
+            if todo and any(x != "B0" for x in todo):
+                try:
+                    bodies = get_bodies_cached(iid, rec)
+                except Exception as e:
+                    print("[警告] %s bodies 取回失败：%s" % (iid, e))
+                    bodies = []
+            for arm in todo:
                 if a.max_wall is not None and (time.time() - t0) >= a.max_wall:
                     print("  [分批] 已达 --max-wall %.0fs" % a.max_wall)
                     print("累计 %d 行" % len(store.read_text(encoding="utf-8").splitlines()))
                     print("-> %s" % out)
                     return 0
-                r = run_arm(rec, arm, tgt)
+                r = run_arm(rec, arm, tgt, bodies=bodies)
                 f.write(json.dumps(r, ensure_ascii=False) + chr(10))
                 f.flush()
                 print("[%d/%d] %-32s %-3s hit=%d/%d %s"
