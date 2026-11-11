@@ -872,8 +872,14 @@ class M8Mechanism(P1Mechanism):
 
     # ---------------------------------------------------------- A2+
     def _run_ladder(self, world, q_terms, text, budget, plan):
-        """A2 / A3 / A3r / A4 的共同主流程。臂之间只差动作集合与判据。"""
-        spec = ARMS[self.ARM]
+        """A2 / A3 / A3r / A4 的共同主流程。臂之间只差动作集合与判据。
+
+        **budget 参数必须传到实际读预算**。早期实现只读 spec.read_budget（A2 固定
+        为 6），调用方传的 budget 形同虚设，导致 K=8 / K=15 与 K=6 读数完全相同。
+        现用 dataclasses.replace 生成一次性副本，不动全局 ARMS 表。
+        """
+        import dataclasses as _dc
+        spec = _dc.replace(ARMS[self.ARM], read_budget=int(budget))
         cons = self.last_constraints or []
         _files, seeds, _lan_allf = self.build_candidates(world)
         allf = _lan_allf
@@ -1369,6 +1375,11 @@ class M8Mechanism(P1Mechanism):
         self.last_plan = plan
         if spec.rerank:
             return self._run_a1(world, text, budget, allf)
+        # **budget 必须真正生效**：早期 _run_ladder 内部用 spec.read_budget，
+        # 外部传入的 budget 只在 fallback 分支用到。于是 K=8 / K=15 三臂
+        # 读数完全相同（都是 6）——那不是「加预算无用」，是参数没生效。
+        # 这里用一次性的 spec 副本覆盖 read_budget，不改全局 ARMS 表
+        # （ARMS 是预注册表，不得被运行期改写）。
         if spec.rounds > 1:
             return self._run_rounds(world, q_terms, text, budget, plan)
         return self._run_ladder(world, q_terms, text, budget, plan)
