@@ -149,6 +149,24 @@ def strip_truth(pair, side):
 
 
 # ---------------------------------------------------------------- 匿名化
+def is_distinctive(s):
+    """一个字符串是否「足以指向具体身份」，匿名化与泄漏断言**必须共用这一条判据**。
+
+    判据：长度 >= 8，且含下划线、混合大小写、或本身很长。
+
+    为什么两侧必须一致（实测教训）：第一版匿名化用这条判据，而
+    assert_no_leak 只要 len >= 4 就查，于是 qname 末段 "path"（4 字符）被
+    判为泄漏——可 "path" 正是候选自己那行 def path(self, name)，它必然出现在
+    自己的函数体里。这是**误报**，不是泄漏：短通用名是代码内容，不是身份。
+
+    反过来，短名也不会真泄漏什么：看到 def path(self, name) 并不能告诉模型
+    这是哪个文件、更不告诉它哪个候选是真实目标。
+    """
+    if len(s) < 8:
+        return False
+    return ("_" in s) or (s.lower() != s) or (len(s) >= 16)
+
+
 def anonymize(text, pair):
     """把候选正文里可能泄漏身份的字面量抹掉。
 
@@ -157,36 +175,45 @@ def anonymize(text, pair):
     及其末段做替换。替换是**幂等**的：先长串后短串，避免先替换短串
     把长串打散。
     """
+    # **只抹文件路径，不动函数名。** 这条是 dry-run 实测后改的，理由有三：
+    #
+    # 1) 破坏代码。第一版把独特函数名替换成「目标」，于是
+    #    def PASSWORD_RESET_TIMEOUT_DAYS(self) 变成 def 目标(self)，
+    #    目标_DEPRECATED_MSG 变成常量名，代码读不通，模型没法判责任。
+    #
+    # 2) 制造不对称伪影。判据是「长度 >= 8」，于是同一对里
+    #    一侧 def path（4 字符，不替换）、另一侧 def 目标（替换），
+    #    模型只要选「代码没被写坏的那个」就能作答。**这是致命的**：
+    #    它测的就不是责任判别了。
+    #
+    # 3) 函数名本来就是合法证据。真实系统里模型看到的就是带真名的函数体，
+    #    把名字抹掉会让实验不再是「部署时会发生的判断」。
+    #    名字也不指向身份——看到 def path(self, name) 并不能告诉你
+    #    它是哪个文件，更不告诉你这一对里哪个是真实目标。
+    #
+    # 故：路径一律抹；qname 保留（它在代码里就是 def 行的一部分）。
     out = text
     keys = []
     for side in ("a", "b"):
         cand = pair.get(side) or {}
-        for k in ("path", "qname"):
-            v = cand.get(k)
-            if v:
-                keys.append(str(v))
-                tail = str(v).split(".")[-1].split("/")[-1]
-                if tail and tail != str(v):
-                    keys.append(tail)
-    # 长串优先，避免短串先把长串切开。
-    # **必须排除 dunder 与 Python 惯用名**：把 __main__ 的末段 __main__
-    # 替换掉会得到 if __name__ == "目标"，直接破坏语法与语义（dry-run 实测）。
-    # 只替换「足够独特」的标识符：长度 >= 8 且含下划线或混合大小写。
-    # 理由（dry-run 实测）：把 config / registry 这类通用模块名也替换掉，
-    # 会让候选变成 "from .目标 import AppConfig"，破坏代码可读性，反而
-    # 干扰模型判断——而这类通用名本身并不指向具体身份。
-    # 真正的身份线索是长而独特的函数名，那类才替换。
-    def _is_distinctive(s):
-        if len(s) < 8:
-            return False
-        return ("_" in s) or (s.lower() != s) or (len(s) >= 16)
-    for k in sorted({x for x in keys if _is_distinctive(x)},
-                    key=len, reverse=True):
-        out = out.replace(k, "目标")
+        v = cand.get("path")
+        if v:
+            keys.append(str(v))
+            # 也抹掉路径的目录前缀与文件名，防止部分出现
+            parts = str(v).split("/")
+            if len(parts) > 1:
+                keys.append("/".join(parts[:-1]) + "/")
+    for k in sorted({x for x in keys if len(x) >= 4}, key=len, reverse=True):
+        out = out.replace(k, "（路径已隐去）")
     return out
 
 
-def assert_no_leak(prompt_text, pair, where=""):
+PY_IDIOM_FILES = {"__init__.py", "__main__.py", "conftest.py", "setup.py",
+                  "manage.py", "test.py", "tests.py", "conf.py"}
+"""Python 惯用文件名。它们出现在任何代码里都合法，不指向具体身份。"""
+
+
+def assert_no_leak(prompt_text, pair, where="", candidate_text=""):
     """硬断言：truth 与真实身份不得出现在 prompt 里。**不通过即 fail-fast。**
 
     检查三类字面量：
@@ -203,25 +230,41 @@ def assert_no_leak(prompt_text, pair, where=""):
     keep = {"__main__", "__init__", "main", "setup", "app", "apps", "base",
             "utils", "test", "tests", "model", "models", "view", "views",
             "config", "registry", "admin", "urls", "conf", "log", "version"}
+    # **只在候选代码块里查，不在 issue 正文里查。**
+    #
+    # 理由（真模型跑到第 13/40 次才暴露）：issue 正文常常自带 traceback，
+    # 里面就写着真实文件路径，例如
+    #     File ".../django/db/models/query.py", line 1175, in _insert
+    # 这时 a.path 出现在 prompt 里，但**它是 issue 原文，不是我们泄漏的**。
+    # 把它当泄漏会直接把整个实验停掉，而实际上抹掉它反而篡改了 issue。
+    #
+    # 判断标准因此改为：身份只能从**候选代码块**里读到。issue 里出现的路径
+    # 是任务输入的一部分，模型本来就该用它——真实系统里也一样。
+    scope = candidate_text if candidate_text else prompt_text
     bad = []
     for side in ("a", "b"):
         cand = pair.get(side) or {}
-        for k in ("path", "qname"):
-            v = cand.get(k)
-            if not v:
+        v = cand.get("path")
+        if not v:
+            continue
+        v = str(v)
+        # **只查路径，不查 qname。** qname 在代码里就是 def 行的一部分，
+        # 是合法证据而非身份泄漏（详见 anonymize 的三条理由）。
+        if v in scope:
+            bad.append("%s.path=%r" % (side, v))
+        for part in v.split("/"):
+            # 惯用文件名不算身份线索：__init__.py / __main__.py / conftest.py
+            # 这类会在任何 Python 代码里合法出现，且完全不指向具体身份。
+            # 实测教训：pytest-11148 的 a.path 以 __init__.py 结尾，被判成泄漏。
+            if part in PY_IDIOM_FILES:
                 continue
-            v = str(v)
-            if len(v) >= 3 and v not in keep and v in prompt_text:
-                bad.append("%s.%s=%r" % (side, k, v))
-            tail = v.split(".")[-1].split("/")[-1]
-            if len(tail) >= 4 and tail not in keep and tail in prompt_text:
-                bad.append("%s.%s末段=%r" % (side, k, tail))
+            if len(part) >= 8 and part.endswith(".py") and part in scope:
+                bad.append("%s.path文件名=%r" % (side, part))
     # 不做裸 ".py" 匹配：函数体里本来就可能有 "django-admin.py" 这类字符串，
     # 那是源码内容，不是身份泄漏（dry-run 实测会误报）。
     # 只查「像路径」的形态：含目录分隔且以 .py 结尾。
-    if re.search(r"[A-Za-z0-9_]\.[A-Za-z0-9_]+/[A-Za-z0-9_./-]*\.py\b",
-                 prompt_text):
-        bad.append("prompt 里出现疑似文件路径")
+    if re.search(r"[A-Za-z0-9_]\.[A-Za-z0-9_]+/[A-Za-z0-9_./-]*\.py\b", scope):
+        bad.append("候选代码块里出现疑似文件路径")
     if bad:
         raise SystemExit(
             "[fail-fast] prompt 泄漏真实身份 %s (%s)\n泄漏项: %s"
@@ -386,7 +429,11 @@ def make_prompt(job):
         text = build_prompt(fa, fb)
     else:
         text = build_prompt(fb, fa)
-    assert_no_leak(text, p, where="%s/%s" % (p.get("pid"), job["direction"]))
+    # 泄漏只在两个候选代码块里查，不在 issue 正文里查——
+    # issue 自带 traceback（含真实路径）是任务输入，不是我们泄漏的。
+    cand_text = fa["code"] + chr(10) + fb["code"]
+    assert_no_leak(text, p, where="%s/%s" % (p.get("pid"), job["direction"]),
+                   candidate_text=cand_text)
     return text, (fa["truncated"] or fb["truncated"])
 
 
