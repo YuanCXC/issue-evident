@@ -125,8 +125,12 @@ class P1World:
 
     def __init__(self, iid: str, db: str = DB,
                  enable=("open_pool", "structure", "source"),
-                 trace=None):
+                 trace=None, query_mode=None):
+        import pool as _P0
         self.iid = iid
+        self.query_mode = query_mode or _P0.QUERY_MODE
+        if self.query_mode not in _P0.QUERY_MODES:
+            raise ValueError(f"未知 query_mode: {self.query_mode!r}")
         self.enable = set(enable)      # 可单独关闭，用于退化一致性测试
         self.ledger = Ledger()
         # 检查轨迹：**纯观察者**。None 表示不开（默认），开了也不改变任何行为。
@@ -212,7 +216,7 @@ class P1World:
         self._by_id = {}
 
     # ---------- 1. 开放候选获取 ----------
-    def build(self, q_terms):
+    def build(self, q_terms, q_text: str | None = None):
         """建全仓函数序。**复用 pool.Pool.build 的同一实现**，只是不截断。
 
         退化一致性：P0 的 `pool(200)` 必须与 `all_functions()[:200]` 逐项相同。
@@ -220,10 +224,13 @@ class P1World:
 
         `self._p0` 同时暴露给验证脚本使用——P0 视图就是同一个 Pool 的
         `pool(200)`，不需要再建一次索引。
+
+        `query_mode` 由 P1World 构造参数决定，透传给 Pool。默认 single，
+        与全部既有读数一致；multi 只在显式开启时生效，且此时需要 q_text。
         """
         import pool as P
-        p = P.Pool(self.iid)
-        p.build(q_terms)
+        p = P.Pool(self.iid, query_mode=self.query_mode)
+        p.build(q_terms, q_text=q_text)
         # P0 的 functions 已是全仓序（只截断在 pool() 里）
         self.functions = p.functions
         self._p0 = p

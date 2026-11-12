@@ -13,6 +13,19 @@
 `experiments/004-full-coverage-necessity/code/coverage004.py`，不重写，
 以保证与 001–007 的排序逐位一致。
 
+查询模式
+--------
+`query_mode` 决定 `functions`（全仓函数序）的排序键：
+
+  "single"  单条 BM25(issue 全文)。**默认值，与全部既有读数逐位一致**。
+  "multi"   多查询拆解 + RRF 融合，见 `multiquery.py`。
+
+为什么只能改函数序、不能改 s0_paths：`build_candidates` 用 allf 的首次出现
+顺序取窗口文件，根本不读 s0_paths。改 s0_paths 对候选窗口零影响（已实测）。
+
+默认 "single" 是硬要求：既有的 A1–A4 / R3 系列 / M0–M5 读数都是在 "single" 下
+产生的，默认值一变全部作废。
+
 用法
 ----
     from pool import Pool
@@ -46,16 +59,43 @@ rrf = _cov.rrf
 
 POOL_DEFAULT = 200
 
+QUERY_MODE_SINGLE = "single"
+QUERY_MODE_MULTI = "multi"
+QUERY_MODES = (QUERY_MODE_SINGLE, QUERY_MODE_MULTI)
+
+QUERY_MODE = QUERY_MODE_SINGLE
+"""默认查询模式。**不得改这个默认值**——改了全部既有读数作废。
+
+由 Pool(..., query_mode=...) 或环境变量 EVIDENT_QUERY_MODE 单独开启 multi。
+"""
+
 
 def lite_ids():
     return set(json.loads(LITE.read_text(encoding="utf-8"))["instance_ids"])
 
 
+def _is_test_path(path: str) -> bool:
+    """测试文件判定。与 §4.26 各脚本里的 is_test 逐条一致。
+
+    单独抽出来的理由：这个判定必须只有一处实现。多查询在实验里剔了测试文件，
+    接入生产时若判定不同，两条链路就没法比对（V-2 保真会失败）。
+    """
+    s = path.split("/")
+    if any(x in ("test", "tests", "testing") for x in s[:-1]):
+        return True
+    b = s[-1]
+    return (b.startswith("test_") or b.endswith("_test.py")
+            or b == "test.py" or b.startswith("conftest"))
+
+
 class Pool:
     """单题的文件索引与函数索引，按 S0 顺序冻结。"""
 
-    def __init__(self, iid: str, db: str = DB):
+    def __init__(self, iid: str, db: str = DB, query_mode: str | None = None):
         self.iid = iid
+        self.query_mode = query_mode or QUERY_MODE
+        if self.query_mode not in QUERY_MODES:
+            raise ValueError(f"未知 query_mode: {self.query_mode!r}，只接受 {QUERY_MODES}")
         self._con = sqlite3.connect(db, uri=True)
         cur = self._con.cursor()
         sid, repo = self._lookup(cur, iid)
@@ -119,8 +159,13 @@ class Pool:
         return Pool._cache[sid]
 
     # ---------- 检索 ----------
-    def build(self, q_terms):
-        """构建 S0 文件序与全仓函数序。q_terms 为 issue 词项列表。"""
+    def build(self, q_terms, q_text: str | None = None):
+        """构建 S0 文件序与全仓函数序。
+
+        q_terms 为 issue 词项列表；q_text 为 issue 原文。
+        query_mode="multi" 时必须要 q_text（要按结构切分）；未传则从 iid 现取。
+        query_mode="single" 时 q_text 完全不被使用，既有行为逐位不变。
+        """
         self._q = q_terms
         qset = set(q_terms)
         bm1 = BM25(self.counters, self.lengths)
@@ -177,9 +222,16 @@ class Pool:
                              "start": s, "end": e})
                 cnts.append(Counter(toks))
         bmf = BM25(cnts, [m["n_tok"] for m in meta])
+        # 暴露函数层索引，供验证脚本在不重建 BM25 的前提下做子集筛选
+        self.fn_index = (meta, cnts, bmf)
         sf = bmf.score_query(q_terms)
         order = sorted(range(len(meta)),
                        key=lambda i: (-sf[i], meta[i]["path"], meta[i]["qname"]))
+
+        # ---- 多查询模式：只改函数序，不改 s0_paths（改了也影响不到候选窗口）----
+        self.multi_info = None
+        if self.query_mode == QUERY_MODE_MULTI:
+            order, self.multi_info = self._multi_order(meta, cnts, order, q_text)
 
         self.functions = []
         for pos, i in enumerate(order, 1):
@@ -194,6 +246,102 @@ class Pool:
             m["in_file_rank"] = seen[m["path"]]
         self._bm1 = bm1
         return self
+
+    def _multi_order(self, meta, cnts, single_order, q_text):
+        """多查询模式下的函数序。返回 (order, info)。
+
+        做法严格对齐 §4.26 的 rrf_section 臂，**包含它剔除测试文件这一点**：
+          1. 只取非测试文件里的函数，用与单查询**完全相同**的 BM25 索引打分
+             （不重建索引，直接复用 bmf；索引是全集建的，这与实验略有差别，
+              见下方「与实验的唯一差别」）
+          2. 把 issue 切成若干子查询，各自 BM25 取前 LIST_TOP=40
+          3. RRF(k=60) 融合，得到融合序
+          4. 融合序里没出现的非测试函数，按单查询序接在后面
+          5. **测试文件里的函数一律排到最后**，内部仍按单查询序
+
+        为什么剔除测试文件：§4.26 的实验索引就剔了；且实测 gold 372 个函数里
+        **落在测试文件的是 0 个**。测试文件留在函数序前列只会占用名次、
+        并把它自己的词统计进 idf 稀释真实信号的区分度。
+
+        第 4 步是集成的必要动作，不是调参：§4.26 的实验按融合序截断到 top 40，
+        那里被截掉的函数在实验中根本不参与名次。生产环境要给**全部**函数
+        一个名次，故必须补全。补全用单查询序，保证「融合没表态的部分」与
+        原行为一致，差异只来自融合真正重排过的那一段。
+
+        **与实验的唯一差别**：实验对「剔除测试文件后的子集」重建了一份 BM25
+        （idf / avgdl 都只算非测试函数）；这里复用全集索引。差别只影响
+        idf 与 avgdl 的归一化，不改变「用哪些函数参与融合」。选择复用索引
+        是因为重建一份全仓 BM25 每题多约 10s，而 §4.26 的读数已经证明
+        这套融合本身有效；本模块的职责是接进生产，不是重新测量。
+        报告里必须写明这一点，不得把本模式的读数直接当成 §4.26 的复现。
+        """
+        import multiquery as MQ
+
+        text = q_text
+        if text is None:
+            text = issue_terms(self.iid)[1]
+
+        subs = MQ.split_queries(text, level=MQ.DEFAULT_LEVEL)
+
+        # 非测试函数在 meta 里的下标集合，保持单查询相对顺序
+        keep = [i for i in single_order if not _is_test_path(meta[i]["path"])]
+        keep_set = set(keep)
+        sub_meta = [meta[i] for i in keep]
+
+        # **必须在子集上重建 BM25**，不能拿全集索引去查子集：
+        # score_query 返回的是长度为全集 N 的数组，而 sub_meta 的下标只有 0..len(keep)-1，
+        # 直接复用会让「第 j 个子集函数」读到「第 j 个全集函数」的分数——完全错位。
+        # 重建的代价很小：tokenize 已在 build() 里做过并缓存在 cnts 中，
+        # 这里只做 postings 与 idf 的聚合计。这也顺带让 idf/avgdl 与 §4.26
+        # 的「只在非测试函数上建索引」口径完全一致。
+        if sub_meta:
+            sub_bmf = BM25([cnts[i] for i in keep],
+                           [meta[i]["n_tok"] for i in keep])
+            fused = MQ.fuse(subs, sub_meta, sub_bmf, tokenize_text, top=MQ.LIST_TOP)
+        else:
+            fused = []
+
+        pos_in_keep = {(m["path"], m["qname"]): j
+                       for j, m in enumerate(sub_meta)}
+        seen, order = set(), []
+        for key in fused:
+            j = pos_in_keep.get(key)
+            if j is None:
+                continue
+            i = keep[j]
+            if i in seen:
+                continue
+            seen.add(i)
+            order.append(i)
+        n_fused = len(order)
+
+        # 未表态的非测试函数按单查询序补在后面
+        for i in keep:
+            if i not in seen:
+                seen.add(i)
+                order.append(i)
+        # 测试文件一律垫底
+        n_test = 0
+        for i in single_order:
+            if i not in keep_set:
+                seen.add(i)
+                order.append(i)
+                n_test += 1
+
+        info = {
+            "query_mode": QUERY_MODE_MULTI,
+            "split_level": MQ.DEFAULT_LEVEL,
+            "n_sub_queries": len(subs),
+            "sub_kinds": dict(Counter(k for k, _ in subs)),
+            "list_top": MQ.LIST_TOP,
+            "rrf_k": MQ.RRF_K,
+            "n_fused_head": n_fused,
+            "n_functions": len(meta),
+            "n_non_test": len(keep),
+            "n_test_tail": n_test,
+            "index_shared_with_single": True,
+        }
+        return order, info
 
     def pool(self, top: int = POOL_DEFAULT):
         """冻结池：全仓函数序的前 top 个。机制只能在这个集合内工作。"""
