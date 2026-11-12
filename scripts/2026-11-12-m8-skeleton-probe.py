@@ -50,6 +50,13 @@ runs/009-mechanism-library/skeleton-matrix.json **逐项相等**（token、压�
 
   未达标 → 止损：方向 15 不进真实模型对照。
 
+  **附加测（必须一起报）**：去重只改渲染、不改信息——每个候选的骨架词元集合
+  在去重前后可精确重建（脚本会逐题验证并计数）。故「去重前后 AUC」按构造相同，
+  那个比较本身给不出信息。去重唯一真实的用途是「同样预算装更多候选」，
+  脚本因此额外报一项预算扩展测：去重后能多装多少候选、未读 gold 能被
+  孤立度排进 top-10 的增益（按题配对，正负都报）。这一项不参与 S3-2 判据，
+  但必须与判据结论并列报出，否则「止损」会漏掉唯一可能成立的那条路径。
+
 任一不达标即如实报「止损」，**不换口径凑数**。
 
 --------------------------------------------------------------------------------
@@ -291,17 +298,17 @@ def param_names(text):
     return names
 
 
-def unique_resolve(param, unread_bare):
+def unique_resolve(param, unread_bare_counts):
     """某个参数名能否**唯一解析**到未读 gold 候选。
+
+    unread_bare_counts: {裸名: 该裸名对应的未读 gold 个数}（Counter）
 
     口径（严格，先冻结）：参数名与某个未读 gold 的裸名**完全相同**才算解析成功；
     若同名的未读 gold 多于一个，则视为歧义、不计入。
     这是下界——真实用途可能允许「参数名定位到所在文件/类」这类更宽的解析，
     但那需要额外假设，本轮不引入。
     """
-    if param in unread_bare:
-        return len(unread_bare[param]) == 1
-    return False
+    return unread_bare_counts.get(param, 0) == 1
 
 
 # ---------------------------------------------------------------- 臂 B 表示
@@ -415,6 +422,12 @@ def run_arm_a(cache, gold, verbose=True):
             ib = set(ID.findall(bb))
             cue_calls += len(unread_bare_set & ia)
             cue_dflow += len(unread_bare_set & ib)
+            # 分母必须与 skeleton-matrix.py 同口径：**每个函数体各计一次**
+            # （该题未读 gold 裸名数 × 6 个已读体）。若改成按题计一次，
+            # 分母缩 6 倍、百分比虚高 6 倍，就与 §4.16.2 的 4.65% 不可比。
+            if unread_bare_set:
+                tot["S4_calls"]["cue_den"] += len(unread_bare_set)
+                tot["S4_dflow"]["cue_den"] += len(unread_bare_set)
             # 参数名指向率（唯一解析口径）
             pn = param_names(txt)
             if pn:
@@ -426,9 +439,6 @@ def run_arm_a(cache, gold, verbose=True):
                     1 for x in pn if x in unread_bare_set and not unique_resolve(x, bare_count))
                 if hit:
                     task_hit += 1
-        if unread_bare:
-            tot["S4_calls"]["cue_den"] += len(unread_bare)
-            tot["S4_dflow"]["cue_den"] += len(unread_bare)
         tot["S4_calls"]["tok"] += t_calls
         tot["S4_dflow"]["tok"] += t_dflow
         tot["S4_calls"]["cue"] += cue_calls
@@ -759,11 +769,11 @@ def sweep_lines(cache, gold, caps=(4, 8, 12, 16, 24, 32, None)):
             ub = {bare(q) for (_p, q) in (tgt - read)}
             if not ub:
                 continue
-            den += len(ub)
             for b in rec["bodies"]:
                 txt = b.get("text") or ""
                 a = s4_calls(txt)
                 bb, _info = dflow_of(txt, max_lines=cap)
+                den += len(ub)      # 每体各计一次，与 skeleton-matrix 同口径
                 tot_c += len(toks(a))
                 tot_d += len(toks(bb))
                 cue_c += len(ub & set(ID.findall(a)))
@@ -960,6 +970,15 @@ def main():
                  "达标" if a["s3_1"]["pass_cue"] else "未达标",
                  "达标" if a["s3_1"]["pass_token"] else "未达标"))
         print("  %.0fs" % (time.time() - t0))
+        # 派生自检：S4_calls 线索必须等于已发布的 4.65%（分母口径守卫）
+        ref_cue = sc["details"][1]["reference"]["cue_pct"] if sc.get("details") else None
+        cue_ok = (ref_cue is not None
+                  and abs(a["S4_calls"]["cue_pct"] - ref_cue) <= 0.05)
+        checks.append({"name": "臂 A 的 S4_calls 线索 == 已发布基线",
+                       "pass": cue_ok,
+                       "detail": "本脚本 %.2f%% vs matrix %.2f%%（分母口径守卫；"
+                                 "按题计分母会虚高约 6 倍）"
+                                 % (a["S4_calls"]["cue_pct"], ref_cue or -1)})
         result["arm_a_direction14"] = a
         checks.append({"name": "S3-1", "pass": a["s3_1"]["pass"],
                        "detail": "线索 %+.2fpp（门槛 +%.1f），token %+.2f%%（上限 +%.0f%%）"

@@ -412,12 +412,33 @@ def spearman(xs, ys):
 
 
 # ---------------------------------------------------------------- 分层与抽样
+POOL_CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+
+
+def load_pool_cache() -> dict:
+    """读 009 已落盘的池缓存（300 题，每题 pool=200 条，含 s0_rank）。
+
+    为什么用缓存而不是每题重建 Pool：重建 300 次 Pool 要读 297 个唯一快照的
+    全部文件内容（实测跑到 250 题 RSS 17.7 GB），而分层只需要 (path, qname,
+    s0_rank)。**两者口径相同**——缓存就是 pool.pool(200) 的落盘结果。
+    """
+    out = {}
+    with gzip.open(POOL_CACHE, "rt", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            out[d["iid"]] = d["pool"]
+    return out
+
+
 def compute_eligible(limit=None):
-    """零调用：算 eligible 与分层键 r_min。"""
+    """零调用：算 eligible 与分层键 r_min。**不建 Pool，用池缓存。**"""
     import evaluate as E
     import pool as P0
 
     gold = E.load_gold(P0.lite_ids())
+    cache = load_pool_cache()
     iids = sorted(gold)
     if limit:
         iids = iids[:limit]
@@ -428,19 +449,15 @@ def compute_eligible(limit=None):
         if not tset:
             rows.append({"iid": iid, "eligible": False, "why": "no_func_gold"})
             continue
-        try:
-            terms, text = P0.issue_terms(iid)
-            import p1_access as P1
-            w = P1.P1World(iid, query_mode="single")
-            w.build(terms, q_text=text)
-            p0 = w._p0
-            pool_ranks = {}
-            for f in p0.pool(POOL_TOP):
-                pool_ranks[(f["path"], f["qname"])] = f["s0_rank"]
-            w.close()
-        except Exception as exc:
-            rows.append({"iid": iid, "eligible": False, "why": f"err:{exc}"})
+        pool = cache.get(iid)
+        if pool is None:
+            rows.append({"iid": iid, "eligible": False, "why": "no_pool_cache"})
             continue
+        pool_ranks = {}
+        for f in pool:
+            if P0._is_test_path(f["path"]):
+                continue
+            pool_ranks[(f["path"], f["qname"])] = f["s0_rank"]
         in_pool = [pool_ranks[t] for t in tset if t in pool_ranks]
         if not in_pool:
             rows.append({"iid": iid, "eligible": False, "why": "gold_not_in_pool",
@@ -846,6 +863,51 @@ def mode_run(limit=None):
     return res
 
 
+def mode_payload_diag():
+    """payload 规模诊断：找出 rerank 在多大请求体上开始稳定失败。
+
+    动机：smoke 首题即 10 次重试全失败，而 2 文档的探测请求能成功。
+    必须分清「服务不稳」与「请求体过大」——后者是**我们必须适配的接口约束**，
+    前者是环境问题，两者对能不能跑完 40 题的结论完全不同。
+    """
+    import pool as P0
+    rows = []
+    iid = "astropy__astropy-12907"
+    t = build_task(iid)
+    w, cands, issue = t["world"], t["cands"], t["issue"]
+    docs = [func_text(w, f) for f in cands]
+    print("候选 %d 个，文本合计 %d 字符" % (len(docs), sum(len(d) for d in docs)))
+    for n in (2, 8, 16, 32, 64):
+        chunk = docs[:n]
+        payload = {"model": ENVV.get("RERANK_MODEL", ""), "query": issue,
+                   "documents": chunk, "top_n": len(chunk),
+                   "return_documents": False}
+        size = len(json.dumps(payload).encode("utf-8"))
+        rec = {"n_docs": n, "payload_bytes": size}
+        t0 = time.time()
+        try:
+            body, secs = _retry_post(ENVV["RERANK_BASE_URL"],
+                                     ENVV["RERANK_API_PATH"],
+                                     ENVV["RERANK_API_KEY"], payload,
+                                     "payload-%d" % n, max_retry=4,
+                                     timeout=120)
+            u = body.get("usage") or {}
+            rec.update({"ok": True, "secs": round(secs, 2),
+                        "tokens": (u.get("tokens") or {}).get("input_tokens"),
+                        "n_results": len(body.get("results") or [])})
+        except Exception as exc:
+            rec.update({"ok": False, "err": str(exc)[:160],
+                        "elapsed": round(time.time() - t0, 1)})
+        rows.append(rec)
+        print(json.dumps(rec, ensure_ascii=False), flush=True)
+        time.sleep(2)
+    w.close()
+    RUN.mkdir(parents=True, exist_ok=True)
+    (RUN / "payload-diag.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    return rows
+
+
 def mode_net_diag(tries=5, gap=15.0):
     """网络可达性诊断：同一极短请求重复 N 次，间隔 gap 秒。
 
@@ -902,7 +964,8 @@ def mode_net_diag(tries=5, gap=15.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", required=True,
-                    choices=("api-probe", "net-diag", "plan", "smoke", "run"))
+                    choices=("api-probe", "net-diag", "payload-diag",
+                             "plan", "smoke", "run"))
     ap.add_argument("--n", type=int, default=N_SMOKE)
     ap.add_argument("--limit", type=int, default=None)
     a = ap.parse_args()
@@ -911,6 +974,8 @@ def main():
         mode_api_probe()
     elif a.mode == "net-diag":
         mode_net_diag()
+    elif a.mode == "payload-diag":
+        mode_payload_diag()
     elif a.mode == "plan":
         mode_plan()
     elif a.mode == "smoke":
