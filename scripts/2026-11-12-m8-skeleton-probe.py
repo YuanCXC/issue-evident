@@ -334,13 +334,18 @@ def dedup_render(entries):
     """把 K 个候选的骨架渲染成「共有部分一次 + 各自差异」。
 
     entries: [(key, token_set), ...]，key = (path, qname)
-    输出文本 + 统计。共有部分 = 出现在 >= 2 个候选里的词元（只写一次）。
+
+    **只有出现在全部候选里的词元才能提到外面**。首版用了「>= 2 个候选」，
+    那是有损的：只在 2 个候选里共有的词元会被写进公共段，于是第 3 个候选
+    重建时会凭空多出这个词元。实测该口径下 0/82 题可精确重建，是构造错误，
+    不是数据问题。改为「全部候选共有」后重建才是恒等的。
     """
+    n = len(entries)
     df = Counter()
     for _k, ts in entries:
         for t in ts:
             df[t] += 1
-    shared = {t for t, c in df.items() if c >= 2}
+    shared = {t for t, c in df.items() if c == n and n >= 2}
     lines = ["# shared(%d): %s" % (len(shared), " ".join(sorted(shared)))]
     for k, ts in entries:
         diff = ts - shared
@@ -568,10 +573,16 @@ def run_arm_b(cache, gold, world_for, verbose=True):
         savings.append(100.0 * (t_plain - t_dedup) / t_plain)
 
         # --- 构造性质验证：去重前后骨架集合必须可精确重建
+        # 每行形如 "path::qname | tok tok ..."，必须**先切掉前缀**再取词元，
+        # 否则 path/qname 本身会被当成词元混进重建集合（首版就错在这里）。
         set_identity_total += 1
-        rebuilt = [set(x.split()) if x.split() else set()
-                   for x in dedup.splitlines()[1:]]
-        if all(rebuilt[i] | shared == entries[i][1] for i in range(len(entries))):
+        rebuilt = []
+        for x in dedup.splitlines()[1:]:
+            tail = x.split(" | ", 1)[1] if " | " in x else ""
+            rebuilt.append(set(tail.split()) if tail else set())
+        if (len(rebuilt) == len(entries)
+                and all(rebuilt[i] | shared == entries[i][1]
+                        for i in range(len(entries)))):
             set_identity_ok += 1
 
         if len(entries) > 1:
@@ -632,8 +643,11 @@ def run_arm_b(cache, gold, world_for, verbose=True):
         "set_identity": {
             "checked": set_identity_total,
             "reconstruct_ok": set_identity_ok,
+            "rule": "公共段只收「全部候选共有」的词元（n>=2 时）",
             "note": ("去重前后每个候选的骨架词元集合可精确重建，故任何只依赖该集合"
-                     "的可分性度量**按构造**与去重无关。这是构造性质，不是实测发现。"),
+                     "的可分性度量**按构造**与去重无关。这是构造性质，不是实测发现。"
+                     "首版把公共段定为「>=2 个候选共有」，那是有损的（0/82 可重建），"
+                     "已改为「全部候选共有」。"),
         },
         "s3_2": {
             "criterion": ("token 节省 >= %.0f%% 且 AUC >= %.2f"
@@ -1028,6 +1042,11 @@ def main():
               % (bb["mean_gold_hit_gain_at_10"], bb["n_task_gain_pos"],
                  bb["n_task_gain_neg"]))
         b["budget_extension"] = bb
+        si = b["set_identity"]
+        checks.append({"name": "去重前后骨架集合可精确重建（构造性质的前提）",
+                       "pass": si["reconstruct_ok"] == si["checked"],
+                       "detail": "%d/%d 题可重建" % (si["reconstruct_ok"],
+                                                     si["checked"])})
         result["arm_b_direction15"] = b
         checks.append({"name": "S3-2", "pass": b["s3_2"]["pass"],
                        "detail": "节省 %.2f%%（门槛 %.0f%%），AUC %.4f（门槛 %.2f）"

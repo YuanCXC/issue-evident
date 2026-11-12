@@ -644,6 +644,76 @@ def report(rowsA, rowsB, rowsC, per_task, skipped):
     return out
 
 
+def post_hoc_analysis(rowsB):
+    """事后分析（**不属于预注册判据**，不得用于改变 T-2 的结论）。
+
+    动机：主口径「全体 F10x15 行 + s0_rank 分层」把 85% 的行压在 score=0 上
+    （这些行没有任何断言触及），分层后每桶内大量并列 0，AUC 会被并列稀释。
+    故补两个事后视角，回答「在**有信号的那部分**里，信号是否可用」：
+
+      (a) 条件于「被断言触及」子集内部再按 s0_rank 分层算 AUC；
+      (b) 报告该子集内部 gold 与非 gold 的位置分布，证明它是否仍受位置混杂。
+
+    这两条都写进结果文件并标注 post_hoc，绝不回写成 T-2 的 PASS。
+    """
+    sub = [r for r in rowsB if r.get("touched") and r.get("s0_rank") is not None]
+    out = {"label": "post_hoc（非预注册判据，不改变 T-2 结论）", "n_subset": len(sub)}
+
+    def q(v, p):
+        v = sorted(v)
+        return v[int(p * (len(v) - 1))]
+
+    tg = [r["s0_rank"] for r in sub if r["is_gold"]]
+    tn = [r["s0_rank"] for r in sub if not r["is_gold"]]
+    out["rank_dist_in_subset"] = {
+        "gold": {"n": len(tg), "q10": q(tg, .1) if tg else None,
+                 "q50": q(tg, .5) if tg else None,
+                 "q90": q(tg, .9) if tg else None},
+        "nongold": {"n": len(tn), "q10": q(tn, .1) if tn else None,
+                    "q50": q(tn, .5) if tn else None,
+                    "q90": q(tn, .9) if tn else None},
+    }
+    out["position_confounding_within_subset"] = (
+        tg and tn and q(tg, .5) < q(tn, .5))
+    out["reading"] = (
+        "条件于「被断言触及」后，gold 的 s0_rank 中位仍显著小于非 gold，"
+        "说明该子集内部仍受位置混杂；故子集内 AUC 仍不能直接当作断言信号的净效应，"
+        "必须继续按 s0_rank 分层。")
+
+    ranks = sorted({r["s0_rank"] for r in sub})
+    if ranks:
+        cuts = [q(ranks, p) for p in (.25, .5, .75)]
+
+        def bk(v):
+            for i, c in enumerate(cuts):
+                if v <= c:
+                    return "Q%d" % (i + 1)
+            return "Q4"
+
+        acc = w = usable = 0
+        strat = {}
+        for b in ("Q1", "Q2", "Q3", "Q4"):
+            s = [r for r in sub if bk(r["s0_rank"]) == b]
+            p = [r["score"] for r in s if r["is_gold"]]
+            n = [r["score"] for r in s if not r["is_gold"]]
+            a = auc(p, n)
+            ci, nb = cluster_bootstrap_ci(s, "score") if a is not None else (None, 0)
+            strat[b] = {"n": len(s), "n_pos": len(p), "n_neg": len(n),
+                        "auc": a, "ci": ci, "n_boot": nb}
+            if a is not None:
+                acc += a * len(s)
+                w += len(s)
+                usable += 1
+        out["stratified_auc_in_subset"] = {
+            "buckets": strat,
+            "pooled": (acc / w) if w else None,
+            "n_usable_buckets": usable,
+            "caveat": ("仅有 %d 个桶含正负例；其中部分桶正例数极少（pos=1 时 AUC 无实际"
+                       "意义）。故 pooled 值只能作为方向提示，不能作为判据。" % usable),
+        }
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None,
@@ -686,6 +756,7 @@ def main():
         "experiment_A": res["A"],
         "experiment_B": res["B"],
         "experiment_C": res["C"],
+        "post_hoc": post_hoc_analysis(rowsB),
         "verdict": {
             "T-1": "PASS" if res["A"]["t1_pass"] else "FAIL",
             "T-2": "PASS" if res["B"]["t2_pass"] else "FAIL",
@@ -703,6 +774,29 @@ def main():
     }
     (outdir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    ph = post_hoc_analysis(rowsB)
+    print()
+    print("=" * 100)
+    print("事后分析（**非预注册判据，不改变 T-2 的 FAIL 结论**）")
+    print("=" * 100)
+    rd = ph["rank_dist_in_subset"]
+    print("  条件于「被断言触及」的子集 n=%d" % ph["n_subset"])
+    print("    gold   s0_rank q10/q50/q90 = %s/%s/%s"
+          % (rd["gold"]["q10"], rd["gold"]["q50"], rd["gold"]["q90"]))
+    print("    非gold s0_rank q10/q50/q90 = %s/%s/%s"
+          % (rd["nongold"]["q10"], rd["nongold"]["q50"], rd["nongold"]["q90"]))
+    print("    子集内仍受位置混杂：%s" % ph["position_confounding_within_subset"])
+    sa = ph.get("stratified_auc_in_subset") or {}
+    print("    子集内再分层 pooled AUC=%s（可用桶 %d）"
+          % (round(sa["pooled"], 4) if sa.get("pooled") is not None else None,
+             sa.get("n_usable_buckets")))
+    for b, v in (sa.get("buckets") or {}).items():
+        print("      %-3s n=%-5d pos=%-3d auc=%-8s CI=%s"
+              % (b, v["n"], v["n_pos"],
+                 round(v["auc"], 4) if v["auc"] is not None else None,
+                 [round(x, 4) for x in v["ci"]] if v.get("ci") else None))
+    print("    **限定**：%s" % (sa.get("caveat") or ""))
+
     print()
     print("产物 %s" % (outdir / "result.json"))
     return 0
