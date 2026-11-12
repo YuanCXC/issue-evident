@@ -122,8 +122,12 @@ def gold_targets(iid, gold):
     return set(map(tuple, gold[iid]["targets"])) if iid in gold else set()
 
 
-def run_task(iid, gold, K):
-    """返回该题在 K 读集合下的全部读数。gold 只在函数末尾 join。"""
+def run_task_all_k(iid, gold, ks):
+    """一次建索引，对多个 K 各算一份读数。**gold 只在末尾 join。**
+
+    为什么改成一次遍历：P1World.build + StructGraph + call_edges 合计约 20s/题，
+    而它们与 K 无关。原实现按 (iid, K) 跑两遍，等于把 20s 付两次。
+    """
     terms, _text = P0.issue_terms(iid)
     w = P1.P1World(iid)
     try:
@@ -132,95 +136,93 @@ def run_task(iid, gold, K):
         funcs = p0.functions
         g = SG.StructGraph(p0)
 
-        # ---------- 读集合（代理）与候选宇宙 ----------
-        read = [(f["path"], f["qname"]) for f in funcs[:K]]
-        read_set = set(read)
-        read_files = {p for p, _ in read}
+        # ---------- 与 K 无关的量（只算一次）----------
         all_funcs = {(f["path"], f["qname"]) for f in funcs}
-        unread = all_funcs - read_set
         pool_files = set(top_files(funcs, POOL_F_FILES))
         pool_funcs = {(f["path"], f["qname"]) for f in funcs if f["path"] in pool_files}
+        path_funcs = {}
+        for f in funcs:
+            path_funcs.setdefault(f["path"], set()).add((f["path"], f["qname"]))
+        cls_funcs = {}
+        for f in funcs:
+            if "." in f["qname"]:
+                cls_funcs.setdefault(f["qname"].rsplit(".", 1)[0], set()).add(
+                    (f["path"], f["qname"]))
 
-        fbp = funcs_by_path(funcs)
         imp = g.import_edges()
         inh = g.inherit_edges()
-        imp_unres = g._cnt["imports_unresolved"]
-        imp_total = g._cnt["imports_total"]
-        inh_unres = g._cnt["inherit_unresolved"]
-        ast_fail = g._cnt["ast_parse_failed"]
-
-        # ---------- imp_fwd ----------
-        fwd_files = {b for (a, b) in imp if a in read_files}
-        imp_fwd = {(f["path"], f["qname"])
-                   for p in fwd_files for f in funcs if f["path"] == p}
-
-        # ---------- imp_rev ----------
-        rev_files = {a for (a, b) in imp if b in read_files}
-        imp_rev = {(f["path"], f["qname"])
-                   for p in rev_files for f in funcs if f["path"] == p}
-
-        # ---------- inh ----------
         bases = {}
         for child, base in inh:
             bases.setdefault(child, set()).add(base)
-        read_cls = {qn.rsplit(".", 1)[0] for _p, qn in read if "." in qn}
-        base_cls = set()
-        for c in read_cls:
-            base_cls |= bases.get(c, set())
-        inh_exp = {(f["path"], f["qname"]) for f in funcs
-                   if "." in f["qname"]
-                   and f["qname"].rsplit(".", 1)[0] in base_cls}
-
-        # ---------- call 边（同口径重算）----------
         calls = g.call_edges(resolve=True)
-        call_unres = g._cnt["call_unresolved"]
-        call_exp = {tuple(dst) for (src, dst) in calls
-                    if tuple(src) in read_set and tuple(dst) not in read_set}
-
-        def strip(s):
-            return {x for x in s if x not in read_set}
-
-        routes = {
-            "imp_fwd": strip(imp_fwd),
-            "imp_rev": strip(imp_rev),
-            "inh": strip(inh_exp),
-            "call": strip(call_exp),
+        unk = {
+            "imports_total": g._cnt["imports_total"],
+            "imports_unresolved": g._cnt["imports_unresolved"],
+            "inherit_unresolved": g._cnt["inherit_unresolved"],
+            "n_inherit_edges": len(inh),
+            "ast_parse_failed": g._cnt["ast_parse_failed"],
+            "call_unresolved_names": g._cnt["call_unresolved"],
+            "n_call_edges": len(calls),
         }
-        routes["all"] = routes["imp_fwd"] | routes["imp_rev"] | routes["inh"]
-        routes["all_outside_pool"] = routes["all"] - pool_funcs
-        # 池内视角：排序改动只能重排**候选池内**的函数，池外的要先进池才有意义。
-        # 这个口径才与「把边指向的候选提到 BM25 之前」（§4.19.5 的 edge-first）可比。
-        routes["all_in_pool"] = routes["all"] & pool_funcs
-        routes["call_in_pool"] = routes["call"] & pool_funcs
-        # 池内未读候选（基线的对应口径）
-        routes["pool_unread"] = pool_funcs - read_set
-
-        # ---------- gold join ----------
         G = gold_targets(iid, gold)
-        out = {
-            "iid": iid, "K": K,
-            "n_funcs": len(funcs),
-            "n_read": len(read_set),
-            "n_read_files": len(read_files),
-            "n_unread": len(unread),
-            "n_pool_funcs": len(pool_funcs),
-            "unread_gold": len(unread & G),
-            "unknown": {
-                "imports_total": imp_total,
-                "imports_unresolved": imp_unres,
-                "inherit_unresolved": inh_unres,
-                "n_inherit_edges": len(inh),
-                "ast_parse_failed": ast_fail,
-                "call_unresolved_names": call_unres,
-                "n_call_edges": len(calls),
-                "n_read_cls_without_resolvable_base": len(
-                    [c for c in read_cls if not bases.get(c)]),
-            },
-            "routes": {},
-        }
-        for name, s in routes.items():
-            out["routes"][name] = {"size": len(s), "gold": len(s & G)}
-        return out
+
+        outs = []
+        for K in ks:
+            # ---------- 读集合（代理）----------
+            read = [(f["path"], f["qname"]) for f in funcs[:K]]
+            read_set = set(read)
+            read_files = {p for p, _ in read}
+            unread = all_funcs - read_set
+
+            fwd_files = {b for (a, b) in imp if a in read_files}
+            imp_fwd = set().union(*[path_funcs.get(p, set()) for p in fwd_files])                 if fwd_files else set()
+            rev_files = {a for (a, b) in imp if b in read_files}
+            imp_rev = set().union(*[path_funcs.get(p, set()) for p in rev_files])                 if rev_files else set()
+
+            read_cls = {qn.rsplit(".", 1)[0] for _p, qn in read if "." in qn}
+            base_cls = set()
+            for c in read_cls:
+                base_cls |= bases.get(c, set())
+            inh_exp = set().union(*[cls_funcs.get(c, set()) for c in base_cls])                 if base_cls else set()
+
+            call_exp = {tuple(dst) for (src, dst) in calls
+                        if tuple(src) in read_set and tuple(dst) not in read_set}
+
+            def strip(s):
+                return {x for x in s if x not in read_set}
+
+            routes = {
+                "imp_fwd": strip(imp_fwd),
+                "imp_rev": strip(imp_rev),
+                "inh": strip(inh_exp),
+                "call": strip(call_exp),
+            }
+            routes["all"] = routes["imp_fwd"] | routes["imp_rev"] | routes["inh"]
+            routes["all_outside_pool"] = routes["all"] - pool_funcs
+            # 池内视角：排序改动只能重排**候选池内**的函数，池外的要先进池才有意义。
+            # 这个口径才与「把边指向的候选提到 BM25 之前」（§4.19.5 的 edge-first）可比。
+            routes["all_in_pool"] = routes["all"] & pool_funcs
+            routes["call_in_pool"] = routes["call"] & pool_funcs
+            routes["pool_unread"] = pool_funcs - read_set
+
+            rec = {
+                "iid": iid, "K": K,
+                "n_funcs": len(funcs),
+                "n_read": len(read_set),
+                "n_read_files": len(read_files),
+                "n_unread": len(unread),
+                "n_pool_funcs": len(pool_funcs),
+                "unread_gold": len(unread & G),
+                "unknown": dict(unk, **{
+                    "n_read_cls_without_resolvable_base": len(
+                        [c for c in read_cls if not bases.get(c)]),
+                }),
+                "routes": {},
+            }
+            for name, s in routes.items():
+                rec["routes"][name] = {"size": len(s), "gold": len(s & G)}
+            outs.append(rec)
+        return outs
     finally:
         w.close()
         _payload_cache_clear()
@@ -303,14 +305,14 @@ def main():
     t0 = time.time()
     recs = []
     for n, iid in enumerate(iids, 1):
-        for K in K_GRID:
-            try:
-                r = run_task(iid, gold_all, K)
-            except Exception as e:
-                import traceback
-                traceback.print_exc()
-                r = {"iid": iid, "K": K, "error": "%s: %s" % (type(e).__name__, e)}
-            recs.append(r)
+        try:
+            outs = run_task_all_k(iid, gold_all, K_GRID)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            outs = [{"iid": iid, "K": K,
+                     "error": "%s: %s" % (type(e).__name__, e)} for K in K_GRID]
+        recs.extend(outs)
         if n % 10 == 0 or n == len(iids):
             print("  %3d/%d  %.0fs  Pool_cache=%d  lru=%s"
                   % (n, len(iids), time.time() - t0, len(P0.Pool._cache),

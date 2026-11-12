@@ -471,6 +471,11 @@ def run(limit=None, iids_filter=None):
                              "n_assert_names": len(index)})
         finally:
             P.close()
+            # **必须清类级快照缓存**：Pool._cache 按 snapshot_id 缓存整个快照的
+            # 文件内容与分词，单快照可达数十 MB；Pool.close() 只关连接不清它。
+            # 不清会累积到十几 GB（p1_access.P1World.close 的 docstring 记录了
+            # 2026-11-09 实测 RSS 17.7 GB 与本次探针实测 12.8 GB 两次同类事故）。
+            P0.Pool._cache.clear()
         if n % 50 == 0:
             print("  %d/%d" % (n, len(iids)), flush=True)
 

@@ -119,6 +119,7 @@ import gzip
 import json
 import math
 import statistics
+import subprocess
 import sys
 import time
 import urllib.error
@@ -162,7 +163,10 @@ def load_env(path: Path = ENV) -> dict:
 ENVV = load_env()
 
 
-def _post(base, path, key, payload, timeout=180):
+CURL = "curl.exe"
+
+
+def _post_urllib(base, path, key, payload, timeout):
     url = base.rstrip("/") + path
     req = urllib.request.Request(
         url,
@@ -170,10 +174,59 @@ def _post(base, path, key, payload, timeout=180):
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {key}"},
         method="POST")
-    t0 = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        body = json.loads(r.read().decode("utf-8"))
-    return body, time.time() - t0
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _post_curl(base, path, key, payload, timeout):
+    """用 curl 传同一份 payload。
+
+    **为什么必须这样**（2026-11-12 实测，见 runs/.../transport-diag.json）：
+    同一 endpoint、同一 payload、同一密钥：
+        Python urllib   SSL UNEXPECTED_EOF，成功率  ~0-25%
+        Python requests ConnectionAborted 10053，成功率 ~10-25%
+        curl（Windows Schannel）              成功率 100%
+    即失败在**本机 Python 的 TLS 栈与服务的握手**，不在服务端、不在配额、
+    不在 payload 大小（2 文档小请求同样失败）。换 curl 传同样的请求是
+    **真实的 API 调用**，不是 mock —— 把传输层缺陷混进「信号是否有效」的
+    结论才是不可接受的。
+    """
+    url = base.rstrip("/") + path
+    body = json.dumps(payload, ensure_ascii=False)
+    cmd = [CURL, "-sS", "--max-time", str(int(timeout)),
+           "-X", "POST", url,
+           "-H", "Content-Type: application/json",
+           "-H", f"Authorization: Bearer {key}",
+           "--data-binary", "@-"]
+    p = subprocess.run(cmd, input=body.encode("utf-8"),
+                       capture_output=True, timeout=timeout + 10)
+    if p.returncode != 0:
+        raise ConnectionError(
+            f"curl rc={p.returncode}: {p.stderr.decode('utf-8', 'ignore')[:200]}")
+    out = p.stdout.decode("utf-8", "ignore")
+    if not out.strip():
+        raise ConnectionError("curl 返回空体")
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        raise ConnectionError(f"非 JSON 响应: {out[:200]}")
+
+
+def _post(base, path, key, payload, timeout=180):
+    """统一 POST 入口。优先 curl（实测唯一稳定通道），失败则退回 urllib。
+
+    返回 (body, 耗时秒)。
+    """
+    t0 = time.time()
+    try:
+        return _post_curl(base, path, key, payload, timeout), time.time() - t0
+    except Exception as exc_curl:
+        try:
+            return (_post_urllib(base, path, key, payload, timeout),
+                    time.time() - t0)
+        except Exception as exc_url:
+            raise ConnectionError(
+                f"curl={str(exc_curl)[:90]} | urllib={str(exc_url)[:90]}")
 
 
 def _retry_post(base, path, key, payload, label, max_retry=10, timeout=180):
@@ -205,12 +258,10 @@ def _retry_post(base, path, key, payload, label, max_retry=10, timeout=180):
                 time.sleep(wait)
                 continue
             raise RuntimeError(f"{label} 失败: {last}")
-        except urllib.error.URLError as e:
-            last = f"URLError: {e}"
-            time.sleep(min(8.0, 1.5 * (2 ** min(attempt, 3))))
-        except (TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, ConnectionError, subprocess.TimeoutExpired,
+                TimeoutError, OSError) as e:
             last = f"{type(e).__name__}: {e}"
-            time.sleep(1.5)
+            time.sleep(min(8.0, 1.5 * (2 ** min(attempt, 3))))
     raise RuntimeError(f"{label} 重试耗尽({max_retry}次): {last}")
 
 
@@ -242,18 +293,25 @@ def rerank_scores(query: str, docs: list[str]) -> tuple[list[float], dict]:
         body, secs = _retry_post(base, path, key, payload, "rerank")
         cost["calls"] += 1
         cost["secs"] += secs
-        # 实测响应形状（api-probe 结果）：
-        #   body["usage"]["tokens"]["input_tokens"]
-        # 兼容旧形（total_tokens / tokens 为整数），三重兜底但**只有取到整数才算
-        # 服务端已报**，否则按 字符/4 估并标 estimated —— 不许把估算冒充实测。
-        u = body.get("usage") or {}
+        # 实测响应形状（2026-11-12 逐字段核过，见 payload-diag / batch 探针）：
+        #   body["meta"]["tokens"]["input_tokens"]   <- 真实计数在这里
+        #   body["usage"] 恒为 null（rerank 端点不填 usage）
+        # 旧写法只读 usage，导致三次重试都取不到值，把实测 token 静默降级成
+        # 「按字符/4 估」——那会把估算冒充实测。现按 meta -> usage 顺序取。
         tk = None
-        if isinstance(u.get("tokens"), dict):
-            tk = u["tokens"].get("input_tokens")
-        if not isinstance(tk, int):
-            tk = u.get("total_tokens")
-        if not isinstance(tk, int):
-            tk = u.get("input_tokens")
+        for container in (body.get("meta"), body.get("usage")):
+            if not isinstance(container, dict):
+                continue
+            inner = container.get("tokens")
+            if isinstance(inner, dict):
+                v = inner.get("input_tokens")
+                if isinstance(v, int):
+                    tk = v
+                    break
+            v = container.get("total_tokens")
+            if isinstance(v, int):
+                tk = v
+                break
         if isinstance(tk, int):
             cost["tokens"] += tk
             cost["server_reported"] = True
@@ -863,6 +921,76 @@ def mode_run(limit=None):
     return res
 
 
+def mode_transport_diag(n=6):
+    """传输层诊断：同一请求分别用 curl 与 urllib，比成功率。
+
+    这一步是**结论的前置条件**：如果 API 根本调不动，那么「语义信号无效」
+    这个结论是假的。必须先证明调用通道可用，任何语义读数才有意义。
+    """
+    import requests  # 仅诊断用；不可用则跳过
+    base = ENVV["EMBEDDING_BASE_URL"].rstrip("/")
+    path = ENVV["EMBEDDING_API_PATH"]
+    key = ENVV["EMBEDDING_API_KEY"]
+    payload = {"model": ENVV["EMBEDDING_MODEL"], "input": ["hello world"]}
+
+    rbase = ENVV["RERANK_BASE_URL"].rstrip("/")
+    rpath = ENVV["RERANK_API_PATH"]
+    rkey = ENVV["RERANK_API_KEY"]
+    rpayload = {"model": ENVV["RERANK_MODEL"], "query": "q",
+                "documents": ["a", "b"], "top_n": 2}
+
+    out = {}
+    for name, (b, p, k, pl) in {
+            "embedding": (base, path, key, payload),
+            "rerank": (rbase, rpath, rkey, rpayload)}.items():
+        rec = {}
+        # curl
+        ok = 0
+        for _ in range(n):
+            try:
+                _post_curl(b, p, k, pl, 60)
+                ok += 1
+            except Exception:
+                pass
+            time.sleep(0.5)
+        rec["curl_ok"] = f"{ok}/{n}"
+        # urllib
+        ok = 0
+        for _ in range(n):
+            try:
+                _post_urllib(b, p, k, pl, 60)
+                ok += 1
+            except Exception:
+                pass
+            time.sleep(0.5)
+        rec["urllib_ok"] = f"{ok}/{n}"
+        # requests
+        try:
+            s = requests.Session()
+            ok = 0
+            for _ in range(n):
+                try:
+                    r = s.post(b + p,
+                               headers={"Content-Type": "application/json",
+                                        "Authorization": "Bearer " + k},
+                               json=pl, timeout=60)
+                    if r.status_code == 200:
+                        ok += 1
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            rec["requests_ok"] = f"{ok}/{n}"
+        except Exception as exc:
+            rec["requests_ok"] = f"unavailable: {exc}"[:120]
+        out[name] = rec
+        print(name, rec, flush=True)
+
+    RUN.mkdir(parents=True, exist_ok=True)
+    (RUN / "transport-diag.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out
+
+
 def mode_payload_diag():
     """payload 规模诊断：找出 rerank 在多大请求体上开始稳定失败。
 
@@ -964,8 +1092,8 @@ def mode_net_diag(tries=5, gap=15.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", required=True,
-                    choices=("api-probe", "net-diag", "payload-diag",
-                             "plan", "smoke", "run"))
+                    choices=("api-probe", "net-diag", "transport-diag",
+                             "payload-diag", "plan", "smoke", "run"))
     ap.add_argument("--n", type=int, default=N_SMOKE)
     ap.add_argument("--limit", type=int, default=None)
     a = ap.parse_args()
@@ -974,6 +1102,8 @@ def main():
         mode_api_probe()
     elif a.mode == "net-diag":
         mode_net_diag()
+    elif a.mode == "transport-diag":
+        mode_transport_diag()
     elif a.mode == "payload-diag":
         mode_payload_diag()
     elif a.mode == "plan":
