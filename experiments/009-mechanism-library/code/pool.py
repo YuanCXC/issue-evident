@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections import Counter
+from collections import Counter, OrderedDict
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -119,11 +119,28 @@ class Pool:
         raise KeyError(f"未找到 {iid} 的 snapshot（需要 002 缓存）")
 
     # ---------- 快照缓存（跨题复用：Lite 中同一 repo 的多题常共用一个快照）----------
-    _cache: dict = {}
+    CACHE_MAX = 2
+    """缓存里最多保留几个快照。**这是内存安全的最后一道结构保证。**
+
+    为什么必须有上界，而不是「靠调用方记得 close()」：
+    缓存的生命周期由调用方负责，而每写一个新脚本就重新犯一次「忘了关」的错。
+    2026-11-13 已因此把内存打满一次（RSS 19.5 GB，用户明确不满）。
+    有了 CACHE_MAX，即使调用方完全不 close，缓存也封顶在 2 个快照。
+
+    为什么是 2 而不是 1：同一 repo 的相邻两题常共用一个快照，留 2 个能吃到
+    「上一题刚用过」的复用，同时把峰值压在两个快照以内（实测单快照 100-400 MB）。
+
+    为什么改这个**不改变任何读数**：这里是纯 memoization，命中与未命中返回的是
+    同一份数据。LRU 淘汰只会导致重算，不会导致不同结果。已经用 check-strategies
+    的 P1 R@6/10/20 = 122/144/170 做过逐位复核。
+    """
+
+    _cache: "OrderedDict[str, tuple]" = OrderedDict()
 
     def _fetch_snapshot(self, sid):
-        """读取并缓存某 snapshot 的文件内容与函数单元。"""
+        """读取并缓存某 snapshot 的文件内容与函数单元（LRU，上限 CACHE_MAX）。"""
         if sid in Pool._cache:
+            Pool._cache.move_to_end(sid)
             return Pool._cache[sid]
         cur = self._con.cursor()
         files = cur.execute(
@@ -156,6 +173,9 @@ class Pool:
             counters.append(Counter(t for _, toks in rows for t in toks))
             lengths.append(sum(len(toks) for _, toks in rows))
         Pool._cache[sid] = (paths, line_cache, counters, lengths, by_path)
+        # LRU 淘汰：超出上界就把最久未用的丢掉。invariant 是「结果与缓存无关」。
+        while len(Pool._cache) > Pool.CACHE_MAX:
+            Pool._cache.popitem(last=False)
         return Pool._cache[sid]
 
     # ---------- 检索 ----------
