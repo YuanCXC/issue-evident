@@ -240,6 +240,8 @@
 | `verify_pool.py` | 准入校验：与 001 逐位比对 |
 | `m0_baseline.py` / `m3_reponav.py` / `m5_rivet.py` | P0 机制 |
 | `m4_curaloc.py` / `m1_blagent.py` | **P1 机制** |
+| `m4f_curaloc_body.py` / `m4f_ablation.py` / `m4f_realrun.py` | M4F 规划式检查与消融（P1/F2） |
+| `m4f_five_arms.py` / `m4f_five_arms_run.py` | **五臂等预算对照**：A 简单回填 / B 相关性装包 / C 扩大上下文 / D 仅签名 / E 成组关联证据；固定 plan 跨臂复用（2026-11-14） |
 
 产物：`runs/009-mechanism-library/`
 
