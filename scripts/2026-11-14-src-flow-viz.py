@@ -116,6 +116,15 @@ tr.hidden{display:none}
 .flowcap{color:var(--dim);font-size:12px;margin:10px 0 0}
 details.steps{margin-top:14px}
 details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px 0}
+.howto{background:#122a1e;border-left:3px solid var(--acc2);padding:9px 13px;border-radius:0 6px 6px 0;color:#cfe9dc;font-size:12.5px;margin:0 0 12px}
+.nodecap{color:var(--dim);font-size:12.5px;margin:16px 0 8px}
+.ntbl th:nth-child(1){width:5%}.ntbl th:nth-child(2){width:14%}.ntbl th:nth-child(3){width:11%}.ntbl th:nth-child(4){width:32%}
+.ntbl td{font-size:12px}
+.ntbl .nn{font-family:var(--mono);color:var(--acc);font-size:14px;font-weight:700;text-align:center}
+.ntbl .nt{color:var(--fg);font-weight:600}
+.ntbl .nl{color:var(--dim);font-family:var(--mono);font-size:11px}
+.ntbl .nk{font-family:var(--mono);color:var(--warn);font-size:11.5px;word-break:break-word}
+
 
 """
 
@@ -218,13 +227,37 @@ def render(layers, n_params):
     add("</div></header><main class=\"wrap\">")
 
     add("<section id=\"flowchart\"><h2>★ 单轮端到端流程图</h2>")
-    add("<p class=\"note\">节点 + 箭头连线的真实流程图。<b>绿色 = 核心创新与最终输出</b>，<b>紫色 = 两次模型调用</b>，<b>黄色菱形 = 零调用分支判定</b>，虚线 = 离线 / 旁路。默认 <code>feedback=none</code> → <code>run_single_round</code>。</p>")
+    add("<p class=\"howto\"><b>怎么读这张图：</b>只顺着箭头看 —— 蓝色检索 → 绿色窗口与核心开关 → 紫色两次模型调用 → 绿色排序 → 虚线落盘。黄色菱形是「零调用」分叉：走左边直接出结果，走下边才进模型。<b>每个框里的参数与含义不写在图上，统一放在下面的速查表里</b>。</p>")
     add("<div class=\"svgwrap\">" + svg + "</div>")
     add("<div class=\"legend\">")
     for name,col in [("输入 / 检索","#4ea8de"),("核心创新 2×2","#63d2a4"),("模型调用","#9b8bd6"),("零调用分支","#e6b34c"),("离线 / 评测","#6f8496")]:
         add("<span><i style=\"background:%s33;border-color:%s\"></i><b>%s</b></span>" % (col,col,E(name)))
     add("</div>")
-    add("<p class=\"flowcap\">关键因果：函数序 → W2 窗口 → <b>读序 + 剔测试两个正交开关</b> → 检查名额分配 → 固定预算下 gold 覆盖。K=6 生产档 D 比 A 多捕获 36 个 gold（+9.68pp, p &lt; 0.0001）。</p>")
+    add("<p class=\"flowcap\">颜色：绿 = 核心创新与最终输出 · 紫 = 两次模型调用 · 黄 = 零调用分支 · 虚线 = 离线 / 旁路。</p>")
+    add("<p class=\"nodecap\"><b>节点速查表</b> —— 图上每个框对应的阶段、层、做了什么、以及关键参数（全部参数另见下方 11 层卡片）。</p>")
+    add("<div class=\"tblwrap\"><table class=\"grid ntbl\"><thead><tr>")
+    for h in ("#","节点","所属层","这一步做了什么","关键参数 / 取值"):
+        add("<th>%s</th>" % E(h))
+    add("</tr></thead><tbody>")
+    NODE_ROWS = [
+      ("①","输入","L2 data","读 issue 与修复前仓库快照；只读 3 个字段，答案字段一个不碰","instance_id / problem_statement / repo；不读 patch / test_patch / FAIL_TO_PASS"),
+      ("②","文件检索","L3 index","四路 RRF 融合出文件序","rrf_k=60；四路 = content / path×3 / symbol / PRF；PRF 取前 5 文件扩展 10 词"),
+      ("②","函数检索","L3 index","BM25 打分出全仓函数序 s0_rank","语料 = qname×2 + 函数体；排序键 (-score, path, qname)；qname_repeat=2"),
+      ("③","文件窗口","L5 selection","取函数序里首次出现的 15 个不同文件","window_method=w2；file_window=15；W2 绑定在函数序上"),
+      ("④","★ 核心创新","L5 selection","把「哪些文件有资格」与「先读谁」解耦，两个开关正交","read_order = block | global；exclude_tests = False | True；2×2 = A/B/C/D"),
+      ("⑤","候选构造","L5 selection","产出有序候选 + 真正会读的检查计划","pool_floor=20；check_plan = ordered[:6]；per_file=0；stats 15 项"),
+      ("⑥","规划 plan()","L7 reasoning","第 1 次调用：拆约束、选起点、三道 anchor 逐字校验","max_tokens_plan=700；ISSUE_MAX_CHARS=3000；desc_max_symbols=50；失败退回 BM25 序"),
+      ("⑥","五动作读","L6 evidence","expand→continue→switch→pause，读到 read_budget=6","expand_per_route=3 / max_expand_cids=6 / max_expand_added=12；link_mode=name_only"),
+      ("⑦","判断 judge()","L7 reasoning","第 2 次调用：逐 (函数, 约束) 判责任 + 逐字证据","max_tokens_judge=900；verdict = responsible / not_responsible / unknown"),
+      ("⑦","证据闸门","L6 evidence","evidence 必须逐字出现在函数体原文，否则当场撤销","install 闸门大小写敏感；certify() 二次确认；记 retracted / downgraded"),
+      ("⑧","最终排序","L6 / L8","程序化排序取前 10 个输出","rank_key = (-support, +counter, -unresolved_linked, +s0_rank, +path, +qname)；output.top_k=10"),
+      ("⑨","落盘","L8 / L10","pred + trace + ledger 逐题落盘，可断点续跑","rows.jsonl / manifest.json / summary.json；log_every=25；mem_limit_mb=6000"),
+      ("—","零调用旁路","L8","client=None：不进模型，直接输出候选序","gen_calls=0；plan_ok / judge_ok = None；直接输出 ordered[:top_k]"),
+      ("—","离线评测","L9 evaluation","事后独立评测，不回写在线预测","GOLD_KEY=S1；Micro 372 / Macro 294 / All-hit 294 / 文件级 300"),
+    ]
+    for num,node,layer,what,key in NODE_ROWS:
+        add("<tr><td class=\"nn\">%s</td><td class=\"nt\">%s</td><td class=\"nl\">%s</td><td>%s</td><td class=\"nk\">%s</td></tr>" % (E(num),E(node),E(layer),E(what),E(key)))
+    add("</tbody></table></div>")
     add("</section>")
 
     # chain
