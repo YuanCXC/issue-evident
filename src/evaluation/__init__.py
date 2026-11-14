@@ -25,3 +25,18 @@ __all__ = [
     "multi_full_at_k", "EvalResult",
     "mcnemar", "exact_binom_two_sided", "aggregate", "format_table",
 ]
+
+# ---------------------------------------------------------------------------
+# 2026-11-14 追加：新评价体系。
+#
+# **刻意不把 ranking.py 的函数摊到包顶层**：ranking.recall_at_k 与
+# metrics.recall_at_k 同名但口径不同（m=0 时 None vs 0.0）。摊平会造成
+# 静默覆盖，正是本项目反复出过事故的模式。调用方必须用模块限定名：
+#
+#     from src.evaluation import ranking, metrics
+#     ranking.recall_at_k(...)   # 新协议，不可评价返回 None
+#     metrics.recall_at_k(...)   # V-2 回归锚点，未命中记 0
+# ---------------------------------------------------------------------------
+from . import ranking, metrics, gold, report  # noqa: F401
+
+__all__ += ["ranking", "metrics", "gold", "report"]

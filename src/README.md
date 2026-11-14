@@ -117,3 +117,25 @@ tests/ 只覆盖**零数据、零模型、零 IO 的纯函数**：
 
 需要建池或调模型的验证一律走 cli/verify.py（约 25 分钟、峰值约 500MB），
 不进 pytest。
+
+## 八、定位效果评价体系（2026-11-14 追加）
+
+评价协议活文档：[docs/design/2026-11-14-定位效果评价体系.md](<docs/design/2026-11-14-定位效果评价体系.md>)。
+
+| 模块 | 口径 | 状态 |
+|---|---|---|
+| `evaluation/metrics.py` | V-2 回归锚点：五项指标、分母 `gold_total = 372`、m=0 记 0 | **冻结，一字不改** |
+| `evaluation/ranking.py` | 新评价协议：主表 7 项（③C 删除 Acc）、Micro 372 / Macro 294 / All-hit 294 / 文件级 300 | 本版新增 |
+| `evaluation/report.py` | 追加三口径聚合与阶段报告，原 `aggregate()` 不改 | 追加 |
+
+两套口径存在同名函数（`recall_at_k` 等），**刻意不摊到包顶层**，调用方必须用模块限定名：
+
+```python
+from src.evaluation import ranking, metrics
+ranking.recall_at_k(pred, targets, k)   # m=0 -> None（不可评价样本）
+metrics.recall_at_k(pred, targets, k)   # m=0 -> 0.0（V-2 锚点）
+```
+
+冻结的 K 集合 `KS = (1,3,5,6,8,10,20)`，历史的 `HISTORICAL_KS = (6,8,10,20)` 必须是其子集。
+
+**第一版只交付评价代码与纯函数单测，不产生新的性能结论**；真实数值待真实模型端到端时一次产出。
