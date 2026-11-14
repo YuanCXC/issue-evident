@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
-"""由 scratch/flow-data.json 渲染 src/ 定位器全流程可视化 HTML。
+"""渲染 src/ 定位器全流程可视化 HTML（自包含、离线）。
 
+数据源：
+  · scripts/2026-11-14-src-flow-data.json   11 层 / 239 参数
+  · scripts/2026-11-14-src-stages.py       14 个流程阶段 / 7 个可替换方法槽
+  · scripts/2026-11-14-src-principles.py   13 条逐阶段设计原理
+  · scripts/2026-11-14-src-flow.svg        骨架总览
+  · scripts/2026-11-14-src-principle.svg   核心创新对照图
 数据模型由 2026-11-14 对 src/ 49 个 .py 文件的只读核对产生。
 本脚本只做渲染，不改动 src/ 任何代码。
 用法：python scripts/2026-11-14-src-flow-viz.py
@@ -145,6 +151,62 @@ details.prin>summary b{font-family:var(--mono);color:var(--acc);margin-right:6px
 .pcell.ev p{font-family:var(--mono);font-size:11px;color:var(--fg)}
 .player{margin-top:10px;font-size:11.5px;color:var(--dim)}
 @media(max-width:900px){.pgrid{grid-template-columns:1fr}}
+/* ===== 逐阶段详细流程图 ===== */
+.dflow{position:relative;margin:0;padding:0}
+.dflow::before{content:"";position:absolute;left:27px;top:26px;bottom:26px;width:2px;background:#2b3642;z-index:0}
+.dstage{display:flex;gap:0;position:relative}
+.drail{flex:0 0 56px;position:relative;z-index:2;padding-top:14px;display:flex;justify-content:center}
+.dnum{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px;font-weight:700;background:#171d24;border:2px solid var(--acc);color:var(--acc)}
+.dcard{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-bottom:0}
+.darrow{height:26px;display:flex;align-items:center;padding-left:20px;position:relative;z-index:2}
+.darrow span{color:var(--acc2);font-size:12px;background:var(--bg);padding:0 6px;position:relative;z-index:2}
+.dhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.dtitle{font-size:15px;color:var(--fg)}
+.did{font-family:var(--mono);font-size:11px;color:var(--acc);background:#0c1116;border:1px solid var(--line);border-radius:5px;padding:2px 7px}
+.dlayer{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.dkind{font-size:10.5px;border-radius:20px;padding:2px 9px;color:#0f1419;font-weight:700}
+.dkind.k-fixed{background:#5d7286}
+.dkind.k-core{background:#63d2a4}
+.dkind.k-model{background:#9b8bd6}
+.dkind.k-branch{background:#9a7f3f}
+.dkind.k-offline{background:#6f8496}
+.dstatus{margin-left:auto;font-size:11.5px;color:var(--warn)}
+.dio{padding:8px 14px;color:var(--dim);font-size:12px;font-family:var(--mono);border-bottom:1px dashed #232d37;word-break:break-word}
+.dgrid{display:grid;grid-template-columns:1.15fr 1fr 1.05fr;gap:0}
+.dcell{padding:11px 13px;border-right:1px solid var(--line);font-size:12px;min-width:0}
+.dcell:last-child{border-right:none}
+.dcell>b{display:block;font-size:10.5px;letter-spacing:.5px;color:var(--dim);margin-bottom:7px}
+.dcell ul{margin:0;padding-left:16px;color:var(--fg)}
+.dcell li{margin:3px 0;word-break:break-word}
+.dnow{background:#101a22}
+.dmethod{color:var(--acc2);font-family:var(--mono);font-size:11.5px;word-break:break-word;margin-bottom:7px}
+.dparams{color:var(--dim);font-size:11px}
+.dslot{background:#0f1a16}
+.dslotname{font-size:11px;color:var(--dim);margin-bottom:8px}
+.dopt{margin-bottom:7px}
+.on{font-family:var(--mono);font-size:11px;border-radius:5px;padding:3px 7px;border:1px solid;display:inline-block;word-break:break-word}
+.m-verified{color:#a5e8c8;border-color:#3f6f5a;background:#12241c}
+.m-experimental{color:#f0cf8a;border-color:#9a7f3f;background:#2a2418}
+.m-unverified{color:#e79a9a;border-color:#7a4040;background:#2a1818}
+.dopt.default .on{box-shadow:0 0 0 2px #63d2a4 inset}
+.dtag{font-size:10.5px;color:var(--dim);display:block;margin-top:3px;line-height:1.5}
+.dnote{color:var(--dim);font-size:11px;margin-top:7px;line-height:1.55}
+.noslot{color:var(--dim);font-size:11.5px;line-height:1.6}
+.djudge{background:#141a20}
+.dmetric{color:var(--fg);font-size:11.5px;margin-bottom:8px;line-height:1.55}
+.dopt2{color:var(--warn);font-size:11px;line-height:1.55}
+.dfiles{padding:7px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:11px}
+.dstage.k-fixed .dcard{border-left:3px solid #4a6076}
+.dstage.k-core .dcard{border-left:3px solid #63d2a4}
+.dstage.k-model .dcard{border-left:3px solid #9b8bd6}
+.dstage.k-branch .dcard{border-left:3px dashed #9a7f3f}
+.dstage.k-offline .dcard{border-left:3px dashed #6f8496}
+.dstage.k-core .dnum{border-color:#63d2a4;color:#63d2a4}
+.dstage.k-model .dnum{border-color:#9b8bd6;color:#c3b6ee}
+.dstage.k-branch .dnum,.dstage.k-offline .dnum{border-style:dashed}
+.slotstrip{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.slotstrip span{font-size:11px;font-family:var(--mono);color:var(--acc2);background:#12241c;border:1px solid #3f6f5a;border-radius:5px;padding:3px 9px}
+@media(max-width:900px){.dgrid{grid-template-columns:1fr}.dcell{border-right:none;border-bottom:1px solid var(--line)}.dcell:last-child{border-bottom:none}.dstatus{margin-left:0}}
 
 
 
@@ -224,6 +286,65 @@ _m = module_from_spec(_s)
 _s.loader.exec_module(_m)
 PRINCIPLES = _m.PRINCIPLES
 
+STAGES_PATH = ROOT / "scripts" / "2026-11-14-src-stages.py"
+_s2 = spec_from_file_location("src_stages", STAGES_PATH)
+_m2 = module_from_spec(_s2)
+_s2.loader.exec_module(_m2)
+STAGES = _m2.STAGES
+MATURITY_LABEL = _m2.MATURITY_LABEL
+KIND_LABEL = _m2.KIND_LABEL
+
+
+def render_stage(st):
+    """渲染一张逐阶段卡片：方法/参数 · 可替换槽 · 判据与优化。"""
+    a = []
+    add = a.append
+    k = st["kind"]
+    add('<div class="dstage k-%s">' % k)
+    add('<div class="drail"><div class="dnum">%s</div></div>' % E(st["no"]))
+    add('<div class="dcard">')
+    add('<div class="dhead">')
+    add('<span class="did">%s</span>' % E(st["id"]))
+    add('<b class="dtitle">%s</b>' % E(st["name"]))
+    add('<span class="dkind k-%s">%s</span>' % (k, E(KIND_LABEL[k])))
+    add('<span class="dlayer">%s</span>' % E(st["layer"]))
+    add('<span class="dstatus">%s</span>' % E(st["status"]))
+    add('</div>')
+    add('<div class="dio">输入 → 输出：%s</div>' % E(st["io"]))
+    add('<div class="dgrid">')
+    # 第一栏：当前方法与参数
+    add('<div class="dcell dnow"><b>当前方法 · 关键参数</b>')
+    add('<div class="dmethod">%s</div>' % E(st["method"]))
+    add('<ul class="dparams">')
+    for p in st["params"]:
+        add('<li>%s</li>' % E(p))
+    add('</ul></div>')
+    # 第二栏：可替换方法槽
+    add('<div class="dcell dslot"><b>可替换方法槽</b>')
+    slot = st["slot"]
+    if slot is None:
+        add('<div class="noslot">本阶段无注册方法槽。<br>属于固定机制，只有参数可调；不进 7 槽枚举。</div>')
+    else:
+        add('<div class="dslotname">槽名 <code>%s</code> · 默认 <b style="color:#a5e8c8">%s</b></div>' % (E(slot["name"]), E(slot["default"])))
+        for op in slot["options"]:
+            hit = (op["name"] == slot["default"])
+            cls = "dopt default" if hit else "dopt"
+            add('<div class="%s">' % cls)
+            add('<span class="on m-%s">%s</span>' % (op["maturity"], E(op["name"])))
+            add('<span class="dtag">%s · %s</span>' % (E(MATURITY_LABEL[op["maturity"]]), E(op["tag"])))
+            add('</div>')
+        add('<div class="dnote">%s</div>' % E(slot["note"]))
+    add('</div>')
+    # 第三栏：判据与优化
+    add('<div class="dcell djudge"><b>换后判据 · 优化提示</b>')
+    add('<div class="dmetric"><b style="color:var(--acc)">看什么数：</b>%s</div>' % E(st["metric"]))
+    add('<div class="dopt2"><b>可优化点：</b>%s</div>' % E(st["optimize"]))
+    add('</div>')
+    add('</div>')
+    add('<div class="dfiles">源文件：%s</div>' % E(st["files"]))
+    add('</div></div>')
+    return chr(10).join(a)
+
 
 def render(layers, n_params):
     svg = SVG_PATH.read_text(encoding="utf-8").strip()
@@ -238,10 +359,11 @@ def render(layers, n_params):
 
     add("<header class=\"top\"><div class=\"wrap\">")
     add("<h1>src/ · 定位器全流程与参数总览</h1>")
-    add("<p class=\"lede\">Issue + 修复前仓库快照 → 需要修改的文件与函数（有序输出）。本页把 11 个层、每一阶段的输入 / 输出 / 全部参数 / 禁区逐项列出，离线自包含。</p>")
+    add("<p class=\"lede\">Issue + 修复前仓库快照 → 需要修改的文件与函数（有序输出）。本页把 11 个层、14 个流程阶段、7 个可替换方法槽、每一阶段的输入 / 输出 / 全部参数 / 换后判据 / 禁区逐项列出，离线自包含。</p>")
     add("<div class=\"stats\">")
-    for label,val in [("功能层",len(layers)),("源文件",49),("代码层参数",n_params),
-                      ("阶段开关",7),("权威基线","300 题 / 372 gold"),
+    for label,val in [("功能层",len(layers)),("流程阶段",len(STAGES)),("可替换方法槽",7),
+                      ("源文件",49),("代码层参数",n_params),
+                      ("权威基线","300 题 / 372 gold"),
                       ("生产读取预算",6),("输出预算",10)]:
         add("<div class=\"stat\"><b>%s</b><span>%s</span></div>" % (E(val),E(label)))
     add("</div>")
@@ -252,46 +374,66 @@ def render(layers, n_params):
     add("<button type=\"button\" id=\"collapseAll\">收起全部</button>")
     add("</div>")
     add("<p class=\"tip\">两个预算 <code>read.reads=6</code> 与 <code>output.top_k=10</code> 是两个量，不得合并。生产效果对应 K=6，报告中不得引用 K=10 的数。</p>")
-    add("<nav class=\"navlinks\"><a class=\"hot\" href=\"#flowchart\">★ 流程图</a><a href=\"#principle\">★ 原理详解</a><a href=\"#layers\">11 层参数</a><a href=\"#flow\">13 步明细</a><a href=\"#twoxtwo\">2×2 基线</a><a href=\"#budgets\">两个预算</a><a href=\"#eval\">评价体系</a></nav>")
+    add("<nav class=\"navlinks\"><a class=\"hot\" href=\"#flowchart\">★ 逐阶段详细流程图</a><a href=\"#decision\">★ 替换决策表</a><a href=\"#principle\">原理详解</a><a href=\"#layers\">11 层参数</a><a href=\"#flow\">13 步明细</a><a href=\"#twoxtwo\">2×2 基线</a><a href=\"#budgets\">两个预算</a><a href=\"#eval\">评价体系</a></nav>")
     add("</div></header><main class=\"wrap\">")
 
-    add("<section id=\"flowchart\"><h2>★ 单轮端到端流程图</h2>")
-    add("<p class=\"howto\"><b>怎么读这张图：</b>只顺着箭头看 —— 蓝色检索 → 绿色窗口与核心开关 → 紫色两次模型调用 → 绿色排序 → 虚线落盘。黄色菱形是「零调用」分叉：走左边直接出结果，走下边才进模型。<b>每个框里的参数与含义不写在图上，统一放在下面的速查表里</b>。</p>")
+    add("<section id=\"flowchart\"><h2>★ 逐阶段详细流程图（可替换点 / 判据 / 优化提示）</h2>")
+    add("<p class=\"howto\"><b>怎么读这张图：</b>先看下面的骨架总览认清整体形状与分叉，再顺着 1→14 的编号看逐阶段卡片。每张卡固定分三栏 —— <b>① 当前方法与全部关键参数</b> · <b>② 可替换方法槽</b>（绿色描边 = 当前默认，配色区分已验证 / 实验性 / 未验证，并列出全部备选与读数） · <b>③ 换后该看哪个数 + 这一阶段的可优化点</b>。看到「可替换方法槽」里有备选，就是可以做机制替换的位置；看到「无注册方法槽」就是固定机制，只能调参数。<b>⑦ 与 ⑫ 是成熟度 experimental 的备选，改它们必须先补端到端验证。</b></p>")
+    add("<h3>骨架总览（形状与分叉，细节在下方 14 张卡）</h3>")
     add("<div class=\"svgwrap\">" + svg + "</div>")
     add("<div class=\"legend\">")
     for name,col in [("输入 / 检索","#4ea8de"),("核心创新 2×2","#63d2a4"),("模型调用","#9b8bd6"),("零调用分支","#e6b34c"),("离线 / 评测","#6f8496")]:
         add("<span><i style=\"background:%s33;border-color:%s\"></i><b>%s</b></span>" % (col,col,E(name)))
     add("</div>")
-    add("<p class=\"flowcap\">颜色：绿 = 核心创新与最终输出 · 紫 = 两次模型调用 · 黄 = 零调用分支 · 虚线 = 离线 / 旁路。</p>")
-    add("<p class=\"nodecap\"><b>节点速查表</b> —— 图上每个框对应的阶段、层、做了什么、以及关键参数（全部参数另见下方 11 层卡片）。</p>")
-    add("<div class=\"tblwrap\"><table class=\"grid ntbl\"><thead><tr>")
-    for h in ("#","节点","所属层","这一步做了什么","关键参数 / 取值"):
+    add("<p class=\"flowcap\">骨架只画形状：黄色菱形「零调用？」走左 = 跳过 ⑧–⑪，走下 = 进两次模型调用；绿框 = 核心创新与最终排序；虚线 = 离线评测。<b>框里不堆参数，每个框对应下方哪张卡由编号 1→14 对齐。</b></p>")
+    add("<h3>逐阶段展开（14 张卡 · 每阶段三栏）</h3>")
+    slot_names = [s["slot"]["name"] for s in STAGES if s["slot"] is not None]
+    add("<div class=\"slotstrip\"><b style=\"color:var(--dim);font-size:11px;align-self:center;margin-right:2px\">7 个可替换槽：</b>")
+    for sn in slot_names:
+        add("<span>%s</span>" % E(sn))
+    add("</div>")
+    add("<div class=\"dflow\">")
+    for k, st in enumerate(STAGES):
+        add(render_stage(st))
+        if k < len(STAGES) - 1:
+            add('<div class=\"darrow\"><span>▼</span></div>')
+    add("</div>")
+    add("<p class=\"flowcap\">阶段配色：<b style=\"color:#8ecbf0\">灰蓝 = 固定机制</b> · <b style=\"color:#a5e8c8\">绿 = 核心创新</b> · <b style=\"color:#c3b6ee\">紫 = 两次模型调用</b> · <b style=\"color:#f0cf8a\">黄虚线 = 零调用旁路</b> · <b style=\"color:#8fa3b5\">灰虚线 = 离线评测</b>。虚线阶段不占主链顺序：零调用旁路跳过 ⑧–⑪；评测在 locate() 返回之后独立进行。</p>")
+    add("</section>")
+
+    # ============ 替换决策表 ============
+    add("<section id=\"decision\"><h2>★ 逐阶段替换决策表</h2>")
+    add("<p class=\"note\">从上到下扫一遍即可判断「该替换哪一部分」。每行 = 一个阶段：当前默认 · 全部备选（含成熟度与读数） · 换后该看哪个数 · 是否已采用 / 是否只是可优化点。<b>成熟度 experimental 的备选不得直接设为默认。</b></p>")
+    add("<div class=\"tblwrap\"><table class=\"grid\"><thead><tr>")
+    for h in ("#","阶段 / 层","当前默认","可替换方法槽与全部备选","换后判据","替换状态 / 优化结论"):
         add("<th>%s</th>" % E(h))
     add("</tr></thead><tbody>")
-    NODE_ROWS = [
-      ("①","输入","L2 data","读 issue 与修复前仓库快照；只读 3 个字段，答案字段一个不碰","instance_id / problem_statement / repo；不读 patch / test_patch / FAIL_TO_PASS"),
-      ("②","文件检索","L3 index","四路 RRF 融合出文件序","rrf_k=60；四路 = content / path×3 / symbol / PRF；PRF 取前 5 文件扩展 10 词"),
-      ("②","函数检索","L3 index","BM25 打分出全仓函数序 s0_rank","语料 = qname×2 + 函数体；排序键 (-score, path, qname)；qname_repeat=2"),
-      ("③","文件窗口","L5 selection","取函数序里首次出现的 15 个不同文件","window_method=w2；file_window=15；W2 绑定在函数序上"),
-      ("④","★ 核心创新","L5 selection","把「哪些文件有资格」与「先读谁」解耦，两个开关正交","read_order = block | global；exclude_tests = False | True；2×2 = A/B/C/D"),
-      ("⑤","候选构造","L5 selection","产出有序候选 + 真正会读的检查计划","pool_floor=20；check_plan = ordered[:6]；per_file=0；stats 15 项"),
-      ("⑥","规划 plan()","L7 reasoning","第 1 次调用：拆约束、选起点、三道 anchor 逐字校验","max_tokens_plan=700；ISSUE_MAX_CHARS=3000；desc_max_symbols=50；失败退回 BM25 序"),
-      ("⑥","五动作读","L6 evidence","expand→continue→switch→pause，读到 read_budget=6","expand_per_route=3 / max_expand_cids=6 / max_expand_added=12；link_mode=name_only"),
-      ("⑦","判断 judge()","L7 reasoning","第 2 次调用：逐 (函数, 约束) 判责任 + 逐字证据","max_tokens_judge=900；verdict = responsible / not_responsible / unknown"),
-      ("⑦","证据闸门","L6 evidence","evidence 必须逐字出现在函数体原文，否则当场撤销","install 闸门大小写敏感；certify() 二次确认；记 retracted / downgraded"),
-      ("⑧","最终排序","L6 / L8","程序化排序取前 10 个输出","rank_key = (-support, +counter, -unresolved_linked, +s0_rank, +path, +qname)；output.top_k=10"),
-      ("⑨","落盘","L8 / L10","pred + trace + ledger 逐题落盘，可断点续跑","rows.jsonl / manifest.json / summary.json；log_every=25；mem_limit_mb=6000"),
-      ("—","零调用旁路","L8","client=None：不进模型，直接输出候选序","gen_calls=0；plan_ok / judge_ok = None；直接输出 ordered[:top_k]"),
-      ("—","离线评测","L9 evaluation","事后独立评测，不回写在线预测","GOLD_KEY=S1；Micro 372 / Macro 294 / All-hit 294 / 文件级 300"),
-    ]
-    for num,node,layer,what,key in NODE_ROWS:
-        add("<tr><td class=\"nn\">%s</td><td class=\"nt\">%s</td><td class=\"nl\">%s</td><td>%s</td><td class=\"nk\">%s</td></tr>" % (E(num),E(node),E(layer),E(what),E(key)))
+    for st in STAGES:
+        slot = st["slot"]
+        if slot is None:
+            opts = "<span style=\"color:var(--dim)\">（无注册槽 · 固定机制，仅参数可调）</span>"
+        else:
+            parts = []
+            for op in slot["options"]:
+                hit = (op["name"] == slot["default"])
+                mark = " ◀ 采用" if hit else ""
+                parts.append("<span class=\"on m-%s\" style=\"margin:2px 3px 2px 0\">%s%s</span>" % (op["maturity"], E(op["name"]), mark))
+            opts = "<div style=\"margin-bottom:4px\"><code>%s</code></div>" % E(slot["name"]) + "".join(parts)
+        add("<tr>")
+        add("<td class=\"num\" style=\"text-align:center;color:var(--acc);font-family:var(--mono)\">%s</td>" % E(st["no"]))
+        add("<td><b>%s</b><br><small style=\"color:var(--dim);font-family:var(--mono)\">%s · %s</small></td>" % (E(st["name"]), E(st["id"]), E(st["layer"])))
+        add("<td class=\"nk\">%s</td>" % E(st["method"]))
+        add("<td>%s</td>" % opts)
+        add("<td style=\"font-size:11.5px\">%s</td>" % E(st["metric"]))
+        add("<td style=\"font-size:11.5px\"><b style=\"color:var(--warn)\">%s</b><br><span style=\"color:var(--dim)\">%s</span></td>" % (E(st["status"]), E(st["optimize"])))
+        add("</tr>")
     add("</tbody></table></div>")
+    add("<p class=\"warn\">读这张表的顺序：先找「可替换方法槽与全部备选」列里有多个候选项的行 → 那就是能做机制替换的位置;再看「换后判据」列决定用什么数验收;最后看「替换状态」确认是不是已经测过、有没有被误设为默认。</p>")
     add("</section>")
 
     # ============ 原理详解 ============
     add("<section id=\"principle\"><h2>★ 设计原理详解（为什么这样设计）</h2>")
-    add("<p class=\"howto\">上面的流程图回答「做什么」，这一节回答「为什么」。每个阶段给出：一句话原理 · 设计动机 · 不这样做的代价 · 实测证据。</p>")
+    add("<p class=\"howto\">上面的逐阶段流程图回答「做什么 / 能换成什么 / 换完看哪个数」，这一节回答「为什么这样设计」。每个阶段给出：一句话原理 · 设计动机 · 不这样做的代价 · 实测证据。</p>")
     add("<h3>核心创新对照图：块序 vs 全局序，同样 6 个读名额</h3>")
     add("<p class=\"note\">同一份 W2 窗口、同一份函数序，只改「谁先读」。左：名额被一个测试文件吃光；右：名额分散到 4 个文件，真实函数提前进入模型眼前。</p>")
     add("<div class=\"svgwrap\">" + psvg + "</div>")
