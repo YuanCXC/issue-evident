@@ -138,7 +138,9 @@ class LLMClient:
                 txt = self._text_of(obj)
                 self.calls.append({"tag": tag, "usage": usage.as_dict(),
                                    "prompt_chars": len(prompt),
-                                   "attempt": attempt + 1})
+                                   "attempt": attempt + 1,
+                                   "prompt": prompt,
+                                   "raw_text": txt})
                 return txt, usage
             except urllib.error.HTTPError as exc:
                 body = ""
@@ -187,6 +189,16 @@ class LLMClient:
         """
         txt, usage = self.call_text(prompt, max_tokens=max_tokens, tag=tag)
         return extract_json(txt), usage
+
+    def drain_calls(self) -> list:
+        """取走并清空本实例的调用记录（含完整 prompt 与原始输出）。
+
+        逐题落盘用：调用方在每题结束后 drain，保证 calls.jsonl 与 rows 按 iid 对齐，
+        且不会把上一题的调用算进下一题。**不改动任何调用行为。**
+        """
+        out = list(self.calls)
+        self.calls.clear()
+        return out
 
     def summary(self) -> Dict:
         return {"n_calls": len(self.calls),

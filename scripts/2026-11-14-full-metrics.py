@@ -244,10 +244,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rows", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--details", default=None,
+                    help="int2 details.jsonl；有它则精确算跨阶段链前两节点")
     ap.add_argument("--gold-total", type=int, default=None)
     args = ap.parse_args()
 
     rows = load_rows(Path(args.rows))
+    details_map = {}
+    if args.details and Path(args.details).exists():
+        for line in Path(args.details).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            details_map[d.get("iid")] = d.get("interim") or {}
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -330,30 +339,46 @@ def main():
         int(x["m"]) for x in ranked_rows)
     agg = RP.aggregate_ranked(ranked_rows, ks=KS, gold_total=gold_total)
 
-    # 跨阶段保留链：前 3 节点用真实可测的量，后 2 节点用真实集合计数
-    #   文件窗口/候选池 的 retained 从逐题 candidate_stats 与 gold 求交（离线可算）
+    # 跨阶段保留链：int2 有 details 时五节点全精确；int1 无 details 时前两节点
+    # 按断链纪律标 None，绝不用总量相减补链。
     win_ret = cand_ret = checked_ret = final_ret = 0
+    n_with_cand = 0
     for r in rows:
         gt = gold_map.get(r["iid"])
         if not gt:
             continue
         tset = set(gt.targets)
         rep = r.get("report") or {}
-        cs = rep.get("candidate_stats") or {}
-        # 窗口文件数不等于窗口内 gold 数；用 n_funcs_in_window_raw 不可精确
-        # 故窗口/候选池节点只报「有 stats 的题数」，retained 用 pred∩gold 精确量
         pred = set(tuple(p) for p in (r.get("pred") or []))
         checked = set(tuple(k) for k in (rep.get("read_keys") or []))
-        # 候选池 gold 数：无全量候选落盘，只能用 window 内 gold 的上界信息，
-        # 这里按纪律标 None（不造数），只用可精确算的后两节点
+        im = details_map.get(r["iid"]) or {}
+        if im.get("candidate_keys") is not None:
+            n_with_cand += 1
+            cand = set(tuple(k) for k in im["candidate_keys"])
+            floor = set(tuple(k) for k in (im.get("pool_floor_keys") or []))
+            win_files = set(im.get("window_files") or [])
+            # 文件窗口节点：窗口文件集合内含的 gold 函数数
+            win_ret += sum(1 for t in tset if t[0] in win_files)
+            # 候选池节点：ordered + pool_floor 的并集内含的 gold 函数数
+            cand_ret += len((cand | floor) & tset)
         checked_ret += len(checked & tset)
         final_ret += len(pred & tset)
-    stage_chain = RP.stage_report(
-        retained=[gold_total, None, None, checked_ret, final_ret],
-        gold_total=gold_total)
-    stage_chain["note"] = ("文件窗口 / 候选池两个节点：rows.jsonl 未落盘全量候选键，"
-                           "按断链纪律标 None（待端到端验证），不用总量相减补链；"
-                           "「实际检查」「最终输出」两节点用集合交集精确计数。")
+    has_full_chain = n_with_cand == len(rows) and len(rows) > 0
+    if has_full_chain:
+        stage_chain = RP.stage_report(
+            retained=[gold_total, win_ret, cand_ret, checked_ret, final_ret],
+            gold_total=gold_total)
+        stage_chain["note"] = ("int2：五节点全部由落盘的真实键集合精确计数"
+                              "（窗口文件集 / ordered+floor / read_keys / pred ∩ gold），"
+                              "未用任何总量相减补链；n_with_candidate_keys=%d" % n_with_cand)
+    else:
+        stage_chain = RP.stage_report(
+            retained=[gold_total, None, None, checked_ret, final_ret],
+            gold_total=gold_total)
+        stage_chain["note"] = ("未传 --details 或候选键不全（%d/%d 题）：文件窗口 / 候选池"
+                               "两节点按断链纪律标 None，不用总量相减补链；"
+                               "「实际检查」「最终输出」两节点仍用集合交集精确计数。"
+                               % (n_with_cand, len(rows)))
 
     # 失败分类
     failure_tbl = dict(failure)
@@ -412,6 +437,8 @@ def main():
             "n_evaluable": agg["n_evaluable"],
             "n_non_evaluable": agg["n_non_evaluable"],
             "failure_classes": failure_tbl,
+            "details_used": bool(details_map),
+            "stage_chain_full": has_full_chain,
         },
         "main_table": agg,
         "file_level": file_agg,

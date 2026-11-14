@@ -64,6 +64,33 @@ def _usage_dict(info: dict) -> dict:
     return out
 
 
+def _constraint_dict(c) -> dict:
+    """一条约束的完整原文（供离线重放 plan / judge）。"""
+    return {"cid": c.cid, "trigger": c.trigger, "actual": c.actual,
+            "expected": c.expected, "anchors": list(c.anchors),
+            "source_span": c.source_span}
+
+
+def _funcstate_dict(fs) -> dict:
+    """一个候选函数的状态 + 读到的函数体原文（供离线重放闸门/排序）。"""
+    return {"path": fs.path, "qname": fs.qname, "s0_rank": fs.s0_rank,
+            "status": fs.status, "read": fs.read, "judged": fs.judged,
+            "linked": sorted(fs.linked), "weak_linked": sorted(fs.weak_linked),
+            "body_raw": fs.body_raw,
+            "claims": [{"cid": cl.get("cid"), "verdict": cl.get("verdict"),
+                        "evidence": cl.get("evidence")} for cl in fs.claims]}
+
+
+def _interim_new() -> dict:
+    """int2 schema 的全中间数据容器。只观察、不改变任何算法路径。"""
+    return {"schema_version": "int2", "constraints": [], "plan_raw": {},
+            "start_symbol": "", "start_index": None, "relation": "",
+            "hypothesis": "", "candidate_keys": [], "window_files": [],
+            "check_plan": [], "pool_floor_keys": [], "judgments": [],
+            "judge_raw": {}, "judge_rejected": [], "engine_log": [],
+            "func_states": [], "retracted": [], "downgraded": []}
+
+
 def run_single_round(world, reader, client, issue_text: str,
                      function_order, file_ranking,
                      settings: Settings,
@@ -76,6 +103,8 @@ def run_single_round(world, reader, client, issue_text: str,
     """
     s = settings
     rep: Dict = {"arm_settings": s.to_dict() if hasattr(s, "to_dict") else {}}
+    _im = _interim_new()
+    rep["_interim"] = _im
 
     # ---------- 2. 候选构造 ----------
     plan_c = build_candidates(function_order, file_ranking,
@@ -85,12 +114,20 @@ def run_single_round(world, reader, client, issue_text: str,
                               exclude_tests=s.exclude_tests,
                               read_budget=s.read.reads)
     rep["candidate_stats"] = plan_c.stats
+    _im["window_files"] = list(plan_c.window_files)
+    _im["check_plan"] = [list(f.key()) for f in plan_c.check_plan]
+    _im["candidate_keys"] = [list(f.key()) for f in plan_c.ordered]
+    _im["pool_floor_keys"] = [list(f.key()) for f in plan_c.pool_floor]
     if trace is not None:
         trace.record_step("selection", "build_candidates", **plan_c.stats)
 
     # ---------- 零调用模式 ----------
     if client is None:
         keys = [f.key() for f in plan_c.ordered[:s.output.top_k]]
+        _im["window_files"] = list(plan_c.window_files)
+        _im["check_plan"] = [list(f.key()) for f in plan_c.check_plan]
+        _im["candidate_keys"] = [list(f.key()) for f in plan_c.ordered]
+        _im["pool_floor_keys"] = [list(f.key()) for f in plan_c.pool_floor]
         rep.update({"plan_ok": None, "judge_ok": None,
                     "gen_calls": 0, "pred": [list(k) for k in keys],
                     "mode": "zero_call"})
@@ -125,6 +162,12 @@ def run_single_round(world, reader, client, issue_text: str,
     rep["plan_ok"] = pres.ok
     rep["n_constraints"] = len(pres.constraints)
     rep["anchor_rejected"] = pres.rejected[:12]
+    _im["constraints"] = [_constraint_dict(c) for c in pres.constraints]
+    _im["plan_raw"] = pres.raw or {}
+    _im["start_symbol"] = pres.start_symbol
+    _im["start_index"] = pres.start_index
+    _im["relation"] = pres.relation
+    _im["hypothesis"] = pres.hypothesis
     if trace is not None:
         trace.record_call("call1", pinfo["prompt_chars"],
                           (pinfo.get("usage") or {}).__dict__
@@ -132,6 +175,8 @@ def run_single_round(world, reader, client, issue_text: str,
 
     if not pres.ok:
         keys = [f.key() for f in plan_c.ordered[:s.output.top_k]]
+        _im["engine_log"] = list(eng.log)
+        _im["func_states"] = [_funcstate_dict(eng.st.funcs[k]) for k in eng.cands]
         rep.update({"judge_ok": None, "gen_calls": 1, "fallback": "bm25_order",
                     "pred": [list(k) for k in keys]})
         return rep
@@ -182,6 +227,11 @@ def run_single_round(world, reader, client, issue_text: str,
     rep["n_judgments"] = len(jres.judgments)
     rep["judge_rejected"] = jres.rejected[:12]
     rep["judge_ok"] = bool(jres.judgments)
+    _im["judgments"] = [{"func": list(j["func"]), "cid": j["cid"],
+                          "verdict": j["verdict"], "raw_verdict": j.get("raw_verdict"),
+                          "evidence": j.get("evidence")} for j in jres.judgments]
+    _im["judge_rejected"] = list(jres.rejected)
+    _im["judge_raw"] = jres.raw or {}
     if trace is not None:
         trace.record_call("call2", jinfo["prompt_chars"],
                           (jinfo.get("usage") or {}).__dict__
@@ -198,6 +248,10 @@ def run_single_round(world, reader, client, issue_text: str,
 
     # ---------- 10. 排序 ----------
     ranked = st.rank(list(eng.cands))[:s.output.top_k]
+    _im["engine_log"] = list(eng.log)
+    _im["func_states"] = [_funcstate_dict(eng.st.funcs[k]) for k in eng.cands]
+    _im["retracted"] = list(st.retracted)
+    _im["downgraded"] = list(st.downgraded)
     rep.update({
         "gen_calls": 1 + (1 if jres.judgments or jres.rejected else 0),
         "state_stats": st.stats(),
