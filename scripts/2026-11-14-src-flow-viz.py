@@ -124,6 +124,28 @@ details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px
 .ntbl .nt{color:var(--fg);font-weight:600}
 .ntbl .nl{color:var(--dim);font-family:var(--mono);font-size:11px}
 .ntbl .nk{font-family:var(--mono);color:var(--warn);font-size:11.5px;word-break:break-word}
+details.prin{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin:0 0 10px;overflow:hidden}
+details.prin>summary{cursor:pointer;padding:11px 14px;background:var(--panel2);color:var(--fg);font-size:13.5px;list-style:none}
+details.prin>summary::-webkit-details-marker{display:none}
+details.prin>summary::before{content:"▾";color:var(--acc);margin-right:9px;font-size:11px}
+details.prin:not([open])>summary::before{content:"▸"}
+details.prin>summary b{font-family:var(--mono);color:var(--acc);margin-right:6px}
+.prbody{padding:12px 16px 15px}
+.pclaim{color:var(--acc2);font-size:13.5px;font-weight:600;margin:0 0 12px;padding:9px 12px;background:#12241c;border-left:3px solid var(--acc2);border-radius:0 6px 6px 0}
+.pgrid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:10px}
+.pcell{background:#0c1116;border:1px solid var(--line);border-radius:7px;padding:10px 12px;font-size:12px;color:var(--dim)}
+.pcell b{display:block;color:var(--fg);font-size:11.5px;letter-spacing:.4px;margin-bottom:6px}
+.pcell ul{margin:0;padding-left:17px}
+.pcell li{margin:4px 0}
+.pcell p{margin:0}
+.pcell.bad{border-left:3px solid var(--red,#e07a7a)}
+.pcell.bad b{color:#e79a9a}
+.pcell.ev{border-left:3px solid var(--warn)}
+.pcell.ev b{color:var(--warn)}
+.pcell.ev p{font-family:var(--mono);font-size:11px;color:var(--fg)}
+.player{margin-top:10px;font-size:11.5px;color:var(--dim)}
+@media(max-width:900px){.pgrid{grid-template-columns:1fr}}
+
 
 
 """
@@ -195,10 +217,17 @@ STEPS = [
 ]
 
 SVG_PATH = ROOT / "scripts" / "2026-11-14-src-flow.svg"
+PRINCIPLE_SVG_PATH = ROOT / "scripts" / "2026-11-14-src-principle.svg"
+from importlib.util import spec_from_file_location, module_from_spec
+_s = spec_from_file_location("src_principles", ROOT / "scripts" / "2026-11-14-src-principles.py")
+_m = module_from_spec(_s)
+_s.loader.exec_module(_m)
+PRINCIPLES = _m.PRINCIPLES
 
 
 def render(layers, n_params):
     svg = SVG_PATH.read_text(encoding="utf-8").strip()
+    psvg = PRINCIPLE_SVG_PATH.read_text(encoding="utf-8").strip()
     a = []
     add = a.append
     add("<!DOCTYPE html>")
@@ -223,7 +252,7 @@ def render(layers, n_params):
     add("<button type=\"button\" id=\"collapseAll\">收起全部</button>")
     add("</div>")
     add("<p class=\"tip\">两个预算 <code>read.reads=6</code> 与 <code>output.top_k=10</code> 是两个量，不得合并。生产效果对应 K=6，报告中不得引用 K=10 的数。</p>")
-    add("<nav class=\"navlinks\"><a class=\"hot\" href=\"#flowchart\">★ 流程图</a><a href=\"#layers\">11 层参数</a><a href=\"#flow\">13 步明细</a><a href=\"#twoxtwo\">2×2 基线</a><a href=\"#budgets\">两个预算</a><a href=\"#eval\">评价体系</a></nav>")
+    add("<nav class=\"navlinks\"><a class=\"hot\" href=\"#flowchart\">★ 流程图</a><a href=\"#principle\">★ 原理详解</a><a href=\"#layers\">11 层参数</a><a href=\"#flow\">13 步明细</a><a href=\"#twoxtwo\">2×2 基线</a><a href=\"#budgets\">两个预算</a><a href=\"#eval\">评价体系</a></nav>")
     add("</div></header><main class=\"wrap\">")
 
     add("<section id=\"flowchart\"><h2>★ 单轮端到端流程图</h2>")
@@ -258,6 +287,29 @@ def render(layers, n_params):
     for num,node,layer,what,key in NODE_ROWS:
         add("<tr><td class=\"nn\">%s</td><td class=\"nt\">%s</td><td class=\"nl\">%s</td><td>%s</td><td class=\"nk\">%s</td></tr>" % (E(num),E(node),E(layer),E(what),E(key)))
     add("</tbody></table></div>")
+    add("</section>")
+
+    # ============ 原理详解 ============
+    add("<section id=\"principle\"><h2>★ 设计原理详解（为什么这样设计）</h2>")
+    add("<p class=\"howto\">上面的流程图回答「做什么」，这一节回答「为什么」。每个阶段给出：一句话原理 · 设计动机 · 不这样做的代价 · 实测证据。</p>")
+    add("<h3>核心创新对照图：块序 vs 全局序，同样 6 个读名额</h3>")
+    add("<p class=\"note\">同一份 W2 窗口、同一份函数序，只改「谁先读」。左：名额被一个测试文件吃光；右：名额分散到 4 个文件，真实函数提前进入模型眼前。</p>")
+    add("<div class=\"svgwrap\">" + psvg + "</div>")
+    add("<p class=\"flowcap\">绿点 = 真实需改函数（gold）。读名额与评价截断 K 是两个量：生产 read_budget=6 对应 K=6 档。</p>")
+    add("<h3>逐阶段设计原理</h3>")
+    for pr in PRINCIPLES:
+        add("<details class=\"prin\" open><summary><b>%s</b> · %s</summary>" % (E(pr["id"]), E(pr["title"])))
+        add("<div class=\"prbody\">")
+        add("<p class=\"pclaim\">%s</p>" % E(pr["claim"]))
+        add("<div class=\"pgrid\">")
+        add("<div class=\"pcell\"><b>为什么这样设计</b><ul>")
+        for w in pr["why"]: add("<li>%s</li>" % E(w))
+        add("</ul></div>")
+        add("<div class=\"pcell bad\"><b>不这样做的代价</b><p>%s</p></div>" % E(pr["cost"]))
+        add("<div class=\"pcell ev\"><b>实测证据 / 数字</b><p>%s</p></div>" % E(pr["evidence"]))
+        add("</div>")
+        add("<div class=\"player\">来源层：<code>%s</code></div>" % E(pr["layer"]))
+        add("</div></details>")
     add("</section>")
 
     # chain

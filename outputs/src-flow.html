@@ -111,6 +111,28 @@ details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px
 .ntbl .nt{color:var(--fg);font-weight:600}
 .ntbl .nl{color:var(--dim);font-family:var(--mono);font-size:11px}
 .ntbl .nk{font-family:var(--mono);color:var(--warn);font-size:11.5px;word-break:break-word}
+details.prin{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin:0 0 10px;overflow:hidden}
+details.prin>summary{cursor:pointer;padding:11px 14px;background:var(--panel2);color:var(--fg);font-size:13.5px;list-style:none}
+details.prin>summary::-webkit-details-marker{display:none}
+details.prin>summary::before{content:"▾";color:var(--acc);margin-right:9px;font-size:11px}
+details.prin:not([open])>summary::before{content:"▸"}
+details.prin>summary b{font-family:var(--mono);color:var(--acc);margin-right:6px}
+.prbody{padding:12px 16px 15px}
+.pclaim{color:var(--acc2);font-size:13.5px;font-weight:600;margin:0 0 12px;padding:9px 12px;background:#12241c;border-left:3px solid var(--acc2);border-radius:0 6px 6px 0}
+.pgrid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:10px}
+.pcell{background:#0c1116;border:1px solid var(--line);border-radius:7px;padding:10px 12px;font-size:12px;color:var(--dim)}
+.pcell b{display:block;color:var(--fg);font-size:11.5px;letter-spacing:.4px;margin-bottom:6px}
+.pcell ul{margin:0;padding-left:17px}
+.pcell li{margin:4px 0}
+.pcell p{margin:0}
+.pcell.bad{border-left:3px solid var(--red,#e07a7a)}
+.pcell.bad b{color:#e79a9a}
+.pcell.ev{border-left:3px solid var(--warn)}
+.pcell.ev b{color:var(--warn)}
+.pcell.ev p{font-family:var(--mono);font-size:11px;color:var(--fg)}
+.player{margin-top:10px;font-size:11.5px;color:var(--dim)}
+@media(max-width:900px){.pgrid{grid-template-columns:1fr}}
+
 
 
 </style></head><body>
@@ -133,7 +155,7 @@ details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px
 <button type="button" id="collapseAll">收起全部</button>
 </div>
 <p class="tip">两个预算 <code>read.reads=6</code> 与 <code>output.top_k=10</code> 是两个量，不得合并。生产效果对应 K=6，报告中不得引用 K=10 的数。</p>
-<nav class="navlinks"><a class="hot" href="#flowchart">★ 流程图</a><a href="#layers">11 层参数</a><a href="#flow">13 步明细</a><a href="#twoxtwo">2×2 基线</a><a href="#budgets">两个预算</a><a href="#eval">评价体系</a></nav>
+<nav class="navlinks"><a class="hot" href="#flowchart">★ 流程图</a><a href="#principle">★ 原理详解</a><a href="#layers">11 层参数</a><a href="#flow">13 步明细</a><a href="#twoxtwo">2×2 基线</a><a href="#budgets">两个预算</a><a href="#eval">评价体系</a></nav>
 </div></header><main class="wrap">
 <section id="flowchart"><h2>★ 单轮端到端流程图</h2>
 <p class="howto"><b>怎么读这张图：</b>只顺着箭头看 —— 蓝色检索 → 绿色窗口与核心开关 → 紫色两次模型调用 → 绿色排序 → 虚线落盘。黄色菱形是「零调用」分叉：走左边直接出结果，走下边才进模型。<b>每个框里的参数与含义不写在图上，统一放在下面的速查表里</b>。</p>
@@ -244,6 +266,336 @@ details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px
 <tr><td class="nn">—</td><td class="nt">零调用旁路</td><td class="nl">L8</td><td>client=None：不进模型，直接输出候选序</td><td class="nk">gen_calls=0；plan_ok / judge_ok = None；直接输出 ordered[:top_k]</td></tr>
 <tr><td class="nn">—</td><td class="nt">离线评测</td><td class="nl">L9 evaluation</td><td>事后独立评测，不回写在线预测</td><td class="nk">GOLD_KEY=S1；Micro 372 / Macro 294 / All-hit 294 / 文件级 300</td></tr>
 </tbody></table></div>
+</section>
+<section id="principle"><h2>★ 设计原理详解（为什么这样设计）</h2>
+<p class="howto">上面的流程图回答「做什么」，这一节回答「为什么」。每个阶段给出：一句话原理 · 设计动机 · 不这样做的代价 · 实测证据。</p>
+<h3>核心创新对照图：块序 vs 全局序，同样 6 个读名额</h3>
+<p class="note">同一份 W2 窗口、同一份函数序，只改「谁先读」。左：名额被一个测试文件吃光；右：名额分散到 4 个文件，真实函数提前进入模型眼前。</p>
+<div class="svgwrap"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" role="img" aria-label="核心创新原理：块序与全局序的读名额分配对照">
+<defs>
+<marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#7d95a8"/></marker>
+<marker id="pr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#e07a7a"/></marker>
+<marker id="pg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63d2a4"/></marker>
+</defs>
+<rect x="0" y="0" width="1240" height="720" fill="#0c1116"/>
+<rect x="24" y="24" width="584" height="530" rx="12" fill="#171a1e" stroke="#5a3540" stroke-width="1.6"/>
+<rect x="632" y="24" width="584" height="530" rx="12" fill="#141d18" stroke="#35624c" stroke-width="1.6"/>
+<text x="316" y="58" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="17" fill="#e79a9a" font-weight="700">旧 · 块序 block（P0 / 格 A）</text>
+<text x="924" y="58" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="17" fill="#a5e8c8" font-weight="700">新 · 全局序 + 剔测试（P1 / 格 D）</text>
+<text x="316" y="80" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="11.5" fill="#93a7b8">文件边界 = 读名额边界：一个文件读完才换下一个</text>
+<text x="924" y="80" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="11.5" fill="#93a7b8">窗口定资格，全局 s0_rank 定先后：跨文件交错</text>
+<text x="46" y="115" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">同一份 W2 窗口（函数序首现 15 文件）</text>
+<text x="654" y="115" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">同一份 W2 窗口（测试文件被剔掉）</text>
+<rect x="46" y="126" width="88" height="30" rx="6" fill="#3a2530" stroke="#a05a68" stroke-width="1.3"/>
+<text x="90" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#e79a9a">tests/test_a.py</text>
+<rect x="140" y="126" width="62" height="30" rx="6" fill="#1b2733" stroke="#4a6076" stroke-width="1.3"/>
+<text x="171" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">a.py</text>
+<rect x="208" y="126" width="62" height="30" rx="6" fill="#1b2733" stroke="#4a6076" stroke-width="1.3"/>
+<text x="239" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">b.py</text>
+<rect x="276" y="126" width="62" height="30" rx="6" fill="#1b2733" stroke="#4a6076" stroke-width="1.3"/>
+<text x="307" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">c.py</text>
+<rect x="344" y="126" width="88" height="30" rx="6" fill="#3a2530" stroke="#a05a68" stroke-width="1.3"/>
+<text x="388" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#e79a9a">tests/test_b.py</text>
+<rect x="438" y="126" width="62" height="30" rx="6" fill="#1b2733" stroke="#4a6076" stroke-width="1.3"/>
+<text x="469" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">d.py</text>
+<rect x="506" y="126" width="26" height="30" rx="6" fill="#1b2733" stroke="#4a6076" stroke-width="1.3"/>
+<text x="519" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#93a7b8">…</text>
+<rect x="654" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="689" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">a.py</text>
+<rect x="730" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="765" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">b.py</text>
+<rect x="806" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="841" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">c.py</text>
+<rect x="882" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="917" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">d.py</text>
+<rect x="958" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="993" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">e.py</text>
+<rect x="1034" y="126" width="70" height="30" rx="6" fill="#15382a" stroke="#4f8f70" stroke-width="1.3"/>
+<text x="1069" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#dfe7ee">f.py</text>
+<rect x="1110" y="126" width="26" height="30" rx="6" fill="#171d24" stroke="#3a4756" stroke-width="1.3"/>
+<text x="1123" y="146" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#93a7b8">…</text>
+<text x="316" y="176" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#e79a9a">↑ 首个窗口文件就是测试文件的题：121/300 = 40.3%</text>
+<text x="924" y="176" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10.5" fill="#a5e8c8">↑ 测试候选 415.4 → 0（原占 49.0%）</text>
+<text x="46" y="212" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#dfe7ee" font-weight="700">固定检查预算 B = 6，前 6 个读名额给了谁？</text>
+<text x="654" y="212" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#dfe7ee" font-weight="700">同样 B = 6，按全局 s0_rank 重新分配</text>
+<rect x="46" y="226" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="54" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#1</text>
+<text x="90" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_a</text>
+<rect x="142" y="226" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="150" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#2</text>
+<text x="186" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_b</text>
+<rect x="238" y="226" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="246" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#3</text>
+<text x="282" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_c</text>
+<rect x="46" y="276" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="54" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#4</text>
+<text x="90" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_d</text>
+<rect x="142" y="276" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="150" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#5</text>
+<text x="186" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_e</text>
+<rect x="238" y="276" width="88" height="42" rx="6" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.4"/>
+<text x="246" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#6</text>
+<text x="282" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#e79a9a">test_f</text>
+<text x="348" y="248" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#e79a9a" font-weight="700">6 / 6 名额被同一个测试文件吃光</text>
+<text x="348" y="272" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">窗口里还有 b.py / c.py 里的真实函数，</text>
+<text x="348" y="290" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">但块序下必须先把 test_a.py 读完。</text>
+<text x="348" y="316" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#f0cf8a">62.5% 的题：前 20 次检查全落在 1 个文件</text>
+<text x="348" y="334" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#f0cf8a">前 10 检查覆盖文件数 1.18 → 5.68（全局序）</text>
+<text x="348" y="352" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#f0cf8a">测试实体占读名额 42.6%（2275 / 5340）</text>
+<rect x="654" y="226" width="88" height="42" rx="6" fill="#1a2a24" stroke="#3c6b58" stroke-width="1.4"/>
+<text x="662" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#1</text>
+<text x="698" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#dfe7ee">a.py::f1</text>
+<rect x="750" y="226" width="88" height="42" rx="6" fill="#12382b" stroke="#63d2a4" stroke-width="1.4"/>
+<text x="758" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#2</text>
+<text x="794" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#a5e8c8">b.py::f2</text>
+<circle cx="828" cy="237" r="4" fill="#63d2a4"/>
+<rect x="846" y="226" width="88" height="42" rx="6" fill="#1a2a24" stroke="#3c6b58" stroke-width="1.4"/>
+<text x="854" y="242" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#3</text>
+<text x="890" y="255" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#dfe7ee">c.py::f3</text>
+<rect x="654" y="276" width="88" height="42" rx="6" fill="#1a2a24" stroke="#3c6b58" stroke-width="1.4"/>
+<text x="662" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#4</text>
+<text x="698" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#dfe7ee">a.py::f4</text>
+<rect x="750" y="276" width="88" height="42" rx="6" fill="#12382b" stroke="#63d2a4" stroke-width="1.4"/>
+<text x="758" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#5</text>
+<text x="794" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#a5e8c8">d.py::f5</text>
+<circle cx="828" cy="287" r="4" fill="#63d2a4"/>
+<rect x="846" y="276" width="88" height="42" rx="6" fill="#1a2a24" stroke="#3c6b58" stroke-width="1.4"/>
+<text x="854" y="292" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#93a7b8">#6</text>
+<text x="890" y="305" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#dfe7ee">b.py::f6</text>
+<text x="956" y="248" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#a5e8c8" font-weight="700">6 个名额分散到 4 个文件</text>
+<text x="956" y="272" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">绿点 = 真实需改函数（gold）</text>
+<text x="956" y="290" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#93a7b8">按 s0_rank 全局排序，不再被文件切断</text>
+<text x="956" y="316" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#a5e8c8">候选 847.4 → 432.0（剔测试后）</text>
+<text x="956" y="334" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#a5e8c8">K=6 捕获 86 → 122（+36 gold）</text>
+<text x="956" y="352" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#a5e8c8">+9.68pp · McNemar p &lt; 0.0001</text>
+<rect x="46" y="400" width="540" height="52" rx="8" fill="#2a1c22" stroke="#8a4a58" stroke-width="1.3"/>
+<text x="316" y="422" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="13" fill="#e79a9a" font-weight="700">结果：K=6 只捕获 86 / 372 = 23.12%</text>
+<text x="316" y="440" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#93a7b8">gold 根本没进模型眼前，不是「模型选错了」</text>
+<rect x="654" y="400" width="540" height="52" rx="8" fill="#12382b" stroke="#63d2a4" stroke-width="1.3"/>
+<text x="924" y="422" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="13" fill="#a5e8c8" font-weight="700">结果：K=6 捕获 122 / 372 = 32.80%</text>
+<text x="924" y="440" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#93a7b8">同一份窗口、同一份函数序，只改「谁先读」</text>
+<text x="46" y="486" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#dfe7ee" font-weight="700">两个开关必须独立（2×2 因子），因为效应分解随 K 变化：</text>
+<rect x="46" y="496" width="540" height="24" rx="6" fill="#141c22" stroke="#2b3642"/>
+<text x="58" y="512" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#a5e8c8">①</text>
+<text x="78" y="512" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#8ecbf0">read_order</text>
+<text x="200" y="512" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#dfe7ee">block → global</text>
+<text x="360" y="512" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">排序贡献，随 K 增长</text>
+<rect x="46" y="524" width="540" height="24" rx="6" fill="#141c22" stroke="#2b3642"/>
+<text x="58" y="540" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#a5e8c8">②</text>
+<text x="78" y="540" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#8ecbf0">exclude_tests</text>
+<text x="200" y="540" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#dfe7ee">False → True</text>
+<text x="360" y="540" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">剔测试贡献，恒定 +28 gold</text>
+<rect x="654" y="486" width="540" height="62" rx="8" fill="#141c22" stroke="#2b3642"/>
+<text x="674" y="508" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11.5" fill="#f0cf8a" font-weight="700">实测分解（300 题 / 372 gold，交互项 = 0）</text>
+<text x="674" y="528" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#dfe7ee">K=6   剔测试 +7.53pp   排序 +4.03pp   合计 +9.68pp</text>
+<text x="674" y="542" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#93a7b8">K=20  剔测试 +9.14pp   排序 +6.72pp   合计 +14.25pp</text>
+<text x="46" y="592" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#dfe7ee" font-weight="700">因果链：为什么别人没发现这个问题</text>
+<rect x="46" y="606" width="200" height="66" rx="8" fill="#3a2530" stroke="#a05a68" stroke-width="1.4"/>
+<text x="146" y="630" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#e79a9a" font-weight="700">缺陷</text>
+<text x="146" y="650" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11" fill="#dfe7ee">文件边界 = 名额边界</text>
+<text x="146" y="666" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">一个文件读完才换下一个</text>
+<path d="M245 639 L259 639" fill="none" stroke="#7d95a8" stroke-width="2" marker-end="url(#pa)"/>
+<rect x="262" y="606" width="240" height="66" rx="8" fill="#2a2418" stroke="#9a7f3f" stroke-width="1.4"/>
+<text x="382" y="630" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#f0cf8a" font-weight="700">不可见</text>
+<text x="382" y="650" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11" fill="#dfe7ee">它们的窗口 = 选中的文件集合</text>
+<text x="382" y="666" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">没有「跨文件抢名额」概念</text>
+<path d="M501 639 L515 639" fill="none" stroke="#7d95a8" stroke-width="2" marker-end="url(#pa)"/>
+<rect x="518" y="606" width="220" height="66" rx="8" fill="#15303f" stroke="#4ea8de" stroke-width="1.4"/>
+<text x="628" y="630" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#8ecbf0" font-weight="700">机制</text>
+<text x="628" y="650" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11" fill="#dfe7ee">窗口定资格</text>
+<text x="628" y="666" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">全局读序定先后 → 解耦</text>
+<path d="M737 639 L751 639" fill="none" stroke="#7d95a8" stroke-width="2" marker-end="url(#pa)"/>
+<rect x="754" y="606" width="240" height="66" rx="8" fill="#1a2a24" stroke="#3c6b58" stroke-width="1.4"/>
+<text x="874" y="630" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="12" fill="#a5e8c8" font-weight="700">度量</text>
+<text x="874" y="650" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11" fill="#dfe7ee">固定预算 B 下的 gold 覆盖</text>
+<text x="874" y="666" text-anchor="middle" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="10.5" fill="#93a7b8">把「名额浪费」变成可测的量</text>
+<text x="46" y="700" font-family="-apple-system,Segoe UI,Noto Sans CJK SC,sans-serif" font-size="11" fill="#93a7b8">注：读名额与评价截断 K 是两个量 —— 生产 read_budget=6 对应 K=6 档，报告生产效果不得引用 K=10 的数。</text>
+</svg></div>
+<p class="flowcap">绿点 = 真实需改函数（gold）。读名额与评价截断 K 是两个量：生产 read_budget=6 对应 K=6 档。</p>
+<h3>逐阶段设计原理</h3>
+<details class="prin" open><summary><b>S1</b> · S1 问题理解 · 为什么只让 issue 进模型</summary>
+<div class="prbody">
+<p class="pclaim">输入里只要有一个答案字段，后面所有「提升」都无法归因。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>task.jsonl 里同时含 patch / test_patch / FAIL_TO_PASS，那是修复后的答案。</li>
+<li>定位任务的定义是「给问题描述 + 修复前源码」，读答案等于把 gold 漏进在线流程。</li>
+<li>所以 data/issues.py 的 _ALLOWED_FIELDS 写死三个键，其余键即使存在也不进任何对象。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>一旦读入答案，V-3 隔离检查失去意义，端到端指标全部作废。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>data/ 全程只读；evaluation/gold.py 是唯一读答案的层，由 V-3 ast 静态检查强制。</p></div>
+</div>
+<div class="player">来源层：<code>L2 data / L9 evaluation</code></div>
+</div></details>
+<details class="prin" open><summary><b>S2</b> · S2 检索 · 为什么用 RRF 而不是加权求和</summary>
+<div class="prbody">
+<p class="pclaim">四路的分数尺度不同，加权会把某路的量纲差异当成信号。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>R1 内容 BM25、R2 路径 BM25×3、R3 符号命中计数、R4 PRF 二次打分，数值范围互不可比。</li>
+<li>RRF 只取名次 1/(60+rank)，不取分数，四路天然可加。</li>
+<li>查全率靠四路互补：issue 点名文件走路径路，提到函数名走符号路，用词不一致走 PRF 路。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>实测 2x / 3x 加权都更差（§4.25）；rrf_k 取 10/20/100 也都不优于 60。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>四路 = content / path×3 / symbol / PRF；rrf_k=60；PRF 取 R1 前 5 文件的 idf 高词扩展 10 个。</p></div>
+</div>
+<div class="player">来源层：<code>L1 ir / L3 index</code></div>
+</div></details>
+<details class="prin" open><summary><b>S2b</b> · S2 函数序 · 为什么函数名要重复 2 次、排序键要三级</summary>
+<div class="prbody">
+<p class="pclaim">排序必须逐位可复现，否则历史读数无法比对。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>函数语料 = tokenize(qname)×2 + 函数体词元：名字里的关键词比正文里偶然出现一次更该被重视。</li>
+<li>只用 -score 排序时，同分函数的相对次序取决于 dict 迭代序，同一输入两次运行产生不同序。</li>
+<li>故排序键固定为 (-score, path, qname)，三级兜底全部必须。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>改排序键会同时改动 W2 窗口与 global 读序，两个效应混在一起，消融无法归因。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>qname_repeat=2；W2 定义绑定在函数序上：改函数排序 → 窗口与读序同时变。</p></div>
+</div>
+<div class="player">来源层：<code>L3 index</code></div>
+</div></details>
+<details class="prin" open><summary><b>S2.5a</b> · S2.5 窗口 · 为什么默认 W2 而不是覆盖更高的 W1</summary>
+<div class="prbody">
+<p class="pclaim">更高的文件覆盖不等于更好的定位，必须用配对检验判稳定优势。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>W1 = 文件层四路 RRF 前 15，覆盖 241/300；W2 = 函数序首现 15 文件，覆盖 221/300。</li>
+<li>W1 覆盖更高，但 P2(W1) vs P1(W2)：K=10 为 40.59% vs 38.71%，差 +1.88pp。</li>
+<li>配对 McNemar p=0.1185（K=6 p=0.0654，K=20 p=0.6636）—— 三个 K 全部不显著。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>若因「覆盖更高」就换 W1，等于把噪声当收益。故 W1 保留为可切换方法但不作默认。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>预注册裁定：相同实际预算下不能稳定优于 P1，就直接采用 P1。W2 窗口内 gold 276/372 = 74.19%。</p></div>
+</div>
+<div class="player">来源层：<code>L5 selection</code></div>
+</div></details>
+<details class="prin" open><summary><b>S2.5b</b> · S2.5 ★ 核心创新 · 为什么文件边界不能当读名额边界</summary>
+<div class="prbody">
+<p class="pclaim">分层定位把「先选文件，再在文件内分配读名额」当成理所当然，于是文件边界同时是名额边界。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>块序下：一个文件的全部函数读完才换下一个。若这个文件函数多，全部读名额被它吃掉。</li>
+<li>更糟的是窗口里 49.0% 的候选是测试函数，而真实需改函数落在测试文件的数量为 0/372。</li>
+<li>本项目把两件事拆开：window.py 决定「哪些文件有资格」，read_order.py 决定「窗口内谁先读」。</li>
+<li>global 序按 (s0_rank, path, qname) 全局排序，一个文件里排第 500 的函数不会挡住另一个文件里排第 3 的。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>这不是模型选错了，是名额被构造性地浪费 —— 读集合变大只是给选择器更多原料，输出序列可以一个字不变。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>267 题实测：62.5% 的题前 20 次检查全落在 1 个文件；前 10 检查覆盖文件数 1.18 → 5.68；测试实体占名额 42.6%（2275/5340）；首个窗口文件是测试文件的题 121/300 = 40.3%。</p></div>
+</div>
+<div class="player">来源层：<code>L5 selection</code></div>
+</div></details>
+<details class="prin" open><summary><b>S2.5c</b> · S2.5 2×2 · 为什么两个开关必须正交</summary>
+<div class="prbody">
+<p class="pclaim">两个因素合成一个开关，就无法发现它们的效应随 K 变化。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>read_order（block|global）与 exclude_tests（False|True）是独立布尔量，构成 A/B/C/D 四格。</li>
+<li>剔测试的贡献恒定 +28 gold @K≤10（因为 gold 落测试文件为 0，删掉不损失真目标）。</li>
+<li>排序的贡献随 K 增长：K=6 +4.03pp、K=10 +4.57pp、K=20 +6.72pp —— 预算越宽，跨文件交错越有用。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>若合并成一个开关，生产 read_budget=6 的效果会被错报成 K=10 的 +4.57pp（真值 +4.03pp）。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>交互项 = 0，两条分解链之和精确相等：K=6 +28 然后 +8；K=10 +19 然后 +31。McNemar A vs D：K=6 只A=13 / 只D=54 / n=67，p&lt;0.0001。</p></div>
+</div>
+<div class="player">来源层：<code>L5 selection / L8 pipeline</code></div>
+</div></details>
+<details class="prin" open><summary><b>S3</b> · S3 源码表示 · 为什么 full 是唯一默认</summary>
+<div class="prbody">
+<p class="pclaim">省 token 不是目标，判断质量不变前提下的省 token 才是。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>signature 已测为否：可用线索仅 1.2%，模型看不到实现细节就没法判责任。</li>
+<li>calls（调用骨架）只在子集上测过函数层恢复率 62/129、省 37.4% 词元，从未端到端验证。</li>
+<li>若候选集合与检查顺序完全相同，表示改变不会改变检查前的候选覆盖率 —— 它只影响模型判断质量。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>把未经端到端验证的表示设为默认，等于用「更省」掩盖「更不准」。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>registry 把 signature / calls 标为 experimental；representation 默认 full（最多 60 行）。</p></div>
+</div>
+<div class="player">来源层：<code>L4 world / L0 registry</code></div>
+</div></details>
+<details class="prin" open><summary><b>S4a</b> · S4 规划 · 为什么 anchor 必须逐字校验</summary>
+<div class="prbody">
+<p class="pclaim">模型经常臆造 anchor，不校验则「待查集合」整个是假的。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>plan() 让模型从 issue 拆 2–5 条约束，每条给出 anchors（代码标识符）。</li>
+<li>anchor 用来把约束关联到候选函数，决定「哪些函数可能满足这条约束」。</li>
+<li>三道校验：JSON 可解析 / constraints 非空且每条有 cid+≥1 anchor / anchor 真的在 issue 原文出现过。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>臆造 anchor 会关联到不存在的符号，后续五动作的扩张、暂停、恢复全部建立在假集合上。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>parse_constraints 拒因分类记录：unknown_cid / no_anchor / anchor_not_verbatim / bad_shape；解析不出约束则显式退回 BM25 序并记 plan_ok=False。</p></div>
+</div>
+<div class="player">来源层：<code>L7 reasoning</code></div>
+</div></details>
+<details class="prin" open><summary><b>S4b</b> · S4 证据闸门 · 为什么 evidence 必须逐字出现在函数体</summary>
+<div class="prbody">
+<p class="pclaim">让模型给排序，机制就退化成一次重排；给可核验的证据，才能把「判断」变成可审计的事实。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>judge() 只负责解析 (函数, 约束, 判断, 证据) 四元组，不判断证据可信度。</li>
+<li>install() 是唯一证据安装入口：evidence 必须逐字出现在 body_raw 里（大小写敏感），不过闸当场撤销记 retracted。</li>
+<li>certify() 二次确认；被撤销/降级的判断不进 support/counter 计数。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>解析失败是工具问题，闸门不过关是模型问题 —— 混在一起会把工具失败伪装成模型行为，曾错过三次。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>judge_ok 只认「能映射到真实 (path,qname) 的判断」；map 全失败时判 False，该题标无效、不进分母。</p></div>
+</div>
+<div class="player">来源层：<code>L6 evidence / L7 reasoning</code></div>
+</div></details>
+<details class="prin" open><summary><b>S4c</b> · S4 动作 · 为什么 value() 与 rank_key() 必须是两个分</summary>
+<div class="prbody">
+<p class="pclaim">探索要看「还有多少没查清」，利用要看「已有多少证据」，合并会让已查清的函数被反复读。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>value()（探索）= w_support·support + w_unres·strong + w_s0·s0norm + w_counter·counter，用于选下一个读谁。</li>
+<li>rank_key()（利用）= (-support, +counter, -unresolved_linked, +s0_rank, +path, +qname)，用于最终输出哪些。</li>
+<li>五动作 expand→continue→switch→pause 里，continue/switch/expand 的 argmax 都必须用 -s0_rank 兜平局。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>平局不兜底会让同分候选次序取决于 dict 迭代序，同一输入两次运行读出不同函数，历史读数无法复现。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>VALUE_EPS=1e-9；link_mode=name_only（三路全开会让待查集合膨胀到覆盖几乎全部候选）；max_steps=200。</p></div>
+</div>
+<div class="player">来源层：<code>L6 evidence</code></div>
+</div></details>
+<details class="prin" open><summary><b>S5</b> · S5 排序 · 为什么不让模型给最终名次</summary>
+<div class="prbody">
+<p class="pclaim">排序交给模型，证据状态就降级成一次重排，前面所有可审计性都白做。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>rank_key 是预注册的程序化排序键，全部由可核验的证据计数与确定性兜底组成。</li>
+<li>s0_rank / path / qname 三级兜底保证逐位可复现。</li>
+<li>model_pick（B1 形态）在子集上 55/129 = 42.6% vs 零调用 25/129 = 19.4%，+23.2pp，但从未进端到端。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>把未端到端验证的方法设默认，违反「已验证方法优先」的架构裁定。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>ranking 默认 evidence_state；bm25 / model_pick 均标 experimental。</p></div>
+</div>
+<div class="player">来源层：<code>L6 evidence / L8 pipeline</code></div>
+</div></details>
+<details class="prin" open><summary><b>BUDGET</b> · 两个预算 · 为什么 reads 与 top_k 绝不能合并</summary>
+<div class="prbody">
+<p class="pclaim">实际读进上下文的函数数，与最终返回的候选数，是两个不同的量。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>read.reads=6 约束 check_plan（真正读进模型上下文的函数体）。</li>
+<li>output.top_k=10 是最终返回候选数，也是评测分母上的 K。</li>
+<li>只读取 6 个函数、最终输出 10 个候选时，依然可以计算 Recall@10 —— 因为 candidates() = ordered + pool_floor，最终输出未必是已读集合的子集。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>重写前两者共用一个 budget 参数，导致「K=6 的生产读数」与「K=10 的离线召回」被反复混用，出过不止一次口径错误。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>多轮流程用 rounds×per_round=16，不受 read.reads=6 约束；2×2 基线在 K=6/8/10/20 分别报数，K=6 才是生产档。</p></div>
+</div>
+<div class="player">来源层：<code>L0 config / L8 pipeline / L9 evaluation</code></div>
+</div></details>
+<details class="prin" open><summary><b>ISO</b> · 隔离 · 为什么 evaluation 要放在 src 内却只许 cli 调用</summary>
+<div class="prbody">
+<p class="pclaim">评价口径是方法的一部分，但 gold 绝不能进在线流程。</p>
+<div class="pgrid">
+<div class="pcell"><b>为什么这样设计</b><ul>
+<li>放 src 外会导致「哪份代码算官方口径」长期不清；放进来但隔离调用路径，同时满足两件事。</li>
+<li>构造性隔离：Locator.locate(iid) 签名里没有 gold 参数，pred 与 trace 在返回时已定型。</li>
+<li>时序性隔离：评测在落盘之后独立进行，结果不能修改已保存的在线预测。</li>
+</ul></div>
+<div class="pcell bad"><b>不这样做的代价</b><p>若 pipeline 能拿到 gold，隔离就只靠自觉；V-3 静态检查会立刻报违规。</p></div>
+<div class="pcell ev"><b>实测证据 / 数字</b><p>V-3 检查在线 8 层（pipeline/selection/evidence/reasoning/index/world/ir/data）无 import evaluation，PASS。</p></div>
+</div>
+<div class="player">来源层：<code>L8 pipeline / L9 evaluation / L10 cli</code></div>
+</div></details>
 </section>
 <section id="chain"><h2>依赖方向（严格单向）</h2><div class="chain">
 <a class="chip" href="#L0"><b>L0</b><span>config</span></a>
