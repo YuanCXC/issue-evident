@@ -134,12 +134,17 @@ def main():
     ap.add_argument("--outdir", default=None)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--iids", default=None)
+    ap.add_argument("--spec", default=None,
+                    help="冻结批次 spec.json（含 iids），优先于 --iids/--limit")
     args = ap.parse_args()
     memguard.watch()
 
     lite = P0.lite_ids()
     gold = E.load_gold(lite)
-    if args.iids:
+    if args.spec:
+        iids = json.loads(Path(args.spec).read_text(encoding="utf-8"))["iids"]
+        print("载入冻结题单 %s -> %d 题" % (args.spec, len(iids)))
+    elif args.iids:
         iids = [x.strip() for x in args.iids.split(",") if x.strip()]
     elif args.limit:
         iids = sampling(gold, args.limit)
