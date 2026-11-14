@@ -104,6 +104,19 @@ tr.hidden{display:none}
 #footer li{margin:5px 0}
 .bot{border-top:1px solid var(--line);color:var(--dim);font-size:11.5px;padding:16px 0}
 @media(max-width:700px){.wrap{padding:0 14px}h1{font-size:21px}.io>div{min-width:100%}}
+.navlinks{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}
+.navlinks a{color:var(--acc);text-decoration:none;font-size:12px;border:1px solid var(--line);border-radius:20px;padding:4px 12px;background:var(--panel2)}
+.navlinks a:hover{border-color:var(--acc)}
+.navlinks a.hot{color:#0f1419;background:var(--acc2);border-color:var(--acc2);font-weight:700}
+.svgwrap{background:#0c1116;border:1px solid var(--line);border-radius:10px;padding:12px;overflow-x:auto}
+.svgwrap svg{display:block;width:100%;min-width:900px;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin:12px 0 0;font-size:11.5px;color:var(--dim)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid;margin-right:6px;vertical-align:-2px}
+.legend b{color:var(--fg);font-weight:600}
+.flowcap{color:var(--dim);font-size:12px;margin:10px 0 0}
+details.steps{margin-top:14px}
+details.steps>summary{color:var(--acc);font-size:13px;cursor:pointer;padding:8px 0}
+
 """
 
 JS = r"""
@@ -172,7 +185,11 @@ STEPS = [
   ("落盘 / 评测","L8 / L9 / L10","Locator 返回 pred + trace + ledger → rows.jsonl；评测事后独立进行（不回写在线预测）。"),
 ]
 
+SVG_PATH = ROOT / "scripts" / "2026-11-14-src-flow.svg"
+
+
 def render(layers, n_params):
+    svg = SVG_PATH.read_text(encoding="utf-8").strip()
     a = []
     add = a.append
     add("<!DOCTYPE html>")
@@ -197,7 +214,18 @@ def render(layers, n_params):
     add("<button type=\"button\" id=\"collapseAll\">收起全部</button>")
     add("</div>")
     add("<p class=\"tip\">两个预算 <code>read.reads=6</code> 与 <code>output.top_k=10</code> 是两个量，不得合并。生产效果对应 K=6，报告中不得引用 K=10 的数。</p>")
+    add("<nav class=\"navlinks\"><a class=\"hot\" href=\"#flowchart\">★ 流程图</a><a href=\"#layers\">11 层参数</a><a href=\"#flow\">13 步明细</a><a href=\"#twoxtwo\">2×2 基线</a><a href=\"#budgets\">两个预算</a><a href=\"#eval\">评价体系</a></nav>")
     add("</div></header><main class=\"wrap\">")
+
+    add("<section id=\"flowchart\"><h2>★ 单轮端到端流程图</h2>")
+    add("<p class=\"note\">节点 + 箭头连线的真实流程图。<b>绿色 = 核心创新与最终输出</b>，<b>紫色 = 两次模型调用</b>，<b>黄色菱形 = 零调用分支判定</b>，虚线 = 离线 / 旁路。默认 <code>feedback=none</code> → <code>run_single_round</code>。</p>")
+    add("<div class=\"svgwrap\">" + svg + "</div>")
+    add("<div class=\"legend\">")
+    for name,col in [("输入 / 检索","#4ea8de"),("核心创新 2×2","#63d2a4"),("模型调用","#9b8bd6"),("零调用分支","#e6b34c"),("离线 / 评测","#6f8496")]:
+        add("<span><i style=\"background:%s33;border-color:%s\"></i><b>%s</b></span>" % (col,col,E(name)))
+    add("</div>")
+    add("<p class=\"flowcap\">关键因果：函数序 → W2 窗口 → <b>读序 + 剔测试两个正交开关</b> → 检查名额分配 → 固定预算下 gold 覆盖。K=6 生产档 D 比 A 多捕获 36 个 gold（+9.68pp, p &lt; 0.0001）。</p>")
+    add("</section>")
 
     # chain
     add("<section id=\"chain\"><h2>依赖方向（严格单向）</h2><div class=\"chain\">")
@@ -238,13 +266,13 @@ def render(layers, n_params):
         add("</ul></div></article>")
     add("</section>")
 
-    # flow
-    add("<section id=\"flow\"><h2>单轮端到端数据流（%d 步）</h2>" % len(STEPS))
-    add("<p class=\"note\">默认 <code>feedback=none</code> → <code>run_single_round</code>。零模型调用模式（client=None）在第 6 步后直接输出候选序。</p>")
-    add("<ol class=\"flow\">")
+    # flow: 13 步文字明细，折叠收起（主视图是上面的 SVG 流程图）
+    add("<section id=\"flow\"><h2>13 步文字明细（逐层展开）</h2>")
+    add("<p class=\"note\">这是流程图节点的逐条展开说明，含每步所属层与关键参数。默认 <code>feedback=none</code> → <code>run_single_round</code>。</p>")
+    add("<details class=\"steps\"><summary>展开 13 步逐条说明</summary><ol class=\"flow\">")
     for i,(t,layer,d) in enumerate(STEPS,1):
         add("<li><span class=\"sn\">%d</span><div><b>%s</b> <em>%s</em><p>%s</p></div></li>" % (i,E(t),E(layer),E(d)))
-    add("</ol></section>")
+    add("</ol></details></section>")
 
     # 2x2
     add("<section id=\"twoxtwo\"><h2>核心创新 · 2×2 权威基线</h2>")
