@@ -57,6 +57,8 @@ def run_one(iid, structure, issue, outdir):
     filter_none_python(s)
     filter_out_test_files(s)
     agent = FL.LLMFL(iid, s, issue["problem_statement"], BRIDGE["llm_model"], "openai", _Logger())
+    BRIDGE["_state"]["drain"]()
+    t_start = time.time()
     files, raw, traj = agent.localize()
     filtered, iraw, itraj = agent.localize_irrelevant()
     retriever = IDX.EmbeddingIndex(iid, s, issue["problem_statement"],
@@ -86,10 +88,17 @@ def run_one(iid, structure, issue, outdir):
             keep_old_order=False, compress_assign=True)
         if check_contains_valid_loc(related, structure=s):
             break
+    api_calls = BRIDGE["_state"]["drain"]()
     return {"instance_id": iid, "found_files": combined,
             "found_related_locs": related, "function_attempts": attempts,
             "model_files": files, "irrelevant_files": filtered,
-            "retrieval_files": retrieved[:20]}
+            "retrieval_files": retrieved[:20],
+            "wall_s": round(time.time() - t_start, 3),
+            "api_calls": api_calls,
+            "gen_prompt_tokens": sum(c["prompt_tokens"] for c in api_calls),
+            "gen_completion_tokens": sum(c["completion_tokens"] for c in api_calls),
+            "gen_calls": len(api_calls),
+            "rate_limited_calls": sum(1 for c in api_calls if c["rate_limited"])}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -108,7 +117,13 @@ def main():
     done = set()
     if args.resume and rows_path.exists():
         for line in rows_path.read_text(encoding="utf-8").splitlines():
-            done.add(json.loads(line)["instance_id"])
+            d = json.loads(line)
+            # 协议 §1：请求失败 / 执行失败行必须重跑，不能视为已完成。
+            if d.get("ok"):
+                done.add(d["instance_id"])
+    # 题号对齐校验
+    if len(iids) != 300 or len(set(iids)) != 300:
+        raise SystemExit("Lite 300 题号不齐全或不唯一，停止")
     (out / "bridge.json").write_text(json.dumps(BRIDGE, ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "manifest.json").write_text(json.dumps({"schema": "faithful-live-v1",
         "git_rev": "346a3c6+bridge", "n_structures": 300,
@@ -130,7 +145,9 @@ def main():
                 row = run_one(iid, structure, inputs[iid], out)
                 row["ok"] = True
             except Exception as e:
-                row = {"instance_id": iid, "ok": False, "error": str(e)[:300]}
+                err = str(e)[:300]
+                cls = "request_failed" if ("429" in err or "重试上限" in err or "rate" in err.lower()) else "exec_failed"
+                row = {"instance_id": iid, "ok": False, "class": cls, "error": err}
             f.write(json.dumps(row, ensure_ascii=False) + chr(10)); f.flush()
             n += 1
             del structure; gc.collect()

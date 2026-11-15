@@ -54,14 +54,34 @@ def install() -> dict:
     import openai as openai_mod
     import time as _time
 
+    # 调用账本：每次真实 LLM 请求记录 prompt/completion tokens、延迟、429 次数。
+    # reproduce_live.py 按题取增量写入 live_rows.jsonl，供效率指标使用。
+    ledger = []
+    def calls():
+        return list(ledger)
+    def drain():
+        v = list(ledger); ledger.clear(); return v
+
     # 受控请求函数：显式 timeout + 429 退避总上限，避免作者版无限 sleep。
     def request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60):
         client = openai_mod.OpenAI(base_url=base_url, timeout=timeout, max_retries=0)
         for attempt in range(max_retries):
+            t0 = _time.time()
             try:
-                return client.chat.completions.create(**config)
+                ret = client.chat.completions.create(**config)
+                usage = getattr(ret, "usage", None) or {}
+                ledger.append({
+                    "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+                    "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
+                    "latency_s": round(_time.time() - t0, 3),
+                    "rate_limited": False, "attempt": attempt + 1,
+                })
+                return ret
             except openai_mod.RateLimitError:
                 delay = min(60, 10 * (2 ** attempt))
+                ledger.append({"prompt_tokens": 0, "completion_tokens": 0,
+                               "latency_s": round(delay, 3),
+                               "rate_limited": True, "attempt": attempt + 1})
                 print("[bridge] 429 backoff %ds (%d/%d)" % (delay, attempt + 1, max_retries), flush=True)
                 _time.sleep(delay)
             except openai_mod.APIConnectionError:
@@ -71,6 +91,9 @@ def install() -> dict:
             except openai_mod.OpenAIError:
                 _time.sleep(2)
         raise RuntimeError("LLM 请求超过重试上限（429 限流未恢复）")
+    bridge_state = {"calls": calls, "drain": drain}
+    api_mod._bridge_state = bridge_state
+    model_mod._bridge_state = bridge_state
 
     # 作者 model.py 顶部 from ... import request_chatgpt_engine 已预绑定，
     # 必须改真实模块属性，否则 OpenAIChatDecoder.codegen 仍用旧函数。
@@ -127,4 +150,5 @@ def install() -> dict:
     sys.modules["datasets"] = d
 
     return {"llm_model": model, "embedding_model": emb_model,
-            "base_url": base_url, "emb_base_url": emb_base}
+            "base_url": base_url, "emb_base_url": emb_base,
+            "_state": bridge_state}

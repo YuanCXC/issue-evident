@@ -36,6 +36,23 @@
 
 G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt_tokens`。因此 G1 是**零 API**，可在无凭据条件下先跑通链路。
 
+**修订（2026-11-15，用户只读核查后冻结评分契约，覆盖 §3 G3 旧判据）**：用户核查确认当前 `compare.py` 的分数不能直接用于 G3 判定，逐条冻结如下，事后不改：
+
+1. **题号对齐与失败分类**：正式评分前必须校验 300 个 `instance_id` 齐全且唯一；对每类行单列计数：`ok=True` 成功、`ok=False` 且 `error` 含 429/重试上限 = **请求失败**、其余异常 = **执行失败**、缺失 = **未完成**。请求失败与未完成**不得当作空预测**，不得进入任何指标分子/分母；Micro 固定 372、Macro/All-hit 固定 294、文件级固定 300 只在「全部 300 题为成功行」时成立，否则报告必须同时给出「已完成子集」与「全量对齐后」两套数，且**只有后者可进 G3**。`--resume` 只认 `ok=True` 行，失败行必须重跑。
+2. **去重与 Top K**：`project()` 产出的 `(path,qname)` 序列按首次出现**去重**后再截取 Top K；`ranking.py` 主指标实现（用户拍板）**不改**，重复项在评分入口消除，避免 `AP@K>1` / `NDCG@K>1`。
+3. **不预截断**：函数级预测保留完整序列（含第 11–20 位）交给 `evaluate_ranked`；`@20` 与全排名 MRR/MBMR 必须用完整序列计算，`pred[:10]` 只用于最终交付榜单展示。
+4. **投影完整**：按作者 `preprocess_data.py:143-220` 支持 `function: Q`、`function: Class.method`、`class: Class.method`（含点号走方法分支）、当前类上下文内裸方法名、`variable:`（S1 无函数级目标，跳过并计数）、`line:`（无作者 span 工具，跳过并计数）。每类投影数落盘，跳过的如实计数，不得静默丢弃。
+5. **File MRR 与效率**：文件级指标用独立 `pred_files` 榜（不是函数榜投影）；`compare.py` 补 `file_mrr` / `file_hit@K`。`reproduce_live.py` 落盘每次真实 API 的 `prompt_tokens` / `completion_tokens` / `latency_s` / `call_count` 及逐题 `wall_s`，否则效率指标缺原始记录，不得报告调用/词元/延迟。
+6. **多函数子集**：All-hit@10 除 294 题全量外，**必须另报 63 道多函数题**上的 All-hit（231 道单函数题的 All-hit 退化为 hit，不能代表多函数定位能力）。
+7. **G3 可执行判据**（替代旧的「显著高于 0.3306 / 落在参考量级」模糊表述）：
+   - 主指标 = 全量 300 题对齐后、S1/372 分母的 **function Micro Recall@10**；
+   - 对照 = 既有 `runs/locator/20261114T1530-p1-int2` 的真模型 P1 结果（同 S1/372/K=10），配对到**同题同 gold**；
+   - 检验 = 逐题命中数的 **McNemar 精确二项检验**（`src/evaluation/report.py` 的 `mcnemar` / `exact_binom_two_sided`），单侧 α=0.05，方向为「忠实底座优于旧 P1」；
+   - 通过 = Micro Recall@10 **≥ 0.3306 + 0.01**（用户「提高 1% 就是巨大进步」阈值）**且** McNemar `p<0.05`；
+   - 未过 = G3 FAIL，禁止进入 S6；负结果如实收尾，不补跑、不调参、不改题单；
+   - 作者 v1.5 官方参考（File MRR 0.724938 / Function Recall@10 0.496061）是 **beta 自有口径**，只作量级参照，**不作为 G3 目标或判据**。
+8. **提前评分禁止**：批次未到「300 题全为 `ok=True`」之前，任何 `compare.py` 输出只标「过程快照 / 非正式」，不得写进结论节，不得用于 G3。
+
 **修订（2026-11-15，源码级核对）**：本文 §2 与 `baselines/agentless/config/reproduction.json` 初稿把 `combine --top_n` 写成 `3`，误把 README 三段命令的「相关元素窗口 `top_n=3`」当成了「文件票投票融合的 `top_n`」。读 beta `exp/reproduction/native.py:173-174` 的 `run_agentless()` 确认：**combine 是 `top_n=5`（top-5 投票融合）**，`localize_function_from_compressed_files(files[:3], ...)` 才是 3 文件窗口。二者是独立参数，已分别记为 `FAITHFUL.combine_top_n=5` 与 `FAITHFUL.related_top_n=3`。此更正属 G0「参数零遗漏」的范围，旧表述作历史快照保留。
 
 另据 `native.py:135-185`，作者真实整合顺序为：`localize()` → `localize_irrelevant()` → `EmbeddingIndex(filter_type=given_files, chunk_size=512)` → `combine_file_level(top_n=5)` → `localize_function_from_compressed_files(files[:3], temperature 0→1, keep_old_order=False, compress_assign=True)` 最多 5 次 → `locations()`；**不执行行定位 / 修复**。`framework.install()` 把 `llama_index` 的 `OpenAIEmbedding` / `OpenAI` 替换为统一账本角色，`bridge_modules()` 把 `make_model` 替换为统一 decoder，`scaffold()` 屏蔽 `datasets.load_dataset`。这些是忠实复现 G3 批次必须复用的适配机制，不得自行重写作者算法。
