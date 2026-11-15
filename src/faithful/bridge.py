@@ -32,7 +32,7 @@ class RateLimitExhausted(RuntimeError):
     """服务端持续返回 HTTP 429。"""
 
 
-def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60, *,
+def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=300, *,
                             ledger, enable_thinking=None):
     import openai
 
@@ -40,7 +40,8 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
         config = {**config, "extra_body": {
             **(config.get("extra_body") or {}), "enable_thinking": enable_thinking,
         }}
-    with openai.OpenAI(base_url=base_url, timeout=timeout, max_retries=0) as client:
+    request_timeout = openai.Timeout(timeout, connect=15)
+    with openai.OpenAI(base_url=base_url, timeout=request_timeout, max_retries=0) as client:
         for attempt in range(1, max_retries + 1):
             start = time.monotonic()
             call = {
