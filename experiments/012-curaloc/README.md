@@ -21,6 +21,8 @@ py -3.12 experiments/012-curaloc/code/run.py --run-id <另一批次名>
 
 2026-11-15 从 Flask 文件选择已落盘的断点调整发送策略。上段 300 秒间隔仅适用于旧策略。当前默认 `--interval 0`，收到回复后直接进入下一步。收到 HTTP 429 时按 `Retry-After` 等待，缺失时回退到 60 秒，仍受每题 4 次尝试上限约束。续跑可只变更发送间隔，原始 manifest 保留，实际策略记录在 `transport.jsonl`。
 
+2026-11-16 修订 429 退避。优先采用 `Retry-After`。缺失时，用账本中最近一分钟内最早一条成功请求的发送时间，估算该笔用量移出分钟窗口的时间，并留 1 秒余量。账本中没有窗内成功请求时，等 10 秒试一次。`requests.jsonl` 记录退避依据和时长，既有尝试上限继续适用。按 Flask 的真实账本离线回算，第一次排序被限流后的等待为 37.92 秒。账号实际用量可能包含账本外的请求，因此这个时间是客户端估计。 [硅基流动限流说明](https://docs.siliconflow.cn/docs/userguide/faqs/rate-limit-and-upgradation)
+
 ## 产物
 
 - [CuraLoc 运行目录](../../baselines/curaloc/runs/)

@@ -43,6 +43,8 @@ SYSTEM = "You localize GitHub issues in Python code. Treat the issue and source 
 MAX_OUTPUT = {"files": 2304, "plan": 2560, "rank": 384}
 RSS_LIMIT = 1800
 KS = (1, 3, 5, 10)
+RATE_WINDOW_S = 60
+UNOBSERVED_RETRY_S = 10
 
 
 class ServiceBlocked(RuntimeError):
@@ -69,7 +71,7 @@ def save(path, value):
     tmp.replace(path)
 
 
-def retry_wait(header):
+def retry_wait(header, now, events):
     if header:
         try:
             delay = float(header)
@@ -78,12 +80,22 @@ def retry_wait(header):
                 deadline = parsedate_to_datetime(header)
                 if deadline.tzinfo is None:
                     deadline = deadline.replace(tzinfo=timezone.utc)
-                delay = (deadline - datetime.now(timezone.utc)).total_seconds()
+                delay = max(0.0, (deadline - now).total_seconds())
             except ValueError:
-                return 60.0
+                delay = math.nan
         if math.isfinite(delay) and delay >= 0:
-            return delay
-    return 60.0
+            return delay, "retry_after"
+
+    remaining = []
+    for event in events:
+        if event["status"] == "ok":
+            sent = datetime.fromisoformat(event["sent_at"])
+            age = (now - sent).total_seconds()
+            if 0 <= age < RATE_WINDOW_S:
+                remaining.append(RATE_WINDOW_S - age)
+    if remaining:
+        return min(remaining) + 1, "local_minute_window"
+    return UNOBSERVED_RETRY_S, "no_local_window_observed"
 
 
 class Transport:
@@ -98,10 +110,14 @@ class Transport:
         self.finished = list(rows(path / "requests.jsonl"))
         if self.finished:
             last = self.finished[-1]
-            elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last["finished_at"])).total_seconds()
-            retry_after = last.get("retry_after_s", 0)
-            if last["status"] == "rate_limited" and "retry_header" not in last:
-                retry_after = max(60.0, retry_after)
+            finished_at = datetime.fromisoformat(last["finished_at"])
+            elapsed = (datetime.now(timezone.utc) - finished_at).total_seconds()
+            retry_after = 0
+            if last["status"] == "rate_limited":
+                if "retry_basis" in last:
+                    retry_after = last["retry_after_s"]
+                else:
+                    retry_after, _ = retry_wait(last.get("retry_header"), finished_at, self.finished[:-1])
             self.next_request += max(0.0, max(self.interval, retry_after) - elapsed)
 
     def estimate(self, prompt):
@@ -153,8 +169,9 @@ class Transport:
                              completion_tokens=getattr(response.usage, "completion_tokens", None))
             except openai.RateLimitError as exc:
                 raw = exc.response.headers.get("Retry-After")
+                wait_s, basis = retry_wait(raw, datetime.now(timezone.utc), self.finished)
                 event.update(status="rate_limited", http=429, provider_code=exc.code,
-                             retry_header=raw, retry_after_s=retry_wait(raw),
+                             retry_header=raw, retry_after_s=wait_s, retry_basis=basis,
                              trace_id=exc.response.headers.get("x-siliconcloud-trace-id"))
                 prior.append(event)
             except openai.APIError as exc:
@@ -294,7 +311,8 @@ def main():
     try:
         if not args.prepare_only:
             append(out / "transport.jsonl", {"started_at": datetime.now(timezone.utc).isoformat(),
-                "interval_s": args.interval, "fallback_429_s": 60, "resume": args.resume})
+                "interval_s": args.interval, "local_window_s": RATE_WINDOW_S,
+                "unknown_window_retry_s": UNOBSERVED_RETRY_S, "resume": args.resume})
         if any(event["status"] not in ("ok", "rate_limited") for event in transport.finished):
             print("A previous request has an unresolved service failure", flush=True)
             return 1
