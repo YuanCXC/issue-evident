@@ -11,17 +11,18 @@
 作者源码字节级原样；本层只做连接，不重写任何定位逻辑。运行时不读 beta。
 """
 from __future__ import annotations
-import json
 import math
 import os
 import sys
 import time
+from contextlib import contextmanager
 from functools import partial
 from types import ModuleType
 from urllib.parse import urlsplit
 
 from ..config.paths import PATHS
 from ..config.faithful import FAITHFUL
+from .embedding_cache import open_cache
 
 
 class RequestOutcomeUnknown(RuntimeError):
@@ -30,6 +31,21 @@ class RequestOutcomeUnknown(RuntimeError):
 
 class RateLimitExhausted(RuntimeError):
     """服务端持续返回 HTTP 429。"""
+
+
+def _limit_scope(message):
+    return next((scope for scope in ("TPM", "RPM", "TPD", "RPD") if scope in message.upper()), None)
+
+
+def _rate_limit_delay(attempt, scope, retry_after):
+    backoff = min(60, 10 * 2 ** (attempt - 1))
+    if scope == "TPM":
+        backoff = max(65, backoff)
+    try:
+        wait_seconds = float(retry_after)
+    except (TypeError, ValueError):
+        return backoff
+    return max(backoff, wait_seconds) if math.isfinite(wait_seconds) else backoff
 
 
 def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=300, *,
@@ -64,24 +80,12 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
                 call["status"] = "rate_limited"
                 call["rate_limited"] = True
                 call["provider_code"] = exc.code
-                message = str(exc).upper()
-                call["limit_scope"] = next(
-                    (scope for scope in ("TPM", "RPM", "TPD", "RPD") if scope in message), None)
+                call["limit_scope"] = _limit_scope(str(exc))
                 if attempt == max_retries:
                     detail = f" {call['limit_scope']}" if call["limit_scope"] else ""
                     raise RateLimitExhausted(f"LLM 请求超过重试上限（429{detail} 限流未恢复）") from exc
-                backoff = min(60, 10 * (2 ** (attempt - 1)))
-                if call["limit_scope"] == "TPM":
-                    backoff = max(65, backoff)
-                retry_after = exc.response.headers.get("Retry-After")
-                if retry_after:
-                    try:
-                        wait_seconds = float(retry_after)
-                    except ValueError:
-                        wait_seconds = 0
-                    if math.isfinite(wait_seconds):
-                        backoff = max(backoff, wait_seconds)
-                call["backoff_s"] = backoff
+                call["backoff_s"] = _rate_limit_delay(
+                    attempt, call["limit_scope"], exc.response.headers.get("Retry-After"))
             except (openai.APIConnectionError, openai.InternalServerError) as exc:
                 call["status"] = type(exc).__name__
                 raise RequestOutcomeUnknown(
@@ -95,6 +99,52 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
             print(f"[bridge] 429 backoff {delay}s ({attempt}/{max_retries})", flush=True)
             time.sleep(delay)
     raise ValueError("max_retries 必须大于 0")
+
+
+def _request_embedding_batch(session, url, model, texts, ledger):
+    import requests
+
+    for attempt in range(1, 7):
+        start = time.monotonic()
+        call = {"attempt": attempt, "status": "api_error", "inputs": len(texts), "backoff_s": 0}
+        try:
+            with session.post(url, json={"model": model, "input": texts}, timeout=(15, 120)) as response:
+                call["http_status"] = response.status_code
+                if response.status_code == 429:
+                    call["status"] = "rate_limited"
+                    try:
+                        details = response.json()
+                    except ValueError:
+                        details = {}
+                    if not isinstance(details, dict):
+                        details = {}
+                    if isinstance(details.get("error"), dict):
+                        details = details["error"]
+                    call["provider_code"] = details.get("code")
+                    call["limit_scope"] = _limit_scope(str(details.get("message", "")))
+                    if attempt == 6:
+                        raise RateLimitExhausted("embedding 请求超过重试上限（HTTP 429）")
+                    call["backoff_s"] = _rate_limit_delay(
+                        attempt, call["limit_scope"], response.headers.get("Retry-After"))
+                else:
+                    response.raise_for_status()
+                    body = response.json()
+                    indexed = sorted(body["data"], key=lambda item: item["index"])
+                    if [item["index"] for item in indexed] != list(range(len(texts))):
+                        raise ValueError("embedding 返回的向量索引与输入不一致")
+                    call["status"] = "ok"
+                    usage = body.get("usage") or {}
+                    call["tokens"] = usage.get("total_tokens", usage.get("prompt_tokens"))
+                    return [item["embedding"] for item in indexed]
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            call["status"] = type(exc).__name__
+            raise RequestOutcomeUnknown(f"embedding 请求状态未确认（{call['status']}）") from exc
+        finally:
+            call["latency_s"] = round(time.monotonic() - start, 3)
+            ledger.append(call)
+        delay = call["backoff_s"]
+        print(f"[embedding] 429 backoff {delay}s ({attempt}/6)", flush=True)
+        time.sleep(delay)
 
 
 def load_env() -> dict:
@@ -162,23 +212,44 @@ def install() -> dict:
 
     # OpenAIEmbedding：作者 Index.py:260 用它建向量索引，替换为 siliconflow /embeddings。
     from llama_index.core.base.embeddings.base import BaseEmbedding
+    import requests
+
+    embedding_url = emb_base + "/embeddings"
+    session = requests.Session()
+    session.headers["Authorization"] = "Bearer " + emb_key
+    embedding_ledger = []
+    active_cache = None
+
+    def drain_embedding():
+        calls = embedding_ledger[:]
+        embedding_ledger.clear()
+        return calls
+
+    @contextmanager
+    def embedding_cache(path):
+        nonlocal active_cache
+        with open_cache(path, f"{embedding_url}\n{emb_model}\n") as cache:
+            active_cache = cache
+            try:
+                yield
+            finally:
+                active_cache = None
+                session.close()
+
+    def fetch_embeddings(batch):
+        return _request_embedding_batch(session, embedding_url, emb_model, batch, embedding_ledger)
+
+    bridge_state.update(embedding_cache=embedding_cache, drain_embedding=drain_embedding)
+
     class SiliconflowEmbedding(BaseEmbedding):
         model_name: str = emb_model
         embed_batch_size: int = 16
         def _embed(self, texts):
-            import urllib.request
-            url = emb_base + "/embeddings"
             results = []
             for i in range(0, len(texts), self.embed_batch_size):
                 batch = texts[i:i + self.embed_batch_size]
-                body = json.dumps({"model": emb_model, "input": batch}).encode("utf-8")
-                req = urllib.request.Request(url, data=body, headers={
-                    "Authorization": "Bearer " + emb_key,
-                    "Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=120) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                for item in sorted(data["data"], key=lambda d: d.get("index", 0)):
-                    results.append(item["embedding"])
+                vectors = active_cache.embed(batch, fetch_embeddings) if active_cache else fetch_embeddings(batch)
+                results.extend(vectors)
             return results
         def _get_query_embedding(self, query): return self._embed([query])[0]
         def _get_text_embedding(self, text): return self._embed([text])[0]

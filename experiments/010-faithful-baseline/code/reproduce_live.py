@@ -217,12 +217,16 @@ def main():
     t0 = time.time(); n = 0
     n_request_failed = consecutive_request_failed = 0
     stop_reason = None
-    with rows_path.open("a" if args.resume else "x", encoding="utf-8") as f:
+    with (
+        rows_path.open("a" if args.resume else "x", encoding="utf-8") as f,
+        BRIDGE["_state"]["embedding_cache"](out / "embedding-cache.sqlite3"),
+    ):
         for idx, iid in enumerate(iids, 1):
             if iid in done: continue
             sp = struct_dir / (iid + ".json")
             if not sp.exists(): raise SystemExit("结构缺失: " + iid)
             structure = json.loads(sp.read_text(encoding="utf-8"))["structure"]
+            task_start = time.monotonic()
             try:
                 row = run_one(iid, structure, inputs[iid], out)
                 row["ok"] = True
@@ -237,6 +241,8 @@ def main():
                 cls = "request_failed" if rate_limited else "exec_failed"
                 row = {"instance_id": iid, "ok": False, "class": cls, "error": err,
                        "api_calls": BRIDGE["_state"]["drain"]()}
+            row.setdefault("wall_s", round(time.monotonic() - task_start, 3))
+            row["embedding_calls"] = BRIDGE["_state"]["drain_embedding"]()
             f.write(json.dumps(row, ensure_ascii=False) + chr(10)); f.flush()
             by_iid[iid] = row
             n += 1
