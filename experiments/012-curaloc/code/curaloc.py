@@ -328,6 +328,18 @@ def file_prompt(issue, view):
     )
 
 
+def grouped_paths(paths):
+    directories = defaultdict(list)
+    for path in paths:
+        directory, _, name = path.rpartition("/")
+        directories[directory].append(name)
+    return (
+        "Each inventory line lists a directory and its filenames. "
+        "Return full paths by joining each directory and filename. '.' denotes the repository root.\n"
+        + "\n".join(f"{directory or '.'}: {' '.join(names)}" for directory, names in directories.items())
+    )
+
+
 def ranked_files(repo, parsed):
     evidence = {}
     for perspective in PERSPECTIVES:
@@ -356,7 +368,7 @@ def ranked_files(repo, parsed):
     return paths, evidence
 
 
-def plan_prompt(issue, repo, paths, evidence, admitted):
+def plan_prompt(issue, repo, paths, evidence, admitted, fits=None):
     allowed = set(admitted)
     capsules = []
     for rank, path in enumerate(paths[:F], 1):
@@ -366,7 +378,8 @@ def plan_prompt(issue, repo, paths, evidence, admitted):
             continue
         degrees = sorted(repo.degree(sid) for sid in sids)
         cutoff = degrees[int(0.9 * len(degrees))] if len(degrees) >= 5 else 8
-        capsules.append(f"File {rank} {path} ({'top' if rank <= T else 'context'}) " + dump(votes))
+        heading = f"File {rank} {path} ({'top' if rank <= T else 'context'}) " + dump(votes)
+        signatures = []
         for sid in sids:
             sym = repo.symbols[sid]
             related = {"call": repo.calls[sid], "caller": repo.called_by[sid],
@@ -374,9 +387,10 @@ def plan_prompt(issue, repo, paths, evidence, admitted):
                        "override": repo.overrides[sid] | repo.overridden_by[sid]}
             links = " ".join(f"{label}={ids}" for label, edges in related.items()
                              if (ids := sorted(edges & allowed)[:5]))
-            capsules.append(f"{sid} {sym.kind} {sym.name}{sym.signature} "
-                            f"{repo.graph_role(sid, cutoff)} d={repo.degree(sid)} {links}")
-    return (
+            signatures.append(f"{sid} {sym.kind} {sym.name}{sym.signature} "
+                              f"{repo.graph_role(sid, cutoff)} d={repo.degree(sid)} {links}")
+        capsules.append((heading, signatures))
+    header = (
         "Plan a single batch of source inspection for the issue. Prefer symbols responsible for the behavior "
         "or contract that needs to change rather than the symptom. Give relevant assessments with a score from 0 to 1, "
         "a short reason and a role from " + ", ".join(ROLES) + ". Give 5 to 8 ordered starting symbol IDs and "
@@ -385,8 +399,24 @@ def plan_prompt(issue, repo, paths, evidence, admitted):
         "Give 2 to 4 causal hypotheses. Select only available IDs. Return JSON only in this shape: "
         '{"assessments":[{"sid":42,"score":0.9,"role":"behavior_definer","reason":"..."}],'
         '"starts":[{"sid":42,"action":"follow_calls","hypothesis":"..."}],"hypotheses":["..."]}.\n\n'
-        f"Issue:\n{issue}\n\nSymbol inventory:\n" + "\n".join(capsules)
+        f"Issue:\n{issue}\n\nSymbol inventory:\n"
     )
+    prompt = header + "\n".join("\n".join([heading, *signatures]) for heading, signatures in capsules)
+    if fits is None or fits(prompt):
+        return prompt
+
+    # Retain a prefix of each file's signatures and distribute space across files.
+    lo, hi = 0, max(len(signatures) for _, signatures in capsules)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        candidate = header + "\n".join("\n".join([heading, *signatures[:mid]])
+                                      for heading, signatures in capsules)
+        if fits(candidate):
+            lo = mid
+            prompt = candidate
+        else:
+            hi = mid - 1
+    return prompt
 
 
 def dump(value):
