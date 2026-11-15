@@ -19,8 +19,7 @@ from ..config.faithful import FAITHFUL
 def author_sys_path() -> list:
     """返回必须加入 sys.path 的路径：作者源码 + vendored 依赖。"""
     out = [str(FAITHFUL.upstream)]
-    if FAITHFUL.vendored_deps.exists():
-        out.append(str(FAITHFUL.vendored_deps))
+    # 本工作区依赖已本地安装，不引入任何外部工作区路径。
     return out
 
 

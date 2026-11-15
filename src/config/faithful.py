@@ -15,9 +15,9 @@ class FaithfulSettings:
     @property
     def upstream(self) -> Path:
         return (PATHS.root / "baselines" / "agentless" / "upstream" / self.upstream_commit)
-    @property
-    def vendored_deps(self) -> Path:
-        return Path(r"E:\Code_Personal\Subject\evident-beta\data\外部资源\baselines\pythondeps")
+    # 本工作区已本地安装 tiktoken / llama-index-core / libcst / anthropic，
+    # 运行时不依赖任何 beta vendored 路径。
+    vendored_deps: Path | None = None
     # 三段命令参数（两个独立的 top_n，不可混用）
     combine_top_n: int = 5   # 1c 文件票投票融合，beta native.py:174
     related_top_n: int = 3   # 2 相关元素窗口，localize.py:176 / native.py:178

@@ -52,6 +52,13 @@ G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt
 
 **修订（2026-11-15，实测边界冲突，覆盖上段 G3 执行决策）**：实测 beta `exp/reproduction/upstream.py:31-35` 的 `inside()` 要求 `--output` 必须位于 **beta 仓库内**，`run.py:97/284/511/558` 均调用它；`--cohort lite300` 读 beta 自己的 `LITE300` 常量（`run.py:48`），`--env-file` 默认 beta `.env`（`run.py:657`）。本工作区对 beta 的授权是**只读源码**，且产物归位规则要求落在 `runs/010-faithful-baseline/`。因此**不启动 beta `run.py` 真模型批次**：不写 beta 工作区、不改其 `inside()`、不迁移其框架。G3 在 `verdict.json` 如实记 **NOT_RUN**，`S6_allowed=false`。G0 / S2 / G1 / S5 桥均为零 API，不受此限。真模型批次须在「跨工作区产物边界」明确后另立批次，不借本次授权放宽。上段「产物落本工作区」的设想作废，作历史快照保留。
 
+**修订（2026-11-15，用户纠正「源码已放本工作区，为什么还跨工作区」，覆盖上两段 G3 决策）**：用户指出作者源码已冻结在 `baselines/agentless/upstream/`，`data/`、`.env`、`runs/` 均在本工作区，「跨工作区」不是客观边界，而是我错误地把 beta 的 `run.py` 选作执行器所致。据此改为**本工作区自足执行**：
+
+- `src/faithful/bridge.py` 运行时替换作者 import 的三个角色：`make_model` → 本工作区 `.env` 的 Qwen3-8B（作者 `OpenAIChatDecoder` 不变）、`llama_index.embeddings.openai.OpenAIEmbedding` → `SiliconflowEmbedding`（bge-m3）、`datasets.load_dataset` → 屏蔽；另替换 `request_chatgpt_engine` 为带超时与 429 退避上限的受控版本。
+- `experiments/010-faithful-baseline/code/reproduce_live.py` 逐字对齐 beta `native.py:135-185` 的 `run_agentless()` 顺序，但输入/输出/凭据全在本工作区，运行时**不读 beta**。
+- 上两段「调 beta run.py」「G3 NOT_RUN」「须明确跨工作区产物边界」的结论作废，作历史快照保留。
+- 429 限流是实测约束（单次探针 HTTP 429），非阻塞项：受控退避 + 逐题落盘 + `--resume` 处理。
+
 ## 4. 详细流程 S0–S7
 
 | 阶段 | 输入 | 产物 | 停止规则 |

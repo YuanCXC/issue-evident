@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""本工作区运行时桥接：不改作者源码，只替换其运行时绑定的模型角色。
+
+替换点（均为作者模块内已绑定的名字，运行时直接改真实模块属性）：
+1. agentless.util.model.make_model -> 用本工作区 .env 的 Qwen3-8B 构造作者 OpenAIChatDecoder
+2. agentless.util.model.request_chatgpt_engine -> 受控版：显式 timeout、429 退避总上限
+3. agentless.util.api_requests.request_chatgpt_engine -> 同上（双保险）
+4. llama_index.embeddings.openai.OpenAIEmbedding -> SiliconflowEmbedding（bge-m3）
+5. datasets.load_dataset -> 屏蔽，在线输入由本工作区白名单提供
+
+作者源码字节级原样；本层只做连接，不重写任何定位逻辑。运行时不读 beta。
+"""
+from __future__ import annotations
+import json
+import os
+import sys
+from types import ModuleType
+
+from ..config.paths import PATHS
+from ..config.faithful import FAITHFUL
+
+
+def load_env() -> dict:
+    """只读本工作区 .env，不打印任何凭据值。"""
+    out = {}
+    p = PATHS.env_file
+    if not p.exists():
+        raise SystemExit("缺少本工作区 .env")
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip(chr(34)).strip(chr(39))
+    return out
+
+
+def install() -> dict:
+    """把作者 import 的模型角色接到本工作区 .env。返回非敏感配置摘要。"""
+    env = load_env()
+    base_url = env.get("LLM_BASE_URL", "").rstrip("/")
+    api_key = env.get("LLM_API_KEY", "")
+    model = env.get("LLM_MODEL", FAITHFUL.llm_model)
+    emb_base = env.get("EMBEDDING_BASE_URL", base_url).rstrip("/")
+    emb_key = env.get("EMBEDDING_API_KEY", api_key)
+    emb_model = env.get("EMBEDDING_MODEL", FAITHFUL.embedding_model)
+    if not base_url or not api_key:
+        raise SystemExit("本工作区 .env 缺少 LLM_BASE_URL / LLM_API_KEY")
+    os.environ["OPENAI_BASE_URL"] = base_url
+    os.environ["OPENAI_API_KEY"] = api_key
+
+    import agentless.util.api_requests as api_mod
+    import agentless.util.model as model_mod
+    import openai as openai_mod
+    import time as _time
+
+    # 受控请求函数：显式 timeout + 429 退避总上限，避免作者版无限 sleep。
+    def request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60):
+        client = openai_mod.OpenAI(base_url=base_url, timeout=timeout, max_retries=0)
+        for attempt in range(max_retries):
+            try:
+                return client.chat.completions.create(**config)
+            except openai_mod.RateLimitError:
+                delay = min(60, 10 * (2 ** attempt))
+                print("[bridge] 429 backoff %ds (%d/%d)" % (delay, attempt + 1, max_retries), flush=True)
+                _time.sleep(delay)
+            except openai_mod.APIConnectionError:
+                _time.sleep(5)
+            except openai_mod.BadRequestError:
+                raise
+            except openai_mod.OpenAIError:
+                _time.sleep(2)
+        raise RuntimeError("LLM 请求超过重试上限（429 限流未恢复）")
+
+    # 作者 model.py 顶部 from ... import request_chatgpt_engine 已预绑定，
+    # 必须改真实模块属性，否则 OpenAIChatDecoder.codegen 仍用旧函数。
+    api_mod.request_chatgpt_engine = request_chatgpt_engine
+    model_mod.request_chatgpt_engine = request_chatgpt_engine
+
+    # make_model：仍返回作者 OpenAIChatDecoder，只固定成本工作区 .env 的模型。
+    def make_model(model=None, model_name=None, backend=None, logger=None,
+                   batch_size=1, max_tokens=1024, temperature=0.0):
+        return model_mod.OpenAIChatDecoder(
+            name=model or model_name or FAITHFUL.llm_model,
+            logger=logger, batch_size=batch_size,
+            max_new_tokens=max_tokens, temperature=temperature)
+    model_mod.make_model = make_model
+
+    # OpenAIEmbedding：作者 Index.py:260 用它建向量索引，替换为 siliconflow /embeddings。
+    from llama_index.core.base.embeddings.base import BaseEmbedding
+    class SiliconflowEmbedding(BaseEmbedding):
+        model_name: str = emb_model
+        embed_batch_size: int = 16
+        def _embed(self, texts):
+            import urllib.request
+            url = emb_base + "/embeddings"
+            results = []
+            for i in range(0, len(texts), self.embed_batch_size):
+                batch = texts[i:i + self.embed_batch_size]
+                body = json.dumps({"model": emb_model, "input": batch}).encode("utf-8")
+                req = urllib.request.Request(url, data=body, headers={
+                    "Authorization": "Bearer " + emb_key,
+                    "Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                for item in sorted(data["data"], key=lambda d: d.get("index", 0)):
+                    results.append(item["embedding"])
+            return results
+        def _get_query_embedding(self, query): return self._embed([query])[0]
+        def _get_text_embedding(self, text): return self._embed([text])[0]
+        def _get_text_embeddings(self, texts): return self._embed(list(texts))
+        async def _aget_query_embedding(self, q): return self._get_query_embedding(q)
+        async def _aget_text_embedding(self, t): return self._get_text_embedding(t)
+        async def _aget_text_embeddings(self, t): return self._get_text_embeddings(t)
+    if "llama_index.embeddings" not in sys.modules:
+        pm = ModuleType("llama_index.embeddings"); pm.__path__ = []
+        sys.modules["llama_index.embeddings"] = pm
+    em = ModuleType("llama_index.embeddings.openai")
+    em.OpenAIEmbedding = SiliconflowEmbedding
+    sys.modules["llama_index.embeddings.openai"] = em
+
+    # datasets.load_dataset：本工作区白名单输入
+    def load_dataset(name=None, split=None, **kw):
+        raise RuntimeError("作者数据集加载已禁用；在线输入由本工作区白名单提供")
+    d = ModuleType("datasets")
+    d.load_dataset = load_dataset
+    sys.modules["datasets"] = d
+
+    return {"llm_model": model, "embedding_model": emb_model,
+            "base_url": base_url, "emb_base_url": emb_base}
