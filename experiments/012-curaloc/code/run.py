@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import gc
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -67,6 +69,23 @@ def save(path, value):
     tmp.replace(path)
 
 
+def retry_wait(header):
+    if header:
+        try:
+            delay = float(header)
+        except ValueError:
+            try:
+                deadline = parsedate_to_datetime(header)
+                if deadline.tzinfo is None:
+                    deadline = deadline.replace(tzinfo=timezone.utc)
+                delay = (deadline - datetime.now(timezone.utc)).total_seconds()
+            except ValueError:
+                return 60.0
+        if math.isfinite(delay) and delay >= 0:
+            return delay
+    return 60.0
+
+
 class Transport:
     def __init__(self, path, context, interval, client):
         self.path = path
@@ -77,12 +96,13 @@ class Transport:
         self.encoding = tiktoken.get_encoding("o200k_base")
         self.started = list(rows(path / "started.jsonl"))
         self.finished = list(rows(path / "requests.jsonl"))
-        if any(event["status"] == "rate_limited" for event in self.finished):
-            self.interval = max(self.interval, 300)
         if self.finished:
             last = self.finished[-1]
             elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last["finished_at"])).total_seconds()
-            self.next_request += max(0.0, max(self.interval, last.get("retry_after_s", 0)) - elapsed)
+            retry_after = last.get("retry_after_s", 0)
+            if last["status"] == "rate_limited" and "retry_header" not in last:
+                retry_after = max(60.0, retry_after)
+            self.next_request += max(0.0, max(self.interval, retry_after) - elapsed)
 
     def estimate(self, prompt):
         return len(self.encoding.encode_ordinary(prompt)) + len(self.encoding.encode_ordinary(SYSTEM)) + 128
@@ -132,11 +152,9 @@ class Transport:
                              prompt_tokens=getattr(response.usage, "prompt_tokens", None),
                              completion_tokens=getattr(response.usage, "completion_tokens", None))
             except openai.RateLimitError as exc:
-                self.interval = max(self.interval, 300)
                 raw = exc.response.headers.get("Retry-After")
-                retry_after = float(raw) if raw and raw.replace(".", "", 1).isdigit() else 0
                 event.update(status="rate_limited", http=429, provider_code=exc.code,
-                             retry_after_s=retry_after,
+                             retry_header=raw, retry_after_s=retry_wait(raw),
                              trace_id=exc.response.headers.get("x-siliconcloud-trace-id"))
                 prior.append(event)
             except openai.APIError as exc:
@@ -240,7 +258,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--iids", nargs="+", default=PILOT)
     parser.add_argument("--context", type=int, default=28672, help="Estimated packed input plus maximum output")
-    parser.add_argument("--interval", type=float, default=90, help="Minimum pause after each completed request")
+    parser.add_argument("--interval", type=float, default=0, help="Optional pause after a completed request")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
@@ -257,7 +275,8 @@ def main():
                 "interval_s": args.interval, "tool_calls": 0, "embedding_calls": 0,
                 "http_cap_per_issue": 4, "prepare_only": args.prepare_only}
     if args.resume:
-        if json.loads((out / "manifest.json").read_text(encoding="utf-8")) != manifest:
+        saved = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        if {**saved, "interval_s": args.interval} != manifest:
             parser.error("Resume parameters must match the manifest")
     else:
         save(out / "manifest.json", manifest)
@@ -273,6 +292,9 @@ def main():
                                timeout=openai.Timeout(300, connect=15))
     transport = Transport(out, args.context, args.interval, client)
     try:
+        if not args.prepare_only:
+            append(out / "transport.jsonl", {"started_at": datetime.now(timezone.utc).isoformat(),
+                "interval_s": args.interval, "fallback_429_s": 60, "resume": args.resume})
         if any(event["status"] not in ("ok", "rate_limited") for event in transport.finished):
             print("A previous request has an unresolved service failure", flush=True)
             return 1
