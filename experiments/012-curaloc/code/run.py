@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+from shutil import copyfile
 import sqlite3
 import statistics
 import sys
@@ -99,12 +100,13 @@ def retry_wait(header, now, events):
 
 
 class Transport:
-    def __init__(self, path, context, interval, client):
+    def __init__(self, path, context, interval, client, recovery=False):
         self.path = path
         self.context = context
         self.interval = interval
         self.next_request = time.monotonic()
         self.client = client
+        self.recovery = recovery
         self.encoding = tiktoken.get_encoding("o200k_base")
         self.started = list(rows(path / "started.jsonl"))
         self.finished = list(rows(path / "requests.jsonl"))
@@ -143,7 +145,7 @@ class Transport:
                 return json_object(event["text"])
             if event["status"] != "rate_limited":
                 raise ServiceBlocked(f"{stage} has an unresolved service failure")
-        while len(attempts) < 4 and len(prior) < 2:
+        while self.recovery or (len(attempts) < 4 and len(prior) < 2):
             delay = max(0, self.next_request - time.monotonic())
             if delay:
                 print(f"  {stage} waiting {delay:.0f}s before next request", flush=True)
@@ -169,9 +171,19 @@ class Transport:
                              completion_tokens=getattr(response.usage, "completion_tokens", None))
             except openai.RateLimitError as exc:
                 raw = exc.response.headers.get("Retry-After")
-                wait_s, basis = retry_wait(raw, datetime.now(timezone.utc), self.finished)
+                now = datetime.now(timezone.utc)
+                wait_s, basis = retry_wait(raw, now, self.finished)
+                if self.recovery and basis == "no_local_window_observed":
+                    recent_limits = sum(
+                        e["status"] == "rate_limited"
+                        and (now - datetime.fromisoformat(e["finished_at"])).total_seconds() < RATE_WINDOW_S
+                        for e in prior
+                    )
+                    wait_s = min(30, wait_s * (1 + recent_limits))
+                    basis = "short_confirmed_429_backoff"
                 event.update(status="rate_limited", http=429, provider_code=exc.code,
                              retry_header=raw, retry_after_s=wait_s, retry_basis=basis,
+                             longer_quota=any(scope in str(exc).upper() for scope in ("RPH", "TPD", "RPD")),
                              trace_id=exc.response.headers.get("x-siliconcloud-trace-id"))
                 prior.append(event)
             except openai.APIError as exc:
@@ -190,6 +202,8 @@ class Transport:
                 return json_object(event["text"])
             if event["status"] != "rate_limited":
                 raise ServiceBlocked(f"{stage}: {event['status']}")
+            if self.recovery and event.get("longer_quota") and not raw:
+                raise ServiceBlocked(f"{stage}: longer quota window without a retry time")
         raise ServiceBlocked(f"{stage}: confirmed rate limit, request allowance exhausted")
 
 
@@ -270,6 +284,30 @@ def report(out, results, events):
         if p1_files else None, "diagnostics": diagnostics})
 
 
+def seed_recovery(source, out, manifest):
+    original = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    frozen_keys = ("experiment", "paper", "variant", "model", "iids", "context_estimate", "tool_calls", "embedding_calls")
+    if any(original.get(key) != manifest[key] for key in frozen_keys) or original["prepare_only"]:
+        raise ValueError("Recovery must use the original task set and inference configuration")
+    requests = list(rows(source / "requests.jsonl"))
+    started = list(rows(source / "started.jsonl"))
+    identity = lambda event: (event["iid"], event["attempt"], event["prompt_sha256"])
+    if {identity(e) for e in requests} != {identity(e) for e in started}:
+        raise ValueError("An original request has no confirmed outcome")
+    if any(e["status"] not in ("ok", "rate_limited") for e in requests):
+        raise ValueError("Original checkpoint includes an unresolved service failure")
+    completed = list(rows(source / "rows.jsonl"))
+    if {row["iid"] for row in completed} != set(manifest["iids"]):
+        raise ValueError("Expected an outcome for every source task")
+    for row in completed:
+        if row["outcome"] == "ok":
+            append(out / "rows.jsonl", row)
+        elif row["outcome"] != "service_blocked" or not row.get("error", "").endswith("request allowance exhausted"):
+            raise ValueError("Recovery supports tasks stopped after confirmed HTTP 429")
+    for name in ("started.jsonl", "requests.jsonl"):
+        copyfile(source / name, out / name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-id", required=True)
@@ -278,11 +316,15 @@ def main():
     parser.add_argument("--interval", type=float, default=0, help="Optional pause after a completed request")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--recover-from", help="Stopped pilot with confirmed 429 outcomes")
     args = parser.parse_args()
     if not args.run_id or Path(args.run_id).name != args.run_id or args.run_id in (".", ".."):
         parser.error("Expected a run directory name")
     if args.context <= max(MAX_OUTPUT.values()) or args.interval < 0:
         parser.error("Invalid context or interval")
+    if args.recover_from and (args.prepare_only or Path(args.recover_from).name != args.recover_from
+                              or args.recover_from in (".", "..", args.run_id)):
+        parser.error("Expected a different live run as the source checkpoint")
     out = RUNS / args.run_id
     out.mkdir(parents=True, exist_ok=args.resume)
     memguard.watch(limit_mb=RSS_LIMIT)
@@ -291,11 +333,15 @@ def main():
                 "model": MODEL, "iids": list(args.iids), "context_estimate": args.context,
                 "interval_s": args.interval, "tool_calls": 0, "embedding_calls": 0,
                 "http_cap_per_issue": 4, "prepare_only": args.prepare_only}
+    if args.recover_from:
+        manifest.update(recovered_from=args.recover_from, http_cap_per_issue=None)
     if args.resume:
         saved = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         if {**saved, "interval_s": args.interval} != manifest:
             parser.error("Resume parameters must match the manifest")
     else:
+        if args.recover_from:
+            seed_recovery(RUNS / args.recover_from, out, manifest)
         save(out / "manifest.json", manifest)
     done = {row["iid"]: row for row in rows(out / "rows.jsonl")}
     client = None
@@ -307,7 +353,7 @@ def main():
             raise SystemExit("Expected SiliconFlow China and Qwen/Qwen3-8B")
         client = openai.OpenAI(base_url=url, api_key=env["LLM_API_KEY"], max_retries=0,
                                timeout=openai.Timeout(300, connect=15))
-    transport = Transport(out, args.context, args.interval, client)
+    transport = Transport(out, args.context, args.interval, client, recovery=bool(args.recover_from))
     try:
         if not args.prepare_only:
             append(out / "transport.jsonl", {"started_at": datetime.now(timezone.utc).isoformat(),
@@ -330,10 +376,14 @@ def main():
                     del repo
                     gc.collect()
                 row["wall_s"] = round(time.monotonic() - start, 3)
+                if args.recover_from and row["outcome"] != "ok":
+                    append(out / "pending.jsonl", row)
+                    print(f"  pending {iid}: {row.get('error', row['outcome'])}", flush=True)
+                    return 1
                 append(out / "rows.jsonl", row)
                 done[iid] = row
                 print(f"  {row['outcome']} files={len(row['files'])} functions={len(row['functions'])}", flush=True)
-                if not args.prepare_only:
+                if not args.prepare_only and (not args.recover_from or len(done) == len(args.iids)):
                     report(out, done, transport.finished)
                 memguard.check(RSS_LIMIT, iid)
                 if row["outcome"] == "service_blocked":
