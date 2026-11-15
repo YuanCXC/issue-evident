@@ -17,6 +17,7 @@ import sys
 import time
 from functools import partial
 from types import ModuleType
+from urllib.parse import urlsplit
 
 from ..config.paths import PATHS
 from ..config.faithful import FAITHFUL
@@ -30,9 +31,14 @@ class RateLimitExhausted(RuntimeError):
     """服务端持续返回 HTTP 429。"""
 
 
-def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60, *, ledger):
+def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60, *,
+                            ledger, enable_thinking=None):
     import openai
 
+    if enable_thinking is not None:
+        config = {**config, "extra_body": {
+            **(config.get("extra_body") or {}), "enable_thinking": enable_thinking,
+        }}
     with openai.OpenAI(base_url=base_url, timeout=timeout, max_retries=0) as client:
         for attempt in range(1, max_retries + 1):
             start = time.monotonic()
@@ -41,6 +47,7 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
                 "status": "api_error",
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
+                "requested_max_tokens": config.get("max_tokens"),
                 "rate_limited": False,
                 "backoff_s": 0,
             }
@@ -54,8 +61,13 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
             except openai.RateLimitError as exc:
                 call["status"] = "rate_limited"
                 call["rate_limited"] = True
+                call["provider_code"] = exc.code
+                message = str(exc).upper()
+                call["limit_scope"] = next(
+                    (scope for scope in ("TPM", "RPM", "TPD", "RPD") if scope in message), None)
                 if attempt == max_retries:
-                    raise RateLimitExhausted("LLM 请求超过重试上限（429 限流未恢复）") from exc
+                    detail = f" {call['limit_scope']}" if call["limit_scope"] else ""
+                    raise RateLimitExhausted(f"LLM 请求超过重试上限（429{detail} 限流未恢复）") from exc
                 call["backoff_s"] = min(60, 10 * (2 ** (attempt - 1)))
             except (openai.APIConnectionError, openai.InternalServerError) as exc:
                 call["status"] = type(exc).__name__
@@ -112,7 +124,11 @@ def install() -> dict:
     def drain():
         v = list(ledger); ledger.clear(); return v
 
-    request_chatgpt_engine = partial(_request_chatgpt_engine, ledger=ledger)
+    enable_thinking = None
+    if urlsplit(base_url).hostname == "api.siliconflow.cn" and model == "Qwen/Qwen3-8B":
+        enable_thinking = FAITHFUL.enable_thinking
+    request_chatgpt_engine = partial(
+        _request_chatgpt_engine, ledger=ledger, enable_thinking=enable_thinking)
     bridge_state = {"calls": calls, "drain": drain}
     api_mod._bridge_state = bridge_state
     model_mod._bridge_state = bridge_state
@@ -173,4 +189,5 @@ def install() -> dict:
 
     return {"llm_model": model, "embedding_model": emb_model,
             "base_url": base_url, "emb_base_url": emb_base,
+            "enable_thinking": enable_thinking,
             "_state": bridge_state}
