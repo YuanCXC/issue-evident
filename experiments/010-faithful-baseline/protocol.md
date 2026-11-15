@@ -1,0 +1,98 @@
+# 010 忠实复现预注册协议（运行前冻结，事后不改）
+
+> 日期：2026-11-15。状态：**已冻结**。
+> 依据：[有源码底座选型与忠实复现流程](../../docs/archive/2026-11-15-有源码底座选型与忠实复现流程.md) §5 / §6。
+> 本文件只写判据与停止规则，不写性能结论。结论必须放在实验之后。
+
+## 1. 口径（S0 冻结）
+
+| 项 | 值 |
+|---|---|
+| 真值口径 | S1 `(path, qname)`，`GOLD_KEY="S1"` 常量，逐字不动 |
+| Micro 分母 | 372 |
+| Macro / MAP / MRR / NDCG 分母 | 294 |
+| 函数级 all-hit 分母 | 294 |
+| 文件级分母 | 300 |
+| `KS` | `(1,3,5,6,8,10,20)` |
+| `HISTORICAL_KS` | `(6,8,10,20)` |
+| 输出预算 | `top_k=10` |
+| 主指标顺序 | function recall@10 → NDCG@10 → file MRR → 多函数完整覆盖@10 → 调用 / 词元 / 时间 |
+
+## 2. 底座身份
+
+- 冻结 commit `5ce5888b9f149beaace393957a55ea8ee46c9f71`，`baselines/agentless/upstream/<commit>/`。
+- 27 个作者文件 sha256 与 `source.json` 零不匹配（S1 已执行并记录）。
+- 作者源码**不修改**；适配只允许三处：① `PROJECT_FILE_LOC/{iid}.json` 注入结构；② `OPENAI_BASE_URL` 指向 siliconflow OpenAI 兼容端点；③ vendored 依赖路径加入 `sys.path`。
+- 参数按 [config/reproduction.json](../../baselines/agentless/config/reproduction.json) 与 `README_swebench.md` 三段命令逐项对齐。
+
+## 3. 闸门 G0–G3
+
+| 闸门 | 测什么 | 通过判据 | 未过动作 |
+|---|---|---|---|
+| **G0 结构闸门** | 逐阶段差异表每行标源码行号；参数清单与 `README_swebench` 三段命令逐项对齐；冻结 commit + 每文件 sha256 | 差异表 100% 有行号；参数零遗漏；`source.json` 齐；27 文件 hash 零不匹配 | **停止**，不得进入任何模型调用 |
+| **G1 零调用闸门** | 作者 `--mock` 模式跑通 300 题（第 1、2 段） | 逐题 `prompt_tokens` 有值；`loc_outputs.jsonl` 9 字段零缺失；0 error 行；逐题可断点续跑 | 修适配层，重跑 G1；不改作者算法 |
+| **G2 消融方向闸门** | 同一 Qwen3-8B / 同一 embedding 下复现作者消融的**单调方向**（`combine --top_n` 1 / 3 / 5、`--compress` 开关、`--irrelevant` 开关） | 方向与论文一致（不要求绝对值相等） | 报告方向不一致，禁止谈改造 |
+| **G3 同口径量级闸门** | 忠实实现（**不加任何本项目机制**）在本项目 S1 / 372 / K=10 口径下的 function recall@10 | 显著高于旧 0.3306，且落在作者 v1.5 官方发布参考量级（File MRR 0.724938 / Function Recall@10 0.496061 是 beta 自有口径，仅作量级参照，不作同口径目标） | 判定适配层有 bug，**禁止进入 S6** |
+
+G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt_tokens`。因此 G1 是**零 API**，可在无凭据条件下先跑通链路。
+
+**修订（2026-11-15，源码级核对）**：本文 §2 与 `baselines/agentless/config/reproduction.json` 初稿把 `combine --top_n` 写成 `3`，误把 README 三段命令的「相关元素窗口 `top_n=3`」当成了「文件票投票融合的 `top_n`」。读 beta `exp/reproduction/native.py:173-174` 的 `run_agentless()` 确认：**combine 是 `top_n=5`（top-5 投票融合）**，`localize_function_from_compressed_files(files[:3], ...)` 才是 3 文件窗口。二者是独立参数，已分别记为 `FAITHFUL.combine_top_n=5` 与 `FAITHFUL.related_top_n=3`。此更正属 G0「参数零遗漏」的范围，旧表述作历史快照保留。
+
+另据 `native.py:135-185`，作者真实整合顺序为：`localize()` → `localize_irrelevant()` → `EmbeddingIndex(filter_type=given_files, chunk_size=512)` → `combine_file_level(top_n=5)` → `localize_function_from_compressed_files(files[:3], temperature 0→1, keep_old_order=False, compress_assign=True)` 最多 5 次 → `locations()`；**不执行行定位 / 修复**。`framework.install()` 把 `llama_index` 的 `OpenAIEmbedding` / `OpenAI` 替换为统一账本角色，`bridge_modules()` 把 `make_model` 替换为统一 decoder，`scaffold()` 屏蔽 `datasets.load_dataset`。这些是忠实复现 G3 批次必须复用的适配机制，不得自行重写作者算法。
+
+**修订（2026-11-15，G3 执行器决策）**：读完 beta `exp/reproduction/native.py` / `framework.py` / `transport.py` / `run.py` 后确认，beta 复现框架是**运行时注入式适配**，不是跑作者 CLI：
+
+- `scaffold()` 用 `ast` 剥离作者 import 并屏蔽 `datasets.load_dataset`；
+- `bridge_modules()` 把 `agentless.util.model.make_model` 换成统一账本 decoder；
+- `framework.install()` 把 `llama_index` 的 `OpenAIEmbedding` / `OpenAI` 换成只读 API 角色；
+- `run_agentless()` 依次调用 `localize()` → `localize_irrelevant()` → `EmbeddingIndex` → `combine(top_n=5)` → `localize_function_from_compressed_files(files[:3], temp 0→1, keep_old_order=False)` 最多 5 次 → `locations()`；**不执行行定位 / 修复**。
+- `native.py` 依赖 `infra` / `src/repository` / `exp.common` 等 beta 自有基础设施，`run.py:22` 把 `ROOT/src`、`ROOT`、vendored deps 加入 `sys.path` 才能导入。
+
+据此 G3 执行器**只读调用 beta 的 `run.py run --methods agentless` 协议运行**，不迁移、不改写其框架，不把 beta 历史性能数字带进本工作区作判据。边界：调用范围仅限本次 G3 忠实复现；凭据读本工作区 `.env`；产物落 `runs/010-faithful-baseline/<时间戳>/`；完成后按本工作区 S1 口径由 `compare.py` 重评。若 beta 协议运行在本环境不可导入，则 G3 记 NOT_RUN 并停止，不自行重写作者算法。
+
+**修订（2026-11-15，实测边界冲突，覆盖上段 G3 执行决策）**：实测 beta `exp/reproduction/upstream.py:31-35` 的 `inside()` 要求 `--output` 必须位于 **beta 仓库内**，`run.py:97/284/511/558` 均调用它；`--cohort lite300` 读 beta 自己的 `LITE300` 常量（`run.py:48`），`--env-file` 默认 beta `.env`（`run.py:657`）。本工作区对 beta 的授权是**只读源码**，且产物归位规则要求落在 `runs/010-faithful-baseline/`。因此**不启动 beta `run.py` 真模型批次**：不写 beta 工作区、不改其 `inside()`、不迁移其框架。G3 在 `verdict.json` 如实记 **NOT_RUN**，`S6_allowed=false`。G0 / S2 / G1 / S5 桥均为零 API，不受此限。真模型批次须在「跨工作区产物边界」明确后另立批次，不借本次授权放宽。上段「产物落本工作区」的设想作废，作历史快照保留。
+
+## 4. 详细流程 S0–S7
+
+| 阶段 | 输入 | 产物 | 停止规则 |
+|---|---|---|---|
+| S0 | 既有评价协议 | 本文件 | 口径有争议即停 |
+| S1 | beta 冻结源码 | `baselines/agentless/upstream/<commit>/` + hash 记录 | hash 不符即停 |
+| S2 | `data/` 只读 SQLite 7823.2 MB + `runs/002` 派生映射 | `runs/010-faithful-baseline/<时间戳>/structures/{iid}.json` | 任一题结构缺失即停 |
+| S3 | S1 源码 + S2 结构 | 三阶段 `loc_outputs.jsonl`、`rows.jsonl`、`run.log` | 内存越闸或错误率超阈即停 |
+| S4 | S1–S3 产物 | `verdict.json`（G0–G3 逐项 PASS / FAIL + 证据路径） | **任一 FAIL 即停，不进入 S6** |
+| S5 | S3 预测 + 既有 gold | `metrics.json` / `metrics.txt` / `per_task.jsonl` | 口径不一致即停 |
+| S6 | 忠实实现 + 机制候选 | 等预算 / 等模型 / 等提示 / 等输出规则的对照臂 | 仅 S4 全过后允许；负结果如实收尾 |
+| S7 | S5 / S6 产物 | `docs/archive/` 结论报告 | 结论节放在实验之后 |
+
+## 5. 实现原理核对（G0 证据）
+
+| 阶段 | 源码行号 | 关键机制 |
+|---|---|---|
+| 文件级 | `agentless/fl/FL.py:313`、`agentless/fl/localize.py:139-150` | prompt 要 ≤5 文件、`temperature=0`、`num_samples=1` |
+| 结构层剔测试 | `agentless/fl/localize.py:127-128` | `filter_none_python()` + `filter_out_test_files()` |
+| 无关文件夹 | `agentless/fl/FL.py:246`、`localize.py:61-72` | `--irrelevant` 由 LLM 产出不检索文件夹 |
+| 检索 | `agentless/fl/retrieve.py:61-74`、`agentless/fl/Index.py:64-90` | `EmbeddingIndex`，`chunk_size=512`，`text-embedding-3-small` 元数据检查 |
+| 合并 | `agentless/fl/combine.py:24-41` | **每来源先取前 `top_n` 再 `Counter.most_common()` 投票**；模型票先插、检索票后插 → 等票模型票优先 |
+| 结构注入 | `agentless/util/preprocess_data.py:648-663` | `PROJECT_FILE_LOC/{iid}.json`，有则**不 git clone**，直接 `d["structure"]` |
+| 结构格式 | `get_repo_structure/get_repo_structure.py:164-193` | 嵌套 dict：目录 → 文件名 → `{classes, functions, text}`；`parse_python_file()` 用 `ast` 抽类 / 方法 / 函数及行号 |
+| 相关元素 | `agentless/fl/localize.py:171-215`、`FL.py:363-460` | `pred_files = found_files[:top_n]`（3 文件窗口）；`get_skeleton()` CST 压缩；`temperature=0` 失败升 1.0 重试最多 5 次；`extract_locs_for_files(..., keep_old_order)` |
+| 超预算 | `agentless/fl/FL.py:402-418` | `num_tokens >= MAX_CONTEXT_LENGTH=128000` 时**从尾部逐文件丢弃** |
+| 输出 | `README_swebench.md` `Structure of loc_outputs.jsonl` | 9 字段 |
+
+六条与本项目旧实现的差异：① 作者剔测试在结构层，非新操作；② 窗口是 3 文件不是 15；③ 超预算丢**尾部**文件；④ 合并是 `Counter` 投票非 RRF；⑤ 相关元素只在 3 文件内产生，无全仓函数序；⑥ 骨架是 libcst CST 变换，三个 `*_lines` 参数共同决定可见面。
+
+## 6. 成本与内存（AGENTS §7）
+
+- S0–S2、G1（mock）：零 API、零模型、零重跑。
+- G2 / G3：约 300 题 × 2 段生成 + embedding；按既往 575 次 / 8763 s 外推约 4 小时，TPM / RPM 限流下更久。起后台前再报实际量级。
+- 内存：逐题载入快照 100–400 MB，297 个唯一快照累计可达十余 GB。强制 `w.close()` + `del` + `gc.collect()` + `memguard.watch()` + 逐题 `rows.jsonl` 落盘 + `--resume` + 每 10 题打印 RSS 与 `len(Pool._cache)`。
+
+## 7. 停止规则（禁止事后放宽）
+
+1. G0 未过：不进入任何模型调用。
+2. G1 未过：只修适配层，不改作者算法。
+3. G2 方向不一致：不谈改造。
+4. G3 未立住：不进入 S6。
+5. S6 负结果：不补跑、不调参、不改题单、不改本文件判据。
+6. 不把外部 `evident-beta` 历史复现数字作为本工作区判据或创新论证材料。
