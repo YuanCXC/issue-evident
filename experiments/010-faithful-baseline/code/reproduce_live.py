@@ -32,6 +32,35 @@ from agentless.util.preprocess_data import (
     filter_none_python, filter_out_test_files, check_contains_valid_loc,
 )
 
+
+def check_index_metadata(metadata):
+    """当前 Document 对空正文不渲染元数据，保留作者的半个分块检查。"""
+    doc = IDX.Document(text="", metadata=metadata, metadata_template="### {key}: {value}")
+    rendered = doc.get_metadata_str(mode=IDX.MetadataMode.EMBED)
+    prompt = f"Metadata:\n{rendered}\n-----\nCode:"
+    return IDX.num_tokens_from_messages(prompt, "text-embedding-3-small") <= IDX.Settings.chunk_size // 2
+
+
+IDX.check_meta_data = check_index_metadata
+# 作者重新打开磁盘索引时走 Settings 的默认模型，沿用同一实际 embedding 角色。
+IDX.Settings.embed_model = IDX.OpenAIEmbedding(model_name=BRIDGE["embedding_model"])
+
+
+def checkpoint_file_stage(outdir, iid, stage, localize, reused_stages):
+    directory = outdir / "file-stages" / iid
+    path = directory / f"{stage}.json"
+    if path.is_file():
+        reused_stages.append(stage)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    files, _, _ = localize()
+    directory.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_suffix(".tmp")
+    temp_path.write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+    temp_path.replace(path)
+    return files
+
+
 def rss_mb():
     try:
         import psutil
@@ -62,8 +91,9 @@ def run_one(iid, structure, issue, outdir):
     agent = FL.LLMFL(iid, s, issue["problem_statement"], BRIDGE["llm_model"], "openai", _Logger())
     BRIDGE["_state"]["drain"]()
     t_start = time.time()
-    files, raw, traj = agent.localize()
-    filtered, iraw, itraj = agent.localize_irrelevant()
+    reused_stages = []
+    files = checkpoint_file_stage(outdir, iid, "localize", agent.localize, reused_stages)
+    filtered = checkpoint_file_stage(outdir, iid, "irrelevant", agent.localize_irrelevant, reused_stages)
     retriever = IDX.EmbeddingIndex(iid, s, issue["problem_statement"],
         persist_dir=str(outdir / "embedding-index" / iid),
         filter_type="given_files", index_type="simple",
@@ -96,6 +126,7 @@ def run_one(iid, structure, issue, outdir):
             "found_related_locs": related, "function_attempts": attempts,
             "model_files": files, "irrelevant_files": filtered,
             "retrieval_files": retrieved[:20],
+            "reused_file_stages": reused_stages,
             "wall_s": round(time.time() - t_start, 3),
             "api_calls": api_calls,
             "gen_prompt_tokens": sum(c["prompt_tokens"] for c in api_calls),

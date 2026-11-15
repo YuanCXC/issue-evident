@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 import json
+import math
 import os
 import sys
 import time
@@ -68,7 +69,18 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
                 if attempt == max_retries:
                     detail = f" {call['limit_scope']}" if call["limit_scope"] else ""
                     raise RateLimitExhausted(f"LLM 请求超过重试上限（429{detail} 限流未恢复）") from exc
-                call["backoff_s"] = min(60, 10 * (2 ** (attempt - 1)))
+                backoff = min(60, 10 * (2 ** (attempt - 1)))
+                if call["limit_scope"] == "TPM":
+                    backoff = max(65, backoff)
+                retry_after = exc.response.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        wait_seconds = float(retry_after)
+                    except ValueError:
+                        wait_seconds = 0
+                    if math.isfinite(wait_seconds):
+                        backoff = max(backoff, wait_seconds)
+                call["backoff_s"] = backoff
             except (openai.APIConnectionError, openai.InternalServerError) as exc:
                 call["status"] = type(exc).__name__
                 raise RequestOutcomeUnknown(
