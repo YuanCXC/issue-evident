@@ -20,8 +20,9 @@ MODEL = "Qwen/Qwen3-8B"
 REVISION = "281f466d74a333ed783baf924da13369c720d110"
 UPSTREAM = PATHS.root / "baselines" / "swe-adept" / "upstream" / REVISION / "code_location"
 FILTERS = 2
-MAX_OUTPUT = 1024
-MAX_INPUT = 12000
+MAX_OUTPUT = 896
+MAX_SEARCH_OUTPUT = 384
+MAX_INPUT = 6750
 PACE_WINDOW = 65.0
 
 
@@ -101,6 +102,10 @@ class RequestBudgetExceeded(RuntimeError):
     pass
 
 
+class ContextBudgetExceeded(ValueError):
+    pass
+
+
 class SiliconFlow:
     def __init__(self, interval, tokens_per_window):
         env = load_env()
@@ -148,12 +153,13 @@ class SiliconFlow:
             # The upstream filtering prompts ask for final text rather than another tool call.
             tools = []
         messages, clipped = self.bound_context(messages, tools)
+        max_output = MAX_SEARCH_OUTPUT if phase == "search" else MAX_OUTPUT
         payload = {"model": model, "messages": messages, "temperature": temperature,
-                   "max_tokens": MAX_OUTPUT}
+                   "max_tokens": max_output}
         if tools:
             payload.update(tools=tools, tool_choice="auto")
         estimate = len(self.encoding.encode_ordinary(json.dumps(payload, ensure_ascii=False))) + 128
-        reserved = round(estimate * self.estimation_ratio) + MAX_OUTPUT
+        reserved = round(estimate * self.estimation_ratio) + max_output
         wait_started = time.monotonic()
         self.pace(reserved)
         wait_s = round(time.monotonic() - wait_started, 3)
@@ -199,6 +205,9 @@ class SiliconFlow:
         # The last filter message embeds source excerpts and an instruction at the end.
         if messages[-1]["role"] == "user" and "Here is the actual code content" in messages[-1].get("content", ""):
             candidates.append(len(messages) - 1)
+        # The original issue can itself contain a large traceback or reproducer.
+        if len(messages) > 1 and messages[1]["role"] == "user" and 1 not in candidates:
+            candidates.append(1)
         for i in candidates:
             if excess <= 0:
                 break
@@ -213,7 +222,7 @@ class SiliconFlow:
                 excess -= sizes[i] - len(encode(json.dumps(messages[i], ensure_ascii=False)))
                 clipped += 1
         if excess > 0:
-            raise ValueError("Prompt still exceeds the local input budget after clipping source excerpts")
+            raise ContextBudgetExceeded("Prompt exceeds the input budget after clipping source excerpts")
         return messages, clipped
 
 

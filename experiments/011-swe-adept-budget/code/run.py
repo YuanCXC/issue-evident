@@ -22,7 +22,8 @@ import memguard
 import openai
 
 from adapter import (
-    FILTERS, MAX_INPUT, MAX_OUTPUT, MODEL, REVISION, UPSTREAM, SiliconFlow,
+    FILTERS, MAX_INPUT, MAX_OUTPUT, MAX_SEARCH_OUTPUT, MODEL, REVISION, UPSTREAM,
+    ContextBudgetExceeded, SiliconFlow,
     bind_snapshot_tools, export_snapshot, load_upstream, project_locations,
     release_snapshot_tools,
 )
@@ -145,7 +146,7 @@ def localize(author, transport, prompts, tools, connection, issue, snapshot, pat
         pred_files, pred_functions, unresolved = project_locations(connection, snapshot, files, locations)
         result.update(outcome="ok" if pred_files else "empty_output", locations=locations,
                       files=pred_files, functions=pred_functions, unmapped=unresolved)
-    except (RateLimitExhausted, RequestOutcomeUnknown, openai.APIStatusError) as exc:
+    except (ContextBudgetExceeded, RateLimitExhausted, RequestOutcomeUnknown, openai.APIStatusError) as exc:
         result.update(outcome=type(exc).__name__, http_status=getattr(exc, "status_code", None),
                       provider_code=getattr(exc, "code", None))
     finally:
@@ -162,7 +163,7 @@ def main():
     parser.add_argument("--iids", nargs="+")
     parser.add_argument("--budgets", type=int, nargs="+", default=[5, 8])
     parser.add_argument("--interval", type=float, default=10.0)
-    parser.add_argument("--tokens-per-window", type=int, default=14000)
+    parser.add_argument("--tokens-per-window", type=int, default=9500)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
@@ -177,7 +178,8 @@ def main():
     iids, issues, snapshots = load_batch(args.limit, args.iids)
     manifest = {"experiment": "011-swe-adept-budget", "upstream": REVISION, "model": MODEL,
                 "iids": iids, "budgets": args.budgets, "max_input_estimate": MAX_INPUT,
-                "max_output": MAX_OUTPUT, "interval_s": args.interval, "seed": SEED,
+                "max_output": MAX_OUTPUT, "max_search_output": MAX_SEARCH_OUTPUT,
+                "interval_s": args.interval, "seed": SEED,
                 "tokens_per_window": args.tokens_per_window,
                 "prepare_only": args.prepare_only}
     if args.resume:
