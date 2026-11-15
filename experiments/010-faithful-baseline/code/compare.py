@@ -140,7 +140,8 @@ def main() -> int:
             classes[iid] = "missing"; n_missing += 1
         elif not r.get("ok"):
             err = str(r.get("error", ""))
-            if "429" in err or "重试上限" in err or "rate" in err.lower():
+            if (r.get("class") == "request_failed"
+                    or "429" in err or "重试上限" in err or "rate" in err.lower()):
                 classes[iid] = "request_failed"; n_request_fail += 1
             else:
                 classes[iid] = "exec_failed"; n_exec_fail += 1

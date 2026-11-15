@@ -14,10 +14,58 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+from functools import partial
 from types import ModuleType
 
 from ..config.paths import PATHS
 from ..config.faithful import FAITHFUL
+
+
+class RequestOutcomeUnknown(RuntimeError):
+    """客户端未能确认服务端已结束该请求。"""
+
+
+def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60, *, ledger):
+    import openai
+
+    with openai.OpenAI(base_url=base_url, timeout=timeout, max_retries=0) as client:
+        for attempt in range(1, max_retries + 1):
+            start = time.monotonic()
+            call = {
+                "attempt": attempt,
+                "status": "api_error",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "rate_limited": False,
+                "backoff_s": 0,
+            }
+            try:
+                response = client.chat.completions.create(**config)
+                usage = response.usage
+                call["status"] = "ok"
+                call["prompt_tokens"] = getattr(usage, "prompt_tokens", 0) or 0
+                call["completion_tokens"] = getattr(usage, "completion_tokens", 0) or 0
+                return response
+            except openai.RateLimitError as exc:
+                call["status"] = "rate_limited"
+                call["rate_limited"] = True
+                if attempt == max_retries:
+                    raise RuntimeError("LLM 请求超过重试上限（429 限流未恢复）") from exc
+                call["backoff_s"] = min(60, 10 * (2 ** (attempt - 1)))
+            except (openai.APIConnectionError, openai.InternalServerError) as exc:
+                call["status"] = type(exc).__name__
+                raise RequestOutcomeUnknown(
+                    f"LLM 请求状态未确认（{call['status']}），已停止自动重试"
+                ) from exc
+            finally:
+                call["latency_s"] = round(time.monotonic() - start, 3)
+                ledger.append(call)
+
+            delay = call["backoff_s"]
+            print(f"[bridge] 429 backoff {delay}s ({attempt}/{max_retries})", flush=True)
+            time.sleep(delay)
+    raise ValueError("max_retries 必须大于 0")
 
 
 def load_env() -> dict:
@@ -51,8 +99,6 @@ def install() -> dict:
 
     import agentless.util.api_requests as api_mod
     import agentless.util.model as model_mod
-    import openai as openai_mod
-    import time as _time
 
     # 调用账本：每次真实 LLM 请求记录 prompt/completion tokens、延迟、429 次数。
     # reproduce_live.py 按题取增量写入 live_rows.jsonl，供效率指标使用。
@@ -62,35 +108,7 @@ def install() -> dict:
     def drain():
         v = list(ledger); ledger.clear(); return v
 
-    # 受控请求函数：显式 timeout + 429 退避总上限，避免作者版无限 sleep。
-    def request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60):
-        client = openai_mod.OpenAI(base_url=base_url, timeout=timeout, max_retries=0)
-        for attempt in range(max_retries):
-            t0 = _time.time()
-            try:
-                ret = client.chat.completions.create(**config)
-                usage = getattr(ret, "usage", None) or {}
-                ledger.append({
-                    "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
-                    "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
-                    "latency_s": round(_time.time() - t0, 3),
-                    "rate_limited": False, "attempt": attempt + 1,
-                })
-                return ret
-            except openai_mod.RateLimitError:
-                delay = min(60, 10 * (2 ** attempt))
-                ledger.append({"prompt_tokens": 0, "completion_tokens": 0,
-                               "latency_s": round(delay, 3),
-                               "rate_limited": True, "attempt": attempt + 1})
-                print("[bridge] 429 backoff %ds (%d/%d)" % (delay, attempt + 1, max_retries), flush=True)
-                _time.sleep(delay)
-            except openai_mod.APIConnectionError:
-                _time.sleep(5)
-            except openai_mod.BadRequestError:
-                raise
-            except openai_mod.OpenAIError:
-                _time.sleep(2)
-        raise RuntimeError("LLM 请求超过重试上限（429 限流未恢复）")
+    request_chatgpt_engine = partial(_request_chatgpt_engine, ledger=ledger)
     bridge_state = {"calls": calls, "drain": drain}
     api_mod._bridge_state = bridge_state
     model_mod._bridge_state = bridge_state

@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "experiments" / "009-mechanism-library" / "code"))
 from src.config.paths import PATHS
 from src.config.faithful import FAITHFUL
 from src.faithful import install_author_path
+from src.faithful.bridge import RequestOutcomeUnknown
 from src.faithful.bridge import install as install_bridge
 
 install_author_path()
@@ -124,7 +125,8 @@ def main():
     # 题号对齐校验
     if len(iids) != 300 or len(set(iids)) != 300:
         raise SystemExit("Lite 300 题号不齐全或不唯一，停止")
-    (out / "bridge.json").write_text(json.dumps(BRIDGE, ensure_ascii=False, indent=2), encoding="utf-8")
+    bridge_config = {key: value for key, value in BRIDGE.items() if key != "_state"}
+    (out / "bridge.json").write_text(json.dumps(bridge_config, ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "manifest.json").write_text(json.dumps({"schema": "faithful-live-v1",
         "git_rev": "346a3c6+bridge", "n_structures": 300,
         "upstream_commit": FAITHFUL.upstream_commit, "n_iids": len(iids),
@@ -135,6 +137,7 @@ def main():
     import memguard
     memguard.watch()
     t0 = time.time(); n = 0
+    stop_reason = None
     with rows_path.open("a" if args.resume else "w", encoding="utf-8") as f:
         for idx, iid in enumerate(iids, 1):
             if iid in done: continue
@@ -144,20 +147,31 @@ def main():
             try:
                 row = run_one(iid, structure, inputs[iid], out)
                 row["ok"] = True
+            except RequestOutcomeUnknown as exc:
+                stop_reason = "request_outcome_unknown"
+                row = {"instance_id": iid, "ok": False, "class": "request_failed",
+                       "error": str(exc), "api_calls": BRIDGE["_state"]["drain"]()}
             except Exception as e:
                 err = str(e)[:300]
                 cls = "request_failed" if ("429" in err or "重试上限" in err or "rate" in err.lower()) else "exec_failed"
-                row = {"instance_id": iid, "ok": False, "class": cls, "error": err}
+                row = {"instance_id": iid, "ok": False, "class": cls, "error": err,
+                       "api_calls": BRIDGE["_state"]["drain"]()}
             f.write(json.dumps(row, ensure_ascii=False) + chr(10)); f.flush()
             n += 1
             del structure; gc.collect()
+            if stop_reason:
+                print(f"[live] {iid} {row['error']}", flush=True)
+                break
             if idx % 10 == 0 or idx == len(iids):
                 print("[live] %d/%d rss=%.0fMB ok=%s elapsed=%.1fs" % (idx, len(iids), rss_mb(), row.get("ok"), time.time()-t0), flush=True)
     rows = [json.loads(l) for l in rows_path.read_text(encoding="utf-8").splitlines()]
     (out / "live_summary.json").write_text(json.dumps({"n_written": n,
         "elapsed_s": round(time.time() - t0, 1),
-        "n_ok": sum(1 for r in rows if r.get("ok"))},
+        "n_ok": sum(1 for r in rows if r.get("ok")),
+        "stop_reason": stop_reason},
         ensure_ascii=False, indent=2), encoding="utf-8")
+    if stop_reason:
+        return 1
     print("LIVE_DONE n=" + str(n))
     return 0
 
