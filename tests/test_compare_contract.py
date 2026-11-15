@@ -15,6 +15,7 @@ C = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(C)
 from src.config.faithful import FAITHFUL
 from src.evaluation import ranking as R
+from src.faithful.attempts import request_failure_limit_reached
 
 
 def test_dup_prediction_ap_ndcg_never_exceed_one_after_dedup():
@@ -58,4 +59,39 @@ def test_file_metrics_uses_independent_file_rank():
 
 def test_g3_thresholds():
     assert C.G3_BASELINE + C.G3_DELTA == pytest.approx(0.3406)
+
+
+def test_resume_preserves_attempt_history_but_counts_latest_success_once():
+    failed = {"instance_id": "a", "ok": False}
+    success = {"instance_id": "a", "ok": True}
+    b_failed = {"instance_id": "b", "ok": False}
+    assert C.index_attempts([failed, b_failed, failed, success]) == (
+        {"a": success, "b": b_failed}, ["a"], [])
+    assert C.index_attempts([failed, success, failed, success]) == (
+        {"a": success}, ["a"], ["a"])
+
+
+def test_g3_uses_exact_right_tail_of_same_task_pairs():
+    baseline = {f"task-{i}": 0 for i in range(FAITHFUL.macro_denominator)}
+    records = [
+        {"iid": iid, "m": 1, "per_k": {"10": {"hit": int(i < 5)}}}
+        for i, iid in enumerate(baseline)
+    ]
+    result = C.evaluate_g3(records, baseline, 0.35)
+    assert result["paired_n"] == 294
+    assert result["p_one_sided"] == 1 / 32
+    assert result["status"] == "PASS"
+    with pytest.raises(ValueError, match="配对"):
+        C.evaluate_g3(records[:-1], baseline, 0.35)
+
+
+@pytest.mark.parametrize(("attempted", "failed", "streak", "stopped"), [
+    (1, 1, 1, True),
+    (5, 1, 1, False),
+    (29, 6, 2, True),
+    (30, 5, 4, False),
+    (30, 5, 5, True),
+])
+def test_request_failure_limit(attempted, failed, streak, stopped):
+    assert request_failure_limit_reached(attempted, failed, streak) is stopped
 

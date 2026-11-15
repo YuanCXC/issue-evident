@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT / "experiments" / "009-mechanism-library" / "code"))
 from src.config.paths import PATHS
 from src.config.faithful import FAITHFUL
 from src.faithful import install_author_path
-from src.faithful.bridge import RequestOutcomeUnknown
+from src.faithful.attempts import index_attempts, request_failure_limit_reached
+from src.faithful.bridge import RateLimitExhausted, RequestOutcomeUnknown
 from src.faithful.bridge import install as install_bridge
 
 install_author_path()
@@ -26,6 +27,7 @@ BRIDGE = install_bridge()
 import agentless.fl.FL as FL
 import agentless.fl.Index as IDX
 import agentless.fl.combine as COMBINE
+from agentless.util.model import request_chatgpt_engine
 from agentless.util.preprocess_data import (
     filter_none_python, filter_out_test_files, check_contains_valid_loc,
 )
@@ -101,44 +103,90 @@ def run_one(iid, structure, issue, outdir):
             "gen_calls": len(api_calls),
             "rate_limited_calls": sum(1 for c in api_calls if c["rate_limited"])}
 
+
+def run_preflight(out):
+    """只发一次探测请求，将开销与逐题账本分开。"""
+    drain = BRIDGE["_state"]["drain"]
+    drain()
+    config = {
+        "model": BRIDGE["llm_model"],
+        "messages": [{"role": "user", "content": "Reply with OK."}],
+        "max_tokens": 16,
+        "temperature": 0,
+    }
+    probe = {"unix_time": time.time(), "model": config["model"], "status": "ok"}
+    try:
+        request_chatgpt_engine(config, _Logger(), max_retries=1)
+    except RateLimitExhausted:
+        probe["status"] = "quota_blocked"
+    except RequestOutcomeUnknown:
+        probe["status"] = "request_outcome_unknown"
+    except Exception as exc:
+        probe["status"] = "request_failed"
+        probe["exception"] = type(exc).__name__
+        probe["http_status"] = getattr(exc, "status_code", None)
+    probe["api_calls"] = drain()
+    with (out / "preflight.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(probe, ensure_ascii=False) + "\n")
+    print(f"[preflight] {probe['model']} {probe['status']}", flush=True)
+    return probe["status"] == "ok"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--structures", required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--preflight-only", action="store_true", help="验证本地输入并探测模型一次")
     args = ap.parse_args()
-    out = Path(args.outdir); out.mkdir(parents=True, exist_ok=True)
-    struct_dir = Path(args.structures)
+    out = Path(args.outdir)
+    struct_dir = Path(args.structures).resolve()
     rows_path = out / "live_rows.jsonl"
+    manifest_path = out / "manifest.json"
     lite = json.loads(PATHS.lite_ids_json.read_text(encoding="utf-8"))
-    iids = lite["instance_ids"]
-    if args.limit: iids = iids[: args.limit]
-    inputs = load_inputs()
-    done = set()
-    if args.resume and rows_path.exists():
-        for line in rows_path.read_text(encoding="utf-8").splitlines():
-            d = json.loads(line)
-            # 协议 §1：请求失败 / 执行失败行必须重跑，不能视为已完成。
-            if d.get("ok"):
-                done.add(d["instance_id"])
-    # 题号对齐校验
-    if len(iids) != 300 or len(set(iids)) != 300:
+    cohort = lite["instance_ids"]
+    if len(cohort) != FAITHFUL.file_denominator or len(set(cohort)) != len(cohort):
         raise SystemExit("Lite 300 题号不齐全或不唯一，停止")
+    if not 0 <= args.limit <= len(cohort):
+        ap.error(f"--limit 必须在 0 到 {len(cohort)} 之间")
+    iids = cohort[:args.limit] if args.limit else cohort
+    inputs = load_inputs()
+    missing = [iid for iid in iids if iid not in inputs or not (struct_dir / f"{iid}.json").is_file()]
+    if missing:
+        raise SystemExit(f"缺少任务输入或结构，共 {len(missing)} 道，首题 {missing[0]}")
     bridge_config = {key: value for key, value in BRIDGE.items() if key != "_state"}
-    (out / "bridge.json").write_text(json.dumps(bridge_config, ensure_ascii=False, indent=2), encoding="utf-8")
-    (out / "manifest.json").write_text(json.dumps({"schema": "faithful-live-v1",
-        "git_rev": "346a3c6+bridge", "n_structures": 300,
+    manifest = {"schema": "faithful-live-v2", "n_structures": len(iids),
         "upstream_commit": FAITHFUL.upstream_commit, "n_iids": len(iids),
+        "structures": str(struct_dir), "bridge": bridge_config,
         "combine_top_n": FAITHFUL.combine_top_n, "related_top_n": FAITHFUL.related_top_n,
         "chunk_size": FAITHFUL.chunk_size,
-        "source": "本工作区冻结作者源码 + 本工作区 .env，不读 beta"},
-        ensure_ascii=False, indent=2), encoding="utf-8")
+        "source": "本工作区冻结作者源码 + 本工作区 .env，不读 beta"}
+    by_iid = {}
+    if rows_path.exists():
+        if not args.resume and not args.preflight_only:
+            raise SystemExit("输出目录已有逐题记录，请使用 --resume 或新目录")
+        if args.resume:
+            if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+                raise SystemExit("该批次与当前运行配置不一致，请使用新目录")
+            rows = (json.loads(line) for line in rows_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            by_iid, _, conflicts = index_attempts(rows)
+            if conflicts or set(by_iid) - set(iids):
+                raise SystemExit("逐题记录有冲突或未知题号，停止续跑")
+    done = {iid for iid, row in by_iid.items() if row.get("ok") is True}
+    out.mkdir(parents=True, exist_ok=True)
+    if args.preflight_only:
+        return 0 if run_preflight(out) else 1
+    if len(done) < len(iids) and not run_preflight(out):
+        return 1
+    (out / "bridge.json").write_text(json.dumps(bridge_config, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     import memguard
     memguard.watch()
     t0 = time.time(); n = 0
+    n_request_failed = consecutive_request_failed = 0
     stop_reason = None
-    with rows_path.open("a" if args.resume else "w", encoding="utf-8") as f:
+    with rows_path.open("a" if args.resume else "x", encoding="utf-8") as f:
         for idx, iid in enumerate(iids, 1):
             if iid in done: continue
             sp = struct_dir / (iid + ".json")
@@ -153,21 +201,32 @@ def main():
                        "error": str(exc), "api_calls": BRIDGE["_state"]["drain"]()}
             except Exception as e:
                 err = str(e)[:300]
-                cls = "request_failed" if ("429" in err or "重试上限" in err or "rate" in err.lower()) else "exec_failed"
+                rate_limited = (isinstance(e, RateLimitExhausted)
+                                or getattr(e, "status_code", getattr(e, "code", None)) == 429)
+                cls = "request_failed" if rate_limited else "exec_failed"
                 row = {"instance_id": iid, "ok": False, "class": cls, "error": err,
                        "api_calls": BRIDGE["_state"]["drain"]()}
             f.write(json.dumps(row, ensure_ascii=False) + chr(10)); f.flush()
+            by_iid[iid] = row
             n += 1
             del structure; gc.collect()
+            if row.get("class") == "request_failed":
+                n_request_failed += 1
+                consecutive_request_failed += 1
+            else:
+                consecutive_request_failed = 0
+            if stop_reason is None and request_failure_limit_reached(
+                    n, n_request_failed, consecutive_request_failed):
+                stop_reason = "quota_blocked"
             if stop_reason:
-                print(f"[live] {iid} {row['error']}", flush=True)
+                print(f"[live] {iid} {stop_reason}, request failures {n_request_failed}/{n}", flush=True)
                 break
             if idx % 10 == 0 or idx == len(iids):
                 print("[live] %d/%d rss=%.0fMB ok=%s elapsed=%.1fs" % (idx, len(iids), rss_mb(), row.get("ok"), time.time()-t0), flush=True)
-    rows = [json.loads(l) for l in rows_path.read_text(encoding="utf-8").splitlines()]
     (out / "live_summary.json").write_text(json.dumps({"n_written": n,
         "elapsed_s": round(time.time() - t0, 1),
-        "n_ok": sum(1 for r in rows if r.get("ok")),
+        "n_ok": sum(r.get("ok") is True for r in by_iid.values()),
+        "n_request_failed_this_invocation": n_request_failed,
         "stop_reason": stop_reason},
         ensure_ascii=False, indent=2), encoding="utf-8")
     if stop_reason:

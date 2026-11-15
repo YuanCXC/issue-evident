@@ -27,6 +27,8 @@ def main() -> int:
     g1 = read_json(args.gate1) if args.gate1 else None
     g2 = read_json(args.gate2) if args.gate2 else None
     g3 = read_json(args.gate3) if args.gate3 else None
+    if isinstance(g3, dict) and "G3" in g3:
+        g3 = g3["G3"]
 
     def status(obj, key=None):
         if obj is None:
@@ -35,6 +37,12 @@ def main() -> int:
             return "PASS" if obj[key] else "FAIL"
         if isinstance(obj, dict) and "PASS" in obj:
             return "PASS" if obj["PASS"] else "FAIL"
+        if isinstance(obj, dict):
+            reported = obj.get("status")
+            if reported in ("PASS", "FAIL", "NOT_RUN"):
+                return reported
+            if reported == "NOT_EVALUATED":
+                return "NOT_RUN"
         return "UNKNOWN"
 
     gates = {

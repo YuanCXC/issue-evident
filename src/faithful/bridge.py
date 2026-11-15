@@ -26,6 +26,10 @@ class RequestOutcomeUnknown(RuntimeError):
     """客户端未能确认服务端已结束该请求。"""
 
 
+class RateLimitExhausted(RuntimeError):
+    """服务端持续返回 HTTP 429。"""
+
+
 def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeout=60, *, ledger):
     import openai
 
@@ -51,7 +55,7 @@ def _request_chatgpt_engine(config, logger, base_url=None, max_retries=6, timeou
                 call["status"] = "rate_limited"
                 call["rate_limited"] = True
                 if attempt == max_retries:
-                    raise RuntimeError("LLM 请求超过重试上限（429 限流未恢复）") from exc
+                    raise RateLimitExhausted("LLM 请求超过重试上限（429 限流未恢复）") from exc
                 call["backoff_s"] = min(60, 10 * (2 ** (attempt - 1)))
             except (openai.APIConnectionError, openai.InternalServerError) as exc:
                 call["status"] = type(exc).__name__

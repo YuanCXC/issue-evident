@@ -14,6 +14,7 @@
 from __future__ import annotations
 import argparse
 import json
+import math
 from collections import Counter
 from pathlib import Path
 import sys
@@ -25,6 +26,7 @@ from src.config.faithful import FAITHFUL
 from src.evaluation import gold as G
 from src.evaluation import ranking as R
 from src.evaluation import report as RP
+from src.faithful.attempts import index_attempts
 
 G3_BASELINE = 0.3306
 G3_DELTA = 0.01
@@ -107,11 +109,59 @@ def lines_of(p):
     return p.read_text(encoding="utf-8").splitlines()
 
 
+def baseline_hits_at_10(rows, gold):
+    """核对冻结 P1 的题号、S1 真值和 Recall@10 锚点，返回可评价题的 Hit。"""
+    seen = set()
+    flags = {}
+    total_hits = 0
+    for row in rows:
+        iid = row["iid"]
+        if iid in seen or iid not in gold:
+            raise ValueError(f"旧 P1 包含重复或未知题号 {iid}")
+        seen.add(iid)
+        targets = set(gold[iid].targets)
+        if {tuple(t) for t in row["gold_targets"]} != targets:
+            raise ValueError(f"旧 P1 的 S1 真值不一致 {iid}")
+        if not targets:
+            continue
+        at_10 = row["ranked"]["per_k"]["10"]
+        hits = at_10["hits"]
+        hit = at_10["hit"]
+        if type(hits) is not int or not 0 <= hits <= min(len(targets), 10) or hit != int(hits > 0):
+            raise ValueError(f"旧 P1 的 Hit@10 与命中数不一致 {iid}")
+        flags[iid] = int(hit)
+        total_hits += hits
+    if seen != set(gold):
+        raise ValueError(f"旧 P1 缺少 {len(set(gold) - seen)} 道题")
+    if round(total_hits / FAITHFUL.micro_denominator, 4) != G3_BASELINE:
+        raise ValueError(f"旧 P1 的 Micro Recall@10 与冻结锚点不一致，命中数为 {total_hits}")
+    return flags
+
+
+def evaluate_g3(records, base_hits, micro_recall):
+    candidate_hits = {r["iid"]: r["per_k"]["10"]["hit"] for r in records if r["m"] > 0}
+    if set(candidate_hits) != set(base_hits) or len(base_hits) != FAITHFUL.macro_denominator:
+        raise ValueError("G3 配对题号或有效题数量与冻结名单不一致")
+    paired_iids = sorted(base_hits)
+    mc = RP.mcnemar([candidate_hits[iid] for iid in paired_iids],
+                    [base_hits[iid] for iid in paired_iids])
+    discordant = mc["a_only"] + mc["b_only"]
+    # 单侧右尾用原始计数，避免从四舍五入的双侧 p 值反推。
+    p_one = sum(math.comb(discordant, i) for i in range(mc["a_only"], discordant + 1))
+    p_one /= 2 ** discordant
+    threshold = G3_BASELINE + G3_DELTA
+    passed = micro_recall >= threshold and p_one < 0.05
+    return {"status": "PASS" if passed else "FAIL", "main_metric": micro_recall,
+            "threshold": threshold, "baseline": G3_BASELINE, "paired_n": len(paired_iids),
+            "mcnemar": mc, "p_one_sided": p_one, "baseline_hits_available": len(base_hits)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--loc", required=True)
     ap.add_argument("--outdir", required=True)
-    ap.add_argument("--baseline", default="runs/locator/20261114T1530-p1-int2/metrics-final/per_task.jsonl",
+    ap.add_argument("--baseline", type=Path,
+                    default=ROOT / "runs/locator/20261114T1530-p1-int2/metrics-final/per_task.jsonl",
                     help="旧 P1 逐题命中，用于 G3 配对 McNemar")
     args = ap.parse_args()
     out = Path(args.outdir); out.mkdir(parents=True, exist_ok=True)
@@ -119,16 +169,11 @@ def main() -> int:
     lite = json.loads(PATHS.lite_ids_json.read_text(encoding="utf-8"))
     expected = list(lite["instance_ids"])
     expected_set = set(expected)
-    if len(expected) != 300 or len(expected_set) != 300:
+    if len(expected) != FAITHFUL.file_denominator or len(expected_set) != len(expected):
         raise SystemExit("Lite 300 题号不齐全或不唯一")
 
     raw = [json.loads(l) for l in lines_of(args.loc) if l.strip()]
-    by_iid = {}
-    dup_iids = []
-    for r in raw:
-        iid = r.get("instance_id")
-        if iid in by_iid: dup_iids.append(iid)
-        by_iid[iid] = r
+    by_iid, retried_iids, dup_iids = index_attempts(raw)
     unknown_iids = sorted(set(by_iid) - expected_set)
 
     # 失败分类：请求失败 / 执行失败 / 未完成 / 成功
@@ -138,7 +183,7 @@ def main() -> int:
         r = by_iid.get(iid)
         if r is None:
             classes[iid] = "missing"; n_missing += 1
-        elif not r.get("ok"):
+        elif r.get("ok") is not True:
             err = str(r.get("error", ""))
             if (r.get("class") == "request_failed"
                     or "429" in err or "重试上限" in err or "rate" in err.lower()):
@@ -147,10 +192,17 @@ def main() -> int:
                 classes[iid] = "exec_failed"; n_exec_fail += 1
         else:
             classes[iid] = "ok"; n_ok += 1
-    complete = (n_ok == 300 and n_request_fail == 0 and n_exec_fail == 0
-                and n_missing == 0 and not dup_iids and not unknown_iids)
+    complete = n_ok == len(expected) and not dup_iids and not unknown_iids
 
     gold = G.load_gold(iids=expected)
+    denominators = {"micro_recall": FAITHFUL.micro_denominator,
+                    "macro_and_map": FAITHFUL.macro_denominator,
+                    "function_all_hit": FAITHFUL.macro_denominator,
+                    "file_level": FAITHFUL.file_denominator}
+    if (set(gold) != expected_set
+            or sum(g.m for g in gold.values()) != denominators["micro_recall"]
+            or sum(g.m > 0 for g in gold.values()) != denominators["macro_and_map"]):
+        raise SystemExit("S1 真值的题号或分母与冻结口径不一致")
     per_task, total_counts = [], Counter()
     records = []
     file_rows = []
@@ -177,8 +229,8 @@ def main() -> int:
             pt["file_metrics"] = fm
         per_task.append(pt)
 
-    # 全量对齐后的主指标（Micro 372 / Macro、All-hit 294 / 文件 300 只在 complete 时成立）
-    summary = RP.aggregate_ranked(records, gold_total=FAITHFUL.micro_denominator) if records else None
+    # 只有完整批次才会自然得到冻结的全量分母。
+    summary = RP.aggregate_ranked(records, ks=FAITHFUL.ks) if records else None
     pk10 = (summary["per_k"].get(10) or summary["per_k"].get("10") or {}) if summary else {}
     k10 = pk10.get("micro_recall")
     # 63 道多函数题的 All-hit@10
@@ -191,49 +243,23 @@ def main() -> int:
     # G3 配对 McNemar（仅 complete 时执行）
     g3 = {"status": "NOT_EVALUATED", "reason": "批次未到 300 题全 ok=True，按协议 §8 禁止提前评分"}
     if complete:
-        bp = Path(args.baseline)
-        base_hits = {}
-        if bp.exists():
-            for l in bp.read_text(encoding="utf-8").splitlines():
-                d = json.loads(l)
-                hits = d.get("hits") or {}
-                h10 = hits.get("10") if isinstance(hits, dict) else None
-                if h10 is None:
-                    h10 = d.get("hit_at_10") or d.get("hit10")
-                if h10 is not None:
-                    base_hits[d["iid"]] = int(h10 > 0) if isinstance(h10, (int, float)) else int(bool(h10))
-        else:
-            base_hits = {}
-        a_flags, b_flags, paired = [], [], 0
-        for iid in expected:
-            if iid not in base_hits: continue
-            rec = next((x for x in records if x["iid"] == iid), None)
-            if rec is None: continue
-            pk = rec["per_k"].get("10") or {}
-            a_flags.append(int((pk.get("hit") or 0) > 0))
-            b_flags.append(base_hits[iid])
-            paired += 1
-        mc = RP.mcnemar(a_flags, b_flags) if paired else None
-        p_one = None
-        if mc and mc["p_two_sided"] is not None:
-            p_one = mc["p_two_sided"] / 2 if mc["a_only"] > mc["b_only"] else 1.0 - mc["p_two_sided"] / 2
-        thresh = G3_BASELINE + G3_DELTA
-        g3 = {"status": "PASS" if (k10 is not None and k10 >= thresh and p_one is not None and p_one < 0.05) else "FAIL",
-              "main_metric": k10, "threshold": thresh, "baseline": G3_BASELINE,
-              "paired_n": paired, "mcnemar": mc, "p_one_sided": p_one,
-              "baseline_hits_available": len(base_hits)}
+        try:
+            base_hits = baseline_hits_at_10(
+                (json.loads(l) for l in lines_of(args.baseline) if l.strip()), gold)
+            g3 = evaluate_g3(records, base_hits, k10)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            g3 = {"status": "NOT_EVALUATED", "reason": f"旧 P1 配对校验失败：{exc}"}
 
     metrics = {
         "formal": complete,
-        "note": "正式判定" if complete else "过程快照 / 非正式，不得用于 G3（协议 §8）",
-        "cohort": {"expected": 300, "unique": len(expected_set),
+        "note": "全量定位评分" if complete else "过程快照 / 非正式，不得用于 G3（协议 §8）",
+        "cohort": {"expected": len(expected), "unique": len(expected_set),
                    "n_rows_raw": len(raw), "dup_iids": dup_iids, "unknown_iids": unknown_iids,
+                   "retried_iids": retried_iids,
                    "n_ok": n_ok, "n_request_failed": n_request_fail,
                    "n_exec_failed": n_exec_fail, "n_missing": n_missing},
-        "denominators": {"micro_recall": FAITHFUL.micro_denominator,
-                         "macro_and_map": FAITHFUL.macro_denominator,
-                         "function_all_hit": FAITHFUL.macro_denominator,
-                         "file_level": FAITHFUL.file_denominator},
+        "denominators": summary["denominators"] if summary else dict.fromkeys(denominators, 0),
+        "expected_denominators": denominators,
         "gold_split_lite300": {"m_gt0": 294, "m_eq1": 231, "m_gt1": 63},
         "loc_projection_counts": dict(total_counts),
         "n_scored_rows": len(records),
@@ -251,7 +277,7 @@ def main() -> int:
         for t in per_task:
             f.write(json.dumps(t, ensure_ascii=False) + chr(10))
     (out / "metrics.txt").write_text(
-        ("G3 正式判定" if complete else "S5 过程快照 / 非正式") + chr(10) +
+        ("S5 全量定位评分" if complete else "S5 过程快照 / 非正式") + chr(10) +
         json.dumps(metrics, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
     print(json.dumps({"formal": complete, "n_ok": n_ok,
                       "n_request_failed": n_request_fail, "n_missing": n_missing,
