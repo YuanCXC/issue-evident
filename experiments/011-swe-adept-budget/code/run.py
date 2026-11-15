@@ -31,7 +31,7 @@ from src.config.paths import PATHS
 from src.evaluation.gold import load_gold
 from src.evaluation.ranking import evaluate_ranked
 from src.evaluation.report import aggregate_ranked
-from src.faithful.bridge import RateLimitExhausted, RequestOutcomeUnknown
+from src.faithful.bridge import RequestOutcomeUnknown
 
 
 RUNS = ROOT / "baselines/swe-adept/runs"
@@ -100,7 +100,7 @@ def summarize(path, manifest, done):
         rows = [done[(iid, budget)] for iid in paired]
         ranked = [evaluate_ranked(row["functions"], gold[row["instance_id"]].targets,
                                   ks=KS, iid=row["instance_id"]) for row in rows]
-        counts = [len(row["calls"]) for row in rows]
+        counts = [sum(call["status"] == "ok" for call in row["calls"]) for row in rows]
         files = {}
         for k in KS:
             ranks = [next((i for i, file in enumerate(row["files"][:k], 1)
@@ -113,6 +113,8 @@ def summarize(path, manifest, done):
                         "scored": len(rows), "finished": sum(row["outcome"] == "ok" for row in rows),
                         "functions": aggregate_ranked(ranked, ks=KS), "files": files,
                         "total_requests": sum(counts), "mean_requests": statistics.mean(counts) if counts else None,
+                        "total_http_attempts": sum(len(row["calls"]) for row in rows),
+                        "http_429": sum(call["status"] == "rate_limited" for row in rows for call in row["calls"]),
                         "mean_wall_s": statistics.mean(row["wall_s"] for row in rows) if rows else None}
     p1_rows = {row["iid"]: row for row in entries(P1) if row["iid"] in paired}
     p1 = None
@@ -146,7 +148,7 @@ def localize(author, transport, prompts, tools, connection, issue, snapshot, pat
         pred_files, pred_functions, unresolved = project_locations(connection, snapshot, files, locations)
         result.update(outcome="ok" if pred_files else "empty_output", locations=locations,
                       files=pred_files, functions=pred_functions, unmapped=unresolved)
-    except (ContextBudgetExceeded, RateLimitExhausted, RequestOutcomeUnknown, openai.APIStatusError) as exc:
+    except (ContextBudgetExceeded, RequestOutcomeUnknown, openai.APIStatusError) as exc:
         result.update(outcome=type(exc).__name__, http_status=getattr(exc, "status_code", None),
                       provider_code=getattr(exc, "code", None))
     finally:
@@ -181,6 +183,7 @@ def main():
                 "max_output": MAX_OUTPUT, "max_search_output": MAX_SEARCH_OUTPUT,
                 "interval_s": args.interval, "seed": SEED,
                 "tokens_per_window": args.tokens_per_window,
+                "budget_unit": "successful_model_responses", "retry_http_429": True,
                 "prepare_only": args.prepare_only}
     if args.resume:
         if json.loads((out / "manifest.json").read_text(encoding="utf-8")) != manifest:
@@ -202,7 +205,6 @@ def main():
     author, build_code_tree = load_upstream(transport)
     prompts = author.load_agent_config(UPSTREAM / "code_location_agent_config.yaml")
     tools = author.load_tool_definitions(UPSTREAM / "tools/tool_definitions.yaml")
-    consecutive_limits = 0
     with closing(sqlite3.connect(PATHS.db, uri=True)) as connection:
         for index, iid in enumerate(iids):
             arm_order = args.budgets if index % 2 == 0 else list(reversed(args.budgets))
@@ -233,11 +235,6 @@ def main():
                     if row["outcome"] in ("RequestOutcomeUnknown", "BadRequestError", "AuthenticationError",
                                           "PermissionDeniedError", "NotFoundError"):
                         return 1
-                    consecutive_limits = consecutive_limits + 1 if row["outcome"] == "RateLimitExhausted" else 0
-                    if consecutive_limits >= 3:
-                        return 1
-                    if consecutive_limits:
-                        transport.next_request = max(transport.next_request, time.monotonic() + 65)
             gc.collect()
     return 0
 

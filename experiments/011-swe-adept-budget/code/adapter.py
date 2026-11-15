@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import sys
@@ -13,7 +16,7 @@ from urllib.parse import urlsplit
 import tiktoken
 
 from src.config.paths import PATHS
-from src.faithful.bridge import _request_chatgpt_engine, load_env
+from src.faithful.bridge import RateLimitExhausted, _request_chatgpt_engine, load_env
 
 
 MODEL = "Qwen/Qwen3-8B"
@@ -24,6 +27,22 @@ MAX_OUTPUT = 896
 MAX_SEARCH_OUTPUT = 384
 MAX_INPUT = 6750
 PACE_WINDOW = 65.0
+
+
+def retry_delay(retry_after, fallback):
+    if not retry_after:
+        return fallback
+    try:
+        seconds = float(retry_after)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(retry_after)
+        except ValueError:
+            return fallback
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+    return max(fallback, seconds) if math.isfinite(seconds) else fallback
 
 
 def relative_path(raw):
@@ -125,6 +144,7 @@ class SiliconFlow:
 
     def begin(self, budget, ledger, record_call):
         self.budget = budget
+        self.accepted = 0
         self.ledger = ledger
         self.record_call = record_call
 
@@ -145,8 +165,7 @@ class SiliconFlow:
         if model != MODEL:
             raise ValueError("Unexpected generation model")
         phase = "search" if tool_choice == "auto" else "filter"
-        # Application and SDK each send only one HTTP attempt per decision.
-        if len(self.ledger) >= self.budget:
+        if self.accepted >= self.budget:
             raise RequestBudgetExceeded
         messages = [self.clean_message(message) for message in messages]
         if phase == "filter":
@@ -160,9 +179,22 @@ class SiliconFlow:
             payload.update(tools=tools, tool_choice="auto")
         estimate = len(self.encoding.encode_ordinary(json.dumps(payload, ensure_ascii=False))) + 128
         reserved = round(estimate * self.estimation_ratio) + max_output
+        fallback = PACE_WINDOW
+        while True:
+            try:
+                response = self.send(payload, phase, clipped, estimate, reserved, fallback)
+            except RateLimitExhausted:
+                # HTTP 429 confirms that this decision was rejected before generation.
+                fallback = min(300, fallback * 2)
+            else:
+                self.accepted += 1
+                return response
+
+    def send(self, payload, phase, clipped, estimate, reserved, fallback):
         wait_started = time.monotonic()
         self.pace(reserved)
         wait_s = round(time.monotonic() - wait_started, 3)
+        sent_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         calls = []
         try:
             response = _request_chatgpt_engine(
@@ -173,6 +205,17 @@ class SiliconFlow:
             calls[-1].update(finish_reason=choice.finish_reason,
                              tools=[call.function.name for call in choice.message.tool_calls or []])
             return response
+        except RateLimitExhausted as exc:
+            headers = exc.__cause__.response.headers
+            retry_after = headers.get("Retry-After")
+            scope = calls[-1]["limit_scope"]
+            delay = retry_delay(retry_after, fallback if scope not in ("TPD", "RPD") else 900.0)
+            calls[-1].update(retry_after=retry_after, backoff_s=delay,
+                             request_id=headers.get("x-request-id") or headers.get("x-trace-id"))
+            self.next_request = max(self.next_request, time.monotonic() + delay)
+            print(f"  HTTP 429 {scope or 'unspecified'} {phase} decision={self.accepted + 1} "
+                  f"retry_in_s={delay:.0f}", flush=True)
+            raise
         finally:
             for call in calls:
                 if call["status"] == "ok":
@@ -181,7 +224,8 @@ class SiliconFlow:
                     self.estimation_ratio = max(self.estimation_ratio, 1.05 * prompt / estimate)
                 elif call.get("limit_scope") == "TPM":
                     self.tokens_per_window = max(8000, round(0.8 * self.tokens_per_window))
-                event = {**call, "phase": phase, "context_clipped": clipped, "pacing_s": wait_s,
+                event = {**call, "phase": phase, "decision": self.accepted + 1,
+                         "sent_at_utc": sent_at, "context_clipped": clipped, "pacing_s": wait_s,
                          "estimated_prompt_tokens": estimate, "tokens_per_window": self.tokens_per_window}
                 self.ledger.append(event)
                 self.record_call(event)
