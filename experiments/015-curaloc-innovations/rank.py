@@ -33,6 +33,7 @@ EARLIER = [PATHS.runs / '013-curaloc-evidence/20261116T100133-siliconflow-paired
 COMPARISONS = {
     'covered': 'bm25', 'feedback': 'covered', 'binding_admit': 'static_admit',
     'focused_skeleton': 'bm25', 'static_skeleton': 'bm25', 'covered_binding': 'covered_static',
+    'skeleton': 'bm25', 'plan_expansion': 'bm25',
 }
 
 
@@ -43,7 +44,7 @@ def confirm_ledger(path):
         raise ServiceBlocked(f'Unconfirmed request in {path.name}')
 
 
-def existing_ranks(baseline, requests, iids):
+def existing_ranks(baseline, requests, iids, earlier):
     known = {}
     for iid in iids:
         event = requests[iid, 'rank']
@@ -52,7 +53,7 @@ def existing_ranks(baseline, requests, iids):
             'usage': {key: event[key] for key in ('prompt_tokens', 'completion_tokens')},
             'reply_from': paired.SOURCE,
         }
-    for path in EARLIER:
+    for path in earlier:
         for row in rows(path / 'arms.jsonl'):
             if row['iid'] in iids:
                 known.setdefault((row['iid'], row['prompt_sha256']), {**row, 'reply_from': path.name})
@@ -129,6 +130,14 @@ def run(args):
     context = original['context_estimate']
     frozen = {'iids': iids, 'arms': arms, 'context': context, 'model': MODEL, 'source': paired.SOURCE,
               'offline_run': args.offline, 'model_tools': 0}
+    earlier = EARLIER
+    build_prompts = replay.variants
+    if args.packing_expansion:
+        from packing import plan_variants
+
+        frozen['source_variant'] = 'packing_expansion'
+        earlier = [*earlier, out.with_name('20261116-live-paired24')]
+        build_prompts = plan_variants
     if manifest.exists():
         if frozen != json.loads(manifest.read_text(encoding='utf-8')):
             raise ValueError('Live manifest differs from the proposed cohort or arms')
@@ -142,9 +151,9 @@ def run(args):
         cached = {row['iid']: row for row in map(json.loads, stream) if row['iid'] in issues}
     if any(cached[iid]['snapshot_id'] != snapshots[iid] for iid in iids):
         raise ValueError('Mismatched BM25 cache')
-    for path in (RUNS / paired.SOURCE, *EARLIER, out):
+    for path in (RUNS / paired.SOURCE, *earlier, out):
         confirm_ledger(path)
-    known = existing_ranks(baseline, requests, iids)
+    known = existing_ranks(baseline, requests, iids, earlier)
     partial = defaultdict(dict)
     for row in rows(out / 'arms.jsonl'):
         partial[row['iid']][row['arm']] = row
@@ -173,7 +182,7 @@ def run(args):
                 issue = issues[iid]
                 repo = Repository(connection, snapshots[iid], issue['repo'], issue['base_commit'])
                 try:
-                    prompts = replay.variants(repo, issue['problem_statement'], cached[iid], baseline[iid], requests, transport)[0]
+                    prompts = build_prompts(repo, issue['problem_statement'], cached[iid], baseline[iid], requests, transport)[0]
                     rank_case(iid, repo, prompts, arms, offline[iid], known, partial[iid], transport, out)
                 except RetryIssue as exc:
                     append(out / 'pending.jsonl', {'iid': iid, 'error': str(exc)})
@@ -200,11 +209,15 @@ if __name__ == '__main__':
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--offline', default='20261116-offline-lite300')
     parser.add_argument('--count', type=int, default=24)
-    parser.add_argument('--arms', required=True, nargs='+', choices=replay.ARMS)
+    parser.add_argument('--arms', required=True, nargs='+', choices=(*replay.ARMS, 'skeleton', 'plan_expansion'))
     parser.add_argument('--preflight', action='store_true')
+    parser.add_argument('--packing-expansion', action='store_true')
     args = parser.parse_args()
     if any(Path(name).name != name or name in ('.', '..') for name in (args.run_id, args.offline)):
         parser.error('Expected directory names for runs')
     if not 1 <= args.count <= 48:
         parser.error('Expected a task count between 1 and 48')
+    valid_arms = {'original', 'bm25', 'skeleton', 'plan_expansion'} if args.packing_expansion else set(replay.ARMS)
+    if not set(args.arms) <= valid_arms:
+        parser.error('Expected arms available in the selected source experiment')
     run(args)

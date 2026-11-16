@@ -13,8 +13,12 @@
 |---|---|---|
 | ⑦ 可恢复候选准入 | 排名 4–10 的原文件中未准入的函数。固定补位上限为两块，比较 BM25、已读窗口里的唯一可解析调用、显式关键字与被调函数形参核对。证据补位后沿用同一 BM25 回填顺序。 | 补入真实函数，完整源码可见题数，触发次数 |
 | ⑪ 需求覆盖分配 | 从历史检查计划的因果假设和 Issue 标题推导多个词项集合。比较 BM25 补两块、合并需求相关性补两块、优先填补原始已读窗口的覆盖缺口。 | 相同附加块数下的源代码覆盖与 token |
+| ⑫ 边际信息收益 | 在相同候选、相同词项权重下，从按 Issue 总相关性排序切换为优先补入原已读源码缺失的词项。每题最多两块。 | 同块数的源码覆盖 |
 | ⑯ 问题条件化骨架 | 固定 BM25 补两块后的符号与顺序。保留签名，比较函数体前缀、通用 AST 结构排序、结合 Issue 词项和行为类型的 AST 排序。目标是每个函数 12 行，长签名单独完整保留。 | 旧侧编辑锚点保留率、实际 token、最终排序 |
+| ⑰ 渐进源码展开 | 所有候选先保留通用骨架。使用约为完整源码 80% 的估算 token，再按原检查顺序或展开后新增 Issue 词项数恢复完整窗口。 | 锚点保留、实际 token 与排序 |
+| ⑱ 同预算证据选择 | 固定第一个源码块和约 80% 的输入预算，比较按原序截取与按单位 token 新增 Issue 词项选完整块。 | 相同预算下可见的真实函数数 |
 | ㉑ 需求状态反馈 | 先用和 ⑪ 相同规则选第一块。加入其词项覆盖后重算第二块，固定规则和资源。 | 第二块实际变化题数，覆盖变化 |
+| ㉕ 证据充分性停止 | 沿用 ⑫ 的边际收益选择。在新增词项权重低于可匹配权重的 5% 时停止补位，对照固定补一块和固定补两块。 | 丢失的源码覆盖、节省的块数和 token |
 | ⑦ ＋ ⑪ | 两块名额中各分配一块给需求覆盖和候选准入，比较静态补位与有源码证据的补位。 | 组合覆盖与成本 |
 
 编辑锚点为参考补丁中删除或替换的旧行，纯新增 hunk 使用邻接旧行。统计限于可与 S1 函数对应且在完整对照的主源码窗口内可见的唯一行。历史因果假设和词项覆盖是需求状态的代理。选择器可以程序化访问源码做词项匹配。`source_coverage` 计入提示的函数身份，骨架是否保留实际编辑内容由锚点单列。
@@ -41,6 +45,8 @@ python experiments/015-curaloc-innovations/recover.py --run-id 20261116-referenc
 python -W ignore::SyntaxWarning experiments/015-curaloc-innovations/run.py --run-id 20261116-offline-lite300
 python -W ignore::SyntaxWarning experiments/015-curaloc-innovations/run.py --run-id 20261116-offline-paired24 --limit 24
 python experiments/015-curaloc-innovations/rank.py --run-id 20261116-live-paired24 --offline 20261116-offline-paired24 --count 24 --arms covered static_skeleton focused_skeleton --preflight
+python -W ignore::SyntaxWarning experiments/015-curaloc-innovations/packing.py --run-id 20261116-packing-paired24
+python experiments/015-curaloc-innovations/rank.py --run-id 20261116-live-expansion-paired24 --offline 20261116-packing-paired24 --count 24 --arms skeleton plan_expansion --packing-expansion --preflight
 ```
 
 真实排序命令完成预检后可省去 `--preflight`。确认同一端点的前序批次已结束才启动。
