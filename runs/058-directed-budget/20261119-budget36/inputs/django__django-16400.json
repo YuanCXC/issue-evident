@@ -1,0 +1,3495 @@
+{
+  "online": {
+    "issue": "migrate management command does not respect database parameter when adding Permissions.\nDescription\n\t \n\t\t(last modified by Vasanth)\n\t \nWhen invoking migrate with a database parameter, the migration runs successfully. However, there seems to be a DB read request that runs after the migration. This call does not respect the db param and invokes the db router .\nWhen naming the db as a parameter, all DB calls in the context of the migrate command are expected to use the database specified.\nI came across this as I am currently using a thread-local variable to get the active DB with a custom DB router for a multi-tenant service .\nMinimal example \nSetup the custom middleware and custom DB Router as show below. Then run any DB migration. We see that \"read {}\" is being printed before the exception message.\nIdeally none of this code must be called as the DB was specified during management command.\nfrom threading import local\nfrom django.conf import settings\nlocal_state = local()\nclass InvalidTenantException(Exception):\n\tpass\nclass TenantSubdomainMiddleware:\n\tdef __init__(self, get_response):\n\t\tself.get_response = get_response\n\tdef __call__(self, request):\n\t\t## Get Subdomain\n\t\thost = request.get_host().split(\":\")[0]\n\t\tlocal_state.subdomain = (\n\t\t\t# We assume single level of subdomain : app.service.com \n\t\t\t# HOST_IP : used to for local dev. \n\t\t\thost if host in settings.HOST_IP else host.split(\".\")[0]\n\t\t)\n\t\tresponse = self.get_response(request)\n\t\treturn response\nclass TenantDatabaseRouter:\n\tdef _default_db(self):\n\t\tsubdomain = getattr(local_state, \"subdomain\", None)\n\t\tif subdomain is not None and subdomain in settings.TENANT_MAP:\n\t\t\tdb_name = settings.TENANT_MAP[local_state.subdomain]\n\t\t\treturn db_name\n\t\telse:\n\t\t\traise InvalidTenantException()\n\tdef db_for_read(self, model, **hints):\n\t\tprint(\"read\", hints)\n\t\treturn self._default_db()\n\tdef db_for_write(self, model, **hints):\n\t\tprint(\"write\", hints)\n\t\treturn self._default_db()\n\tdef allow_relation(self, obj1, obj2, **hints):\n\t\treturn None\n\tdef allow_migrate(self, db, app_label, model_name=None, **hints):\n\t\treturn None\n## settings.py\nMIDDLEWARE = [\n\t\"utils.tenant_db_router.TenantSubdomainMiddleware\",\n\t\"django.middleware.security.SecurityMiddleware\",\n\t...\n]\nTENANT_MAP = {\"localhost\":\"default\", \"tenant_1\":\"default\"}\nDATABASE_ROUTERS = [\"utils.tenant_db_router.TenantDatabaseRouter\"]\n",
+    "seeds": [
+      "django/core/management/commands/migrate.py",
+      "django/db/migrations/state.py",
+      "django/conf/global_settings.py",
+      "django/db/utils.py",
+      "django/http/response.py",
+      "django/http/request.py",
+      "django/db/migrations/operations/base.py",
+      "django/core/management/base.py",
+      "django/contrib/admin/options.py",
+      "django/db/models/sql/query.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/core/management/commands/migrate.py",
+        "symbols": [
+          "Command.migration_progress_callback",
+          "Command.sync_apps.model_installed",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "source": "216:                     self.stdout.write(f\"    {app}.{name}\")\n217:                 self.stdout.write(\n218:                     self.style.NOTICE(\n219:                         \"  Re-run 'manage.py migrate' if they are not marked as \"\n220:                         \"applied, and remove 'replaces' attributes in their \"\n221:                         \"Migration classes.\"\n222:                     )\n371:         with post_migrate_apps.bulk_update():\n372:             model_keys = []\n373:             for model_state in post_migrate_apps.real_models:\n374:                 model_key = model_state.app_label, model_state.name_lower\n375:                 model_keys.append(model_key)\n376:                 post_migrate_apps.unregister_model(*model_key)\n377:         post_migrate_apps.render_multiple("
+      },
+      {
+        "path": "django/db/migrations/state.py",
+        "symbols": [
+          "_get_app_label_and_model_name",
+          "ModelState.get_constraint_by_name",
+          "ModelState.get_index_by_name",
+          "ModelState.__init__"
+        ],
+        "source": "116:         return self._relations\n117: \n118:     def add_model(self, model_state):\n119:         model_key = model_state.app_label, model_state.name_lower\n120:         self.models[model_key] = model_state\n121:         if self._relations is not None:\n122:             self.resolve_model_relations(model_key)\n163:                 changed_field.remote_field.through = new_remote_model\n164:             if changed_field:\n165:                 model_state.fields[name] = changed_field\n166:                 to_reload.add((model_state.app_label, model_state.name_lower))\n167:         if self._relations is not None:\n168:             old_name_key = app_label, old_name_lower\n169:             new_name_key = app_label, new_name_lower"
+      },
+      {
+        "path": "django/conf/global_settings.py",
+        "symbols": [
+          "DATABASE_ROUTERS",
+          "DEFAULT_EXCEPTION_REPORTER",
+          "DEFAULT_EXCEPTION_REPORTER_FILTER",
+          "USE_X_FORWARDED_HOST"
+        ],
+        "source": "200: EMAIL_BACKEND = \"django.core.mail.backends.smtp.EmailBackend\"\n201: \n202: # Host for sending email.\n203: EMAIL_HOST = \"localhost\"\n204: \n205: # Port for sending email.\n206: EMAIL_PORT = 25\n307: FILE_UPLOAD_MAX_MEMORY_SIZE = 2621440  # i.e. 2.5 MB\n308: \n309: # Maximum size in bytes of request data (excluding file uploads) that will be\n310: # read before a SuspiciousOperation (RequestDataTooBig) is raised.\n311: DATA_UPLOAD_MAX_MEMORY_SIZE = 2621440  # i.e. 2.5 MB\n312: \n313: # Maximum number of GET/POST parameters that will be read before a"
+      },
+      {
+        "path": "django/db/utils.py",
+        "symbols": [
+          "ConnectionRouter.allow_migrate_model",
+          "ConnectionRouter.allow_migrate",
+          "ConnectionRouter.allow_relation",
+          "ConnectionRouter.__init__"
+        ],
+        "source": "237:     db_for_read = _router_func(\"db_for_read\")\n238:     db_for_write = _router_func(\"db_for_write\")\n239: \n240:     def allow_relation(self, obj1, obj2, **hints):\n241:         for router in self.routers:\n242:             try:\n243:                 method = router.allow_relation\n250:                     return allow\n251:         return obj1._state.db == obj2._state.db\n252: \n253:     def allow_migrate(self, db, app_label, **hints):\n254:         for router in self.routers:\n255:             try:\n256:                 method = router.allow_migrate"
+      },
+      {
+        "path": "django/http/response.py",
+        "symbols": [
+          "HttpResponseNotModified.__init__",
+          "FileResponse.__init__",
+          "HttpResponse.__init__",
+          "HttpResponse.write"
+        ],
+        "source": "659:     status_code = 301\n660: \n661: \n662: class HttpResponseNotModified(HttpResponse):\n663:     status_code = 304\n664: \n665:     def __init__(self, *args, **kwargs):\n720:     An HTTP response class that consumes data to be serialized to JSON.\n721: \n722:     :param data: Data to be dumped into json. By default only ``dict`` objects\n723:       are allowed to be passed due to a security flaw before ECMAScript 5. See\n724:       the ``safe`` parameter for more information.\n725:     :param encoder: Should be a json encoder class. Defaults to\n726:       ``django.core.serializers.json.DjangoJSONEncoder``."
+      },
+      {
+        "path": "django/http/request.py",
+        "symbols": [
+          "HttpRequest._get_raw_host",
+          "HttpRequest.get_host",
+          "HttpRequest.__init__",
+          "HttpRequest._current_scheme_host"
+        ],
+        "source": "144:         \"\"\"Return the HTTP host using the environment or request headers.\"\"\"\n145:         host = self._get_raw_host()\n146: \n147:         # Allow variants of localhost if ALLOWED_HOSTS is empty and DEBUG=True.\n148:         allowed_hosts = settings.ALLOWED_HOSTS\n149:         if settings.DEBUG and not allowed_hosts:\n150:             allowed_hosts = [\".localhost\", \"127.0.0.1\", \"[::1]\"]\n735:     Check that the host looks valid and matches a host or host pattern in the\n736:     given list of ``allowed_hosts``. Any pattern beginning with a period\n737:     matches a domain and all its subdomains (e.g. ``.example.com`` matches\n738:     ``example.com`` and any subdomain), ``*`` matches anything, and anything\n739:     else must match exactly.\n740: \n741:     Note: This function assumes that the given host is lowercased and has"
+      },
+      {
+        "path": "django/db/migrations/operations/base.py",
+        "symbols": [
+          "Operation.allow_migrate_model",
+          "Operation.migration_name_fragment",
+          "Operation.database_backwards",
+          "Operation.database_forwards"
+        ],
+        "source": "88:     @property\n89:     def migration_name_fragment(self):\n90:         \"\"\"\n91:         A filename part suitable for automatically naming a migration\n92:         containing this operation, or None if not applicable.\n93:         \"\"\"\n94:         return None\n118:         \"\"\"\n119:         Return whether or not a model may be migrated.\n120: \n121:         This is a thin wrapper around router.allow_migrate_model() that\n122:         preemptively rejects any proxy, swapped out, or unmanaged model.\n123:         \"\"\"\n124:         if not model._meta.can_migrate(connection_alias):"
+      },
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "AppCommand",
+          "AppCommand.add_arguments",
+          "AppCommand.handle",
+          "AppCommand.handle_app_config"
+        ],
+        "source": "212:     Several attributes affect behavior at various steps along the way:\n213: \n214:     ``help``\n215:         A short description of the command, which will be printed in\n216:         help messages.\n217: \n218:     ``output_transaction``\n583:                 )\n584:             )\n585:             self.stdout.write(\n586:                 self.style.NOTICE(\"Run 'python manage.py migrate' to apply them.\")\n587:             )\n588: \n589:     def handle(self, *args, **options):"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "ModelAdmin._get_action_description",
+          "ModelAdmin._get_obj_does_not_exist_redirect",
+          "BaseModelAdmin.__init__",
+          "BaseModelAdmin.get_autocomplete_fields"
+        ],
+        "source": "1742: \n1743:     @csrf_protect_m\n1744:     def changeform_view(self, request, object_id=None, form_url=\"\", extra_context=None):\n1745:         with transaction.atomic(using=router.db_for_write(self.model)):\n1746:             return self._changeform_view(request, object_id, form_url, extra_context)\n1747: \n1748:     def _changeform_view(self, request, object_id, form_url, extra_context):\n2011:             )\n2012:             if formset.is_valid():\n2013:                 changecount = 0\n2014:                 with transaction.atomic(using=router.db_for_write(self.model)):\n2015:                     for form in formset.forms:\n2016:                         if form.has_changed():\n2017:                             obj = self.save_form(request, form, change=True)"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "JoinPromoter.__init__",
+          "Query.__init__",
+          "Query._get_col",
+          "Query._get_defer_select_mask"
+        ],
+        "source": "581:         \"\"\"\n582:         Merge the 'rhs' query into the current one (with any 'rhs' effects\n583:         being applied *after* (that is, \"to the right of\") anything in the\n584:         current query. 'rhs' is not modified during a call to this function.\n585: \n586:         The 'connector' parameter describes how to connect filters from the\n587:         'rhs' query.\n918:         Change the alias prefix to the next letter in the alphabet in a way\n919:         that the other query's aliases and this query's aliases will not\n920:         conflict. Even tables that previously had no alias will get an alias\n921:         after this call. To prevent changing aliases use the exclude parameter.\n922:         \"\"\"\n923: \n924:         def prefix_gen():"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation._get_test_db_name",
+          "BaseDatabaseCreation.get_test_db_clone_settings",
+          "BaseDatabaseCreation.serialize_db_to_string.get_objects",
+          "BaseDatabaseCreation.__init__"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "133:                         ) and router.allow_migrate_model(self.connection.alias, model):"
+      },
+      {
+        "path": "django/middleware/csrf.py",
+        "symbols": [
+          "CsrfViewMiddleware._bad_token_message",
+          "CsrfViewMiddleware._get_secret",
+          "CsrfViewMiddleware.process_request",
+          "CsrfViewMiddleware.process_response"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "485:             # by custom middleware but before those subsequent calls."
+      },
+      {
+        "path": "django/core/management/commands/makemigrations.py",
+        "symbols": [
+          "Command.write_to_last_migration_files",
+          "Command.write_migration_files",
+          "Command.get_relative_path",
+          "Command"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "143:             connections if settings.DATABASE_ROUTERS else [DEFAULT_DB_ALIAS]"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "Options._get_default_pk_class",
+          "DEFAULT_NAMES",
+          "EMPTY_RELATION_TREE",
+          "Options.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "353:         # ideally, we'd just ask for field.related_model. However, related_model"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._check_model_name_db_lookup_clashes",
+          "Model._get_field_value_map",
+          "ModelStateFieldsCacheDescriptor.__get__",
+          "Model.__init__"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "1939:             if not router.allow_migrate_model(db, cls):"
+      },
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "call_command.get_actions",
+          "ManagementUtility.__init__",
+          "ManagementUtility.fetch_command",
+          "call_command"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "94:         call_command('migrate')"
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.allow_thread_sharing",
+          "BaseDatabaseWrapper.init_connection_state",
+          "BaseDatabaseWrapper.__init__",
+          "BaseDatabaseWrapper.check_settings"
+        ],
+        "distance": 1,
+        "via": "django/db/utils.py",
+        "line": "108:         self._thread_sharing_lock = threading.Lock()"
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "RawQuerySet.resolve_model_init_order",
+          "BaseIterable.__init__",
+          "EmptyQuerySet.__init__",
+          "MAX_GET_RESULTS"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1774:         return self._db or router.db_for_read(self.model, **self._hints)"
+      },
+      {
+        "path": "django/core/management/commands/loaddata.py",
+        "symbols": [
+          "Command.get_fixture_name_and_dirs",
+          "Command.get_targets",
+          "Command.load_label",
+          "Command.parse_name"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "205:         if router.allow_migrate_model(self.using, obj.object.__class__):"
+      },
+      {
+        "path": "django/db/migrations/questioner.py",
+        "symbols": [
+          "InteractiveMigrationQuestioner.__init__",
+          "InteractiveMigrationQuestioner._ask_default",
+          "InteractiveMigrationQuestioner.ask_rename_model",
+          "InteractiveMigrationQuestioner.ask_unique_callable_default_addition"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "237:             % (old_model_state.app_label, old_model_state.name, new_model_state.name),"
+      },
+      {
+        "path": "django/core/management/commands/runserver.py",
+        "symbols": [
+          "Command.get_handler",
+          "Command.inner_run",
+          "Command.run",
+          "Command"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "71:             # way to reach WSGIRequestHandler. This seems an acceptable"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "GenericIPAddressField.get_db_prep_value",
+          "AutoFieldMixin.get_db_prep_value",
+          "BinaryField.get_db_prep_value",
+          "BinaryField.get_default"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "1153:             if not router.allow_migrate_model(db, self.model):"
+      },
+      {
+        "path": "django/utils/translation/trans_real.py",
+        "symbols": [
+          "DjangoTranslation.__init__",
+          "DjangoTranslation._add_local_translations",
+          "DjangoTranslation._init_translation_catalog",
+          "get_language_from_request"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "23: # The active translations are stored by threadid to make them thread local."
+      },
+      {
+        "path": "django/db/backends/postgresql/base.py",
+        "symbols": [
+          "DatabaseWrapper.init_connection_state",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_database_version",
+          "DatabaseWrapper.get_new_connection"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "213:             settings_dict.get(\"OPTIONS\", {}).pop(\"service\", None)"
+      },
+      {
+        "path": "django/db/migrations/operations/special.py",
+        "symbols": [
+          "SeparateDatabaseAndState.__init__",
+          "RunPython.__init__",
+          "RunPython.database_backwards",
+          "RunPython.database_forwards"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/operations/base.py",
+        "line": "103:         if router.allow_migrate("
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "Template.get_exception_info",
+          "Variable.__init__",
+          "VariableDoesNotExist.__init__",
+          "VariableNode.__init__"
+        ],
+        "distance": 2,
+        "via": "django/utils/text.py",
+        "line": "873:         detail and shouldn't be called by external code. Use Variable.resolve()"
+      },
+      {
+        "path": "django/contrib/auth/management/__init__.py",
+        "symbols": [
+          "_get_all_permissions",
+          "_get_builtin_permissions",
+          "get_default_username",
+          "create_permissions"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "68:     if not router.allow_migrate_model(using, Permission):"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "ForwardManyToOneDescriptor.__get__",
+          "ForwardManyToOneDescriptor.__init__",
+          "ForwardManyToOneDescriptor.get_object",
+          "ForwardManyToOneDescriptor.get_prefetch_queryset"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1312:                     if not router.allow_relation(obj, self.instance):"
+      },
+      {
+        "path": "django/core/management/commands/squashmigrations.py",
+        "symbols": [
+          "Command.find_migration",
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "258:             return loader.get_migration_by_prefix(app_label, name)"
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper.init_connection_state",
+          "DatabaseWrapper.__init__",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_database_version"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "406:     from being converted into a string when used to instantiate an OracleParam."
+      },
+      {
+        "path": "django/conf/__init__.py",
+        "symbols": [
+          "LazySettings.USE_L10N",
+          "LazySettings._USE_L10N_INTERNAL",
+          "LazySettings.__getattr__",
+          "LazySettings._setup"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "5: variable, and then from django.conf.global_settings; see the global_settings.py"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_default_columns",
+          "SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model",
+          "SQLCompiler.__init__",
+          "SQLCompiler._setup_joins"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "368:                 # This came in through an extra(order_by=...) addition. Pass it"
+      },
+      {
+        "path": "django/views/debug.py",
+        "symbols": [
+          "SafeExceptionReporterFilter.get_safe_request_meta",
+          "SafeExceptionReporterFilter.get_safe_settings",
+          "get_default_exception_reporter_filter",
+          "ExceptionReporter.__init__"
+        ],
+        "distance": 2,
+        "via": "django/utils/module_loading.py",
+        "line": "441:         Return context_lines before and after lineno from file."
+      },
+      {
+        "path": "django/db/migrations/operations/models.py",
+        "symbols": [
+          "AlterModelManagers.migration_name_fragment",
+          "AlterModelOptions.migration_name_fragment",
+          "AlterModelTable.migration_name_fragment",
+          "AlterOrderWithRespectTo.migration_name_fragment"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "496:         state.alter_model_options(app_label, self.name_lower, {\"db_table\": self.table})"
+      },
+      {
+        "path": "django/core/management/commands/showmigrations.py",
+        "symbols": [
+          "Command._validate_app_names",
+          "Command.show_list",
+          "Command.show_plan",
+          "Command.show_plan.print_deps"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "98:             self.stdout.write(app_name, self.style.MIGRATE_LABEL)"
+      },
+      {
+        "path": "django/db/migrations/autodetector.py",
+        "symbols": [
+          "MigrationAutodetector._generate_through_model_map",
+          "MigrationAutodetector.__init__",
+          "MigrationAutodetector._get_altered_foo_together_operations",
+          "MigrationAutodetector._get_dependencies_for_foreign_key"
+        ],
+        "distance": 1,
+        "via": "django/core/management/commands/migrate.py",
+        "line": "714:                         (app_label, model_name, order_with_respect_to, True),"
+      },
+      {
+        "path": "django/contrib/auth/backends.py",
+        "symbols": [
+          "ModelBackend._get_group_permissions",
+          "ModelBackend._get_permissions",
+          "ModelBackend._get_user_permissions",
+          "ModelBackend.get_all_permissions"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "117:         Return True if user_obj has any permissions in the given app_label."
+      },
+      {
+        "path": "django/contrib/sites/management.py",
+        "symbols": [
+          "create_default_site"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "24:     if not router.allow_migrate_model(using, Site):"
+      },
+      {
+        "path": "django/db/migrations/loader.py",
+        "symbols": [
+          "MigrationLoader.__init__",
+          "MigrationLoader.get_migration",
+          "MigrationLoader.get_migration_by_prefix",
+          "MigrationLoader.project_state"
+        ],
+        "distance": 1,
+        "via": "django/core/management/commands/migrate.py",
+        "line": "67:         if app_label in settings.MIGRATION_MODULES:"
+      },
+      {
+        "path": "django/core/management/templates.py",
+        "symbols": [
+          "TemplateCommand.validate_name",
+          "TemplateCommand",
+          "TemplateCommand.add_arguments",
+          "TemplateCommand.apply_umask"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "30:     :param style: A color style object (see django.core.management.color)."
+      },
+      {
+        "path": "django/utils/autoreload.py",
+        "symbols": [
+          "raise_last_exception",
+          "BaseReloader.__init__",
+          "BaseReloader.run",
+          "BaseReloader.run_loop"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "128:         # During debugging (with PyDev) the 'typing.io' and 'typing.re' objects"
+      },
+      {
+        "path": "django/core/management/commands/flush.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "6: from django.core.management.sql import emit_post_migrate_signal, sql_flush"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.init_connection_state",
+          "DatabaseWrapper.display_name",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_database_version"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "234:                     \"Invalid transaction isolation level '%s' specified.\\n\""
+      },
+      {
+        "path": "django/db/migrations/executor.py",
+        "symbols": [
+          "MigrationExecutor.__init__",
+          "MigrationExecutor._create_project_state",
+          "MigrationExecutor._migrate_all_backwards",
+          "MigrationExecutor._migrate_all_forwards"
+        ],
+        "distance": 1,
+        "via": "django/core/management/commands/migrate.py",
+        "line": "358:                 model = apps.get_model(migration.app_label, operation.name)"
+      },
+      {
+        "path": "django/core/handlers/base.py",
+        "symbols": [
+          "BaseHandler._get_response",
+          "BaseHandler._get_response_async",
+          "BaseHandler.get_response",
+          "BaseHandler.get_response_async"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "30:         Must be called after the environment is fixed (see __call__ in subclasses)."
+      },
+      {
+        "path": "django/core/management/commands/dumpdata.py",
+        "symbols": [
+          "Command.handle.get_objects",
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "210:                 if not model._meta.proxy and router.allow_migrate_model(using, model):"
+      },
+      {
+        "path": "django/middleware/cache.py",
+        "symbols": [
+          "CacheMiddleware.__init__",
+          "FetchFromCacheMiddleware.__init__",
+          "FetchFromCacheMiddleware.process_request",
+          "UpdateCacheMiddleware.__init__"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "15: ``FetchFromCacheMiddleware`` needs to run last during the request phase, which"
+      },
+      {
+        "path": "django/apps/config.py",
+        "symbols": [
+          "AppConfig.get_model",
+          "AppConfig.__init__",
+          "AppConfig._is_default_auto_field_overridden",
+          "AppConfig.default_auto_field"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "55:         # None to prevent accidental access before import_models() runs."
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.get_db_converters",
+          "ForeignKey.get_db_prep_save",
+          "ForeignKey.get_db_prep_value",
+          "ForeignKey.get_default"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "903:     Provide a many-to-one relation by adding a column to the local model"
+      },
+      {
+        "path": "django/views/static.py",
+        "symbols": [
+          "DEFAULT_DIRECTORY_INDEX_TEMPLATE",
+          "was_modified_since",
+          "directory_index",
+          "serve"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "50:     response.headers[\"Last-Modified\"] = http_date(statobj.st_mtime)"
+      },
+      {
+        "path": "django/contrib/gis/utils/layermapping.py",
+        "symbols": [
+          "InvalidDecimal",
+          "InvalidInteger",
+          "InvalidString",
+          "LayerMapError"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "122:         self.using = using if using is not None else router.db_for_write(model)"
+      },
+      {
+        "path": "django/core/management/commands/optimizemigration.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "50:             migration = loader.get_migration_by_prefix(app_label, migration_name)"
+      },
+      {
+        "path": "django/db/migrations/migration.py",
+        "symbols": [
+          "Migration.__init__",
+          "Migration.mutate_state",
+          "Migration.suggest_name",
+          "Migration"
+        ],
+        "distance": 2,
+        "via": "django/db/migrations/autodetector.py",
+        "line": "20:      - run_before: A list of tuples of (app_path, migration_name)"
+      },
+      {
+        "path": "django/utils/cache.py",
+        "symbols": [
+          "get_conditional_response",
+          "_if_modified_since_passes",
+          "_not_modified",
+          "get_cache_key"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "163: def get_conditional_response(request, etag=None, last_modified=None, response=None):"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseModelFormSet.get_date_error_message",
+          "BaseModelFormSet.get_unique_error_message",
+          "BaseInlineFormSet.get_default_prefix",
+          "BaseInlineFormSet.get_unique_error_message"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "391:             # adding these values to the model after form validation."
+      },
+      {
+        "path": "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle",
+          "NoFastDeleteCollector"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "40:         if not router.allow_migrate_model(db, ContentType):"
+      },
+      {
+        "path": "django/contrib/auth/admin.py",
+        "symbols": [
+          "UserAdmin.get_fieldsets",
+          "UserAdmin.get_form",
+          "UserAdmin.get_urls",
+          "UserAdmin.response_add"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "118:         with transaction.atomic(using=router.db_for_write(self.model)):"
+      },
+      {
+        "path": "django/apps/registry.py",
+        "symbols": [
+          "Apps.get_swappable_settings_name",
+          "Apps.get_app_config",
+          "Apps.get_app_configs",
+          "Apps.get_containing_app_config"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "206:             app_label, model_name = app_label.split(\".\")"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "GenericForeignKey.get_cache_name",
+          "GenericRelation.__init__",
+          "GenericRelation._get_path_info_with_parent",
+          "GenericRelation.get_content_type"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "670:                     if obj._state.adding or obj._state.db != db:"
+      },
+      {
+        "path": "django/contrib/auth/management/commands/createsuperuser.py",
+        "symbols": [
+          "Command._get_input_message",
+          "Command.__init__",
+          "Command.get_input_data",
+          "Command"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "237:                 self.stdout.write(\"Superuser created successfully.\")"
+      },
+      {
+        "path": "django/contrib/syndication/views.py",
+        "symbols": [
+          "Feed.get_context_data",
+          "Feed.__call__",
+          "Feed._get_dynamic_attr",
+          "Feed.get_feed"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "45:             response.headers[\"Last-Modified\"] = http_date("
+      },
+      {
+        "path": "django/views/i18n.py",
+        "symbols": [
+          "JavaScriptCatalog.get_context_data",
+          "JSONCatalog.render_to_response",
+          "JavaScriptCatalog.get",
+          "JavaScriptCatalog.get_catalog"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "47:         lang_code = request.POST.get(LANGUAGE_QUERY_PARAMETER)"
+      },
+      {
+        "path": "django/contrib/postgres/operations.py",
+        "symbols": [
+          "AddConstraintNotValid.migration_name_fragment",
+          "CreateCollation.migration_name_fragment",
+          "CreateExtension.migration_name_fragment",
+          "RemoveCollation.migration_name_fragment"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/operations/base.py",
+        "line": "44:         if not router.allow_migrate(schema_editor.connection.alias, app_label):"
+      },
+      {
+        "path": "django/contrib/auth/checks.py",
+        "symbols": [
+          "check_models_permissions",
+          "check_user_model"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "15:         app_label, model_name = settings.AUTH_USER_MODEL.split(\".\")"
+      },
+      {
+        "path": "django/db/models/query_utils.py",
+        "symbols": [
+          "FilteredRelation.__init__",
+          "DeferredAttribute.__get__",
+          "DeferredAttribute.__init__",
+          "FilteredRelation"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "399:     def __init__(self, relation_name, *, condition=Q()):"
+      },
+      {
+        "path": "django/db/backends/sqlite3/base.py",
+        "symbols": [
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_database_version",
+          "DatabaseWrapper.get_new_connection",
+          "DatabaseWrapper.is_in_memory_db"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "160:         # higher level by the `BaseDatabaseWrapper.allow_thread_sharing`"
+      },
+      {
+        "path": "django/core/servers/basehttp.py",
+        "symbols": [
+          "ThreadedWSGIServer.process_request_thread",
+          "WSGIRequestHandler.get_environ",
+          "WSGIRequestHandler.log_message",
+          "ServerHandler.__init__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "230: def run(addr, port, wsgi_handler, ipv6=False, threading=False, server_cls=WSGIServer):"
+      },
+      {
+        "path": "django/contrib/contenttypes/management/__init__.py",
+        "symbols": [
+          "RenameContentType.__init__",
+          "get_contenttypes_and_models",
+          "RenameContentType",
+          "RenameContentType._rename"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "62:         if not router.allow_migrate_model(using, ContentType):"
+      },
+      {
+        "path": "django/views/generic/detail.py",
+        "symbols": [
+          "SingleObjectMixin.get_context_object_name",
+          "SingleObjectMixin.get_context_data",
+          "SingleObjectTemplateResponseMixin.get_template_names",
+          "SingleObjectMixin.get_object"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "125:         * ``<app_label>/<model_name><template_name_suffix>.html``"
+      },
+      {
+        "path": "django/db/transaction.py",
+        "symbols": [
+          "Atomic.__init__",
+          "TransactionManagementError",
+          "get_autocommit",
+          "get_connection"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "166:     Since database connections are thread-local, this is thread-safe."
+      },
+      {
+        "path": "django/db/backends/base/introspection.py",
+        "symbols": [
+          "BaseDatabaseIntrospection.get_table_description",
+          "BaseDatabaseIntrospection.__init__",
+          "BaseDatabaseIntrospection.django_table_names",
+          "BaseDatabaseIntrospection.get_constraints"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "87:             for model in router.get_migratable_models(app_config, self.connection.alias)"
+      },
+      {
+        "path": "django/core/serializers/__init__.py",
+        "symbols": [
+          "BadSerializer.__call__",
+          "BadSerializer.__init__",
+          "get_deserializer",
+          "get_public_serializer_formats"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "174:     If allow_cycles is True, return the best-effort ordering that will respect"
+      },
+      {
+        "path": "django/core/handlers/asgi.py",
+        "symbols": [
+          "ASGIRequest.GET",
+          "ASGIRequest.__init__",
+          "ASGIRequest._get_files",
+          "ASGIRequest._get_post"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "164:         Handles the ASGI request. Called via the __call__ method."
+      },
+      {
+        "path": "django/contrib/admin/utils.py",
+        "symbols": [
+          "get_model_from_relation",
+          "FieldIsAForeignKeyColumnName",
+          "NestedObjects.__init__",
+          "NotRelationField"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "119:         using = router.db_for_write(obj._meta.model)"
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "id": 1,
+      "path": "django/core/management/commands/makemigrations.py",
+      "origins": [
+        2,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imported_by",
+          "line": 21,
+          "statement": "from django.db.migrations.state import ProjectState",
+          "name": "django.db.migrations.state"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.core.management.base import BaseCommand, CommandError, no_translations",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.write_to_last_migration_files",
+        "Command.write_migration_files",
+        "Command.get_relative_path",
+        "Command"
+      ],
+      "source_sha256": "a6d18bef00fa4a411418d6445d7e74f74ce685f92fb1e15a65ce9496868839f2",
+      "cost": 14
+    },
+    {
+      "id": 2,
+      "path": "django/db/models/options.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 15,
+          "statement": "from django.db.models.options import DEFAULT_NAMES, normalize_together",
+          "name": "django.db.models.options"
+        }
+      ],
+      "symbols": [
+        "Options._get_default_pk_class",
+        "DEFAULT_NAMES",
+        "EMPTY_RELATION_TREE",
+        "Options.__init__"
+      ],
+      "source_sha256": "b2ac714a538b9847ef0a4f4bc1686a2be96d38f934e46d40d70abe37a4ee4f09",
+      "cost": 14
+    },
+    {
+      "id": 3,
+      "path": "django/core/management/commands/loaddata.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 14,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.get_fixture_name_and_dirs",
+        "Command.get_targets",
+        "Command.load_label",
+        "Command.parse_name"
+      ],
+      "source_sha256": "166581cc4f2bee0b0861e87354b0e44e2e39b8c204119259a9d0c1042fad6132",
+      "cost": 14
+    },
+    {
+      "id": 4,
+      "path": "django/db/backends/base/base.py",
+      "origins": [
+        4
+      ],
+      "relations": [
+        {
+          "seed": 4,
+          "direction": "imported_by",
+          "line": 25,
+          "statement": "from django.db.utils import DatabaseErrorWrapper",
+          "name": "django.db.utils"
+        }
+      ],
+      "symbols": [
+        "BaseDatabaseWrapper.allow_thread_sharing",
+        "BaseDatabaseWrapper.init_connection_state",
+        "BaseDatabaseWrapper.__init__",
+        "BaseDatabaseWrapper.check_settings"
+      ],
+      "source_sha256": "06ac06f9ac2476597bb5869fa728b734676c42846bdee83bb6da84a9aaa4e44e",
+      "cost": 14
+    },
+    {
+      "id": 5,
+      "path": "django/db/migrations/questioner.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 7,
+          "statement": "from django.core.management.base import OutputWrapper",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "InteractiveMigrationQuestioner.__init__",
+        "InteractiveMigrationQuestioner._ask_default",
+        "InteractiveMigrationQuestioner.ask_rename_model",
+        "InteractiveMigrationQuestioner.ask_unique_callable_default_addition"
+      ],
+      "source_sha256": "4279220915aac082fc850e12b7999950f8520c5d7965c9a70f5c68409ce9389c",
+      "cost": 14
+    },
+    {
+      "id": 6,
+      "path": "django/core/management/__init__.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 19,
+          "statement": "from django.core.management.base import (",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "call_command.get_actions",
+        "ManagementUtility.__init__",
+        "ManagementUtility.fetch_command",
+        "call_command"
+      ],
+      "source_sha256": "01780684ddef58de9326b6fe1b9c3ce8f8f60d840bb667d8f33647a779526106",
+      "cost": 14
+    },
+    {
+      "id": 7,
+      "path": "django/db/models/fields/__init__.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 32,
+          "statement": "from django.db.models.fields import Field",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "GenericIPAddressField.get_db_prep_value",
+        "AutoFieldMixin.get_db_prep_value",
+        "BinaryField.get_db_prep_value",
+        "BinaryField.get_default"
+      ],
+      "source_sha256": "9e4272691a3dec87b4a2e2e178bf2c159f899f74141fb61df6aa46d20cbc0508",
+      "cost": 14
+    },
+    {
+      "id": 8,
+      "path": "django/contrib/auth/admin.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.contrib.admin.options import IS_POPUP_VAR",
+          "name": "django.contrib.admin.options"
+        }
+      ],
+      "symbols": [
+        "UserAdmin.get_fieldsets",
+        "UserAdmin.get_form",
+        "UserAdmin.get_urls",
+        "UserAdmin.response_add"
+      ],
+      "source_sha256": "4213dae2a08ec87012cdbcacef3602ac2593146b853d6a55db3a9f2d753eac28",
+      "cost": 14
+    },
+    {
+      "id": 9,
+      "path": "django/core/management/commands/runserver.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 9,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.get_handler",
+        "Command.inner_run",
+        "Command.run",
+        "Command"
+      ],
+      "source_sha256": "3911c7792abdced26aa89f199ef12cb7033edce64ffb9dcd9715d498e768358b",
+      "cost": 14
+    },
+    {
+      "id": 10,
+      "path": "django/core/management/templates.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 13,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "TemplateCommand.validate_name",
+        "TemplateCommand",
+        "TemplateCommand.add_arguments",
+        "TemplateCommand.apply_umask"
+      ],
+      "source_sha256": "defefb9b0fb6eb3b71143cb1171daff652bb96f02ae5c1018cae98ac3b99d295",
+      "cost": 14
+    },
+    {
+      "id": 11,
+      "path": "django/db/migrations/operations/special.py",
+      "origins": [
+        7
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from .base import Operation",
+          "name": "django.db.migrations.operations.base"
+        }
+      ],
+      "symbols": [
+        "SeparateDatabaseAndState.__init__",
+        "RunPython.__init__",
+        "RunPython.database_backwards",
+        "RunPython.database_forwards"
+      ],
+      "source_sha256": "14797d31cb723cf4a9958871a9e32db417946c2e80a525944b91151c106576d0",
+      "cost": 14
+    },
+    {
+      "id": 12,
+      "path": "django/core/management/commands/squashmigrations.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 6,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.find_migration",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "9e4adc6bb90be834bd1cc4f89963792cb310c37bc7e890e7ff987da1f7f6e44c",
+      "cost": 14
+    },
+    {
+      "id": 13,
+      "path": "django/db/migrations/executor.py",
+      "origins": [
+        1,
+        2,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.db.migrations.executor import MigrationExecutor",
+          "name": "django.db.migrations.executor"
+        },
+        {
+          "seed": 2,
+          "direction": "imported_by",
+          "line": 7,
+          "statement": "from .state import ProjectState",
+          "name": "django.db.migrations.state"
+        },
+        {
+          "seed": 8,
+          "direction": "imports",
+          "line": 561,
+          "statement": "        from django.db.migrations.executor import MigrationExecutor",
+          "name": "django.db.migrations.executor"
+        }
+      ],
+      "symbols": [
+        "MigrationExecutor.__init__",
+        "MigrationExecutor._create_project_state",
+        "MigrationExecutor._migrate_all_backwards",
+        "MigrationExecutor._migrate_all_forwards"
+      ],
+      "source_sha256": "ce52c6b79151c285215ced6447ecb38a0c2724e0c9875acecaca5a25fed4f0a1",
+      "cost": 14
+    },
+    {
+      "id": 14,
+      "path": "django/core/management/commands/dumpdata.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 7,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.handle.get_objects",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "09b73e6cea70b89b0b3a7e0a13c020043db1588e8314281ae0cf9c7b229798f9",
+      "cost": 14
+    },
+    {
+      "id": 15,
+      "path": "django/core/management/commands/showmigrations.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command._validate_app_names",
+        "Command.show_list",
+        "Command.show_plan",
+        "Command.show_plan.print_deps"
+      ],
+      "source_sha256": "983958d3c078c185d54ec39f55e3d921bb1d4dcdebc0edcf9bf5d1e010da79b0",
+      "cost": 14
+    },
+    {
+      "id": 16,
+      "path": "django/db/models/sql/compiler.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imported_by",
+          "line": 22,
+          "statement": "from django.db.models.sql.query import Query, get_order_dir",
+          "name": "django.db.models.sql.query"
+        }
+      ],
+      "symbols": [
+        "SQLCompiler.get_default_columns",
+        "SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model",
+        "SQLCompiler.__init__",
+        "SQLCompiler._setup_joins"
+      ],
+      "source_sha256": "cb1a1bf6a49416a3136b89ab529a06ce964434f4e9df7ec2cc47c01743bc3c55",
+      "cost": 14
+    },
+    {
+      "id": 17,
+      "path": "django/core/management/commands/flush.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "59d18c08e42d0b70067d8e6718e7a6999b6663d57d6feda1647f60d754f3d1d5",
+      "cost": 14
+    },
+    {
+      "id": 18,
+      "path": "django/db/transaction.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 39,
+          "statement": "from django.db import models, router, transaction",
+          "name": "django.db.transaction"
+        }
+      ],
+      "symbols": [
+        "Atomic.__init__",
+        "TransactionManagementError",
+        "get_autocommit",
+        "get_connection"
+      ],
+      "source_sha256": "60b5e03bfd93dbec65e8fac1f63e5e4541929c054cc45f2ece70608a576e179d",
+      "cost": 14
+    },
+    {
+      "id": 19,
+      "path": "django/conf/__init__.py",
+      "origins": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.conf import settings",
+          "name": "django.conf"
+        },
+        {
+          "seed": 3,
+          "direction": "imported_by",
+          "line": 17,
+          "statement": "from django.conf import global_settings",
+          "name": "django.conf.global_settings"
+        },
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 4,
+          "statement": "from django.conf import settings",
+          "name": "django.conf"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 16,
+          "statement": "from django.conf import settings",
+          "name": "django.conf"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 7,
+          "statement": "from django.conf import settings",
+          "name": "django.conf"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 8,
+          "statement": "from django.conf import settings",
+          "name": "django.conf"
+        }
+      ],
+      "symbols": [
+        "LazySettings.USE_L10N",
+        "LazySettings._USE_L10N_INTERNAL",
+        "LazySettings.__getattr__",
+        "LazySettings._setup"
+      ],
+      "source_sha256": "a53d2e278e6cd015625383f244c818044773aef9c1046bc8c9ef3cccb5c33f62",
+      "cost": 14
+    },
+    {
+      "id": 20,
+      "path": "django/contrib/admin/utils.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 19,
+          "statement": "from django.contrib.admin.utils import (",
+          "name": "django.contrib.admin.utils"
+        }
+      ],
+      "symbols": [
+        "get_model_from_relation",
+        "FieldIsAForeignKeyColumnName",
+        "NestedObjects.__init__",
+        "NotRelationField"
+      ],
+      "source_sha256": "d39c6b7eedd4af010819a5aae1d62b2f6ecae65d1523aa2d0fcb5d61f16485ff",
+      "cost": 14
+    },
+    {
+      "id": 21,
+      "path": "django/db/migrations/autodetector.py",
+      "origins": [
+        1
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.db.migrations.autodetector import MigrationAutodetector",
+          "name": "django.db.migrations.autodetector"
+        }
+      ],
+      "symbols": [
+        "MigrationAutodetector._generate_through_model_map",
+        "MigrationAutodetector.__init__",
+        "MigrationAutodetector._get_altered_foo_together_operations",
+        "MigrationAutodetector._get_dependencies_for_foreign_key"
+      ],
+      "source_sha256": "3c22262798853c47524740fe7fbec71090921c73e5880a11c082a95a1a616e81",
+      "cost": 14
+    },
+    {
+      "id": 22,
+      "path": "django/db/migrations/operations/models.py",
+      "origins": [
+        2,
+        7
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.migrations.state import ModelState",
+          "name": "django.db.migrations.state"
+        },
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.db.migrations.operations.base import Operation",
+          "name": "django.db.migrations.operations.base"
+        }
+      ],
+      "symbols": [
+        "AlterModelManagers.migration_name_fragment",
+        "AlterModelOptions.migration_name_fragment",
+        "AlterModelTable.migration_name_fragment",
+        "AlterOrderWithRespectTo.migration_name_fragment"
+      ],
+      "source_sha256": "0d56346198aaa2c2077919dedc7eb1ea73338adc2f7a9121c6cbc2a36199a3c2",
+      "cost": 14
+    },
+    {
+      "id": 23,
+      "path": "django/db/models/fields/related.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 14,
+          "statement": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+          "name": "django.db.models.fields.related"
+        }
+      ],
+      "symbols": [
+        "ForeignKey.get_db_converters",
+        "ForeignKey.get_db_prep_save",
+        "ForeignKey.get_db_prep_value",
+        "ForeignKey.get_default"
+      ],
+      "source_sha256": "c472268c4fbcca47b96c392dc315ca915e2811910f6d1cd990e1a19a250bfa0b",
+      "cost": 14
+    },
+    {
+      "id": 24,
+      "path": "django/apps/registry.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 7,
+          "statement": "from django.apps.registry import Apps",
+          "name": "django.apps.registry"
+        }
+      ],
+      "symbols": [
+        "Apps.get_swappable_settings_name",
+        "Apps.get_app_config",
+        "Apps.get_app_configs",
+        "Apps.get_containing_app_config"
+      ],
+      "source_sha256": "fc93d8f4af3c4aee15f25a11fa5838b832806fd271a40415bda59b7a678c8a41",
+      "cost": 14
+    },
+    {
+      "id": 25,
+      "path": "django/contrib/auth/management/commands/createsuperuser.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 12,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command._get_input_message",
+        "Command.__init__",
+        "Command.get_input_data",
+        "Command"
+      ],
+      "source_sha256": "3bae590ea80d44f9b99aeafce12d5c2ee9c7c9afbc128f3d94ef2efa6b8e0dca",
+      "cost": 14
+    },
+    {
+      "id": 26,
+      "path": "django/core/management/commands/makemessages.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 13,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.settings_available",
+        "Command.write_po_file",
+        "BuildFile.__init__",
+        "Command"
+      ],
+      "source_sha256": "2c657f412e758036f664e3861d7b600cc6a85b436a37a7a557387f71eaa30186",
+      "cost": 14
+    },
+    {
+      "id": 27,
+      "path": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.__init__",
+        "Command.is_local_storage",
+        "Command.local",
+        "Command"
+      ],
+      "source_sha256": "aca9d1133ae2c9bc01b49e61fcb8afbb41fcf6a1cc8fd8c867ce8aa473b033e8",
+      "cost": 14
+    },
+    {
+      "id": 28,
+      "path": "django/forms/models.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 42,
+          "statement": "from django.forms.models import (",
+          "name": "django.forms.models"
+        }
+      ],
+      "symbols": [
+        "BaseModelFormSet.get_date_error_message",
+        "BaseModelFormSet.get_unique_error_message",
+        "BaseInlineFormSet.get_default_prefix",
+        "BaseInlineFormSet.get_unique_error_message"
+      ],
+      "source_sha256": "9cb8733bfc7dda32f17da6d256804833cd9bf24248646de5062cf5e084df51a1",
+      "cost": 14
+    },
+    {
+      "id": 29,
+      "path": "django/db/migrations/loader.py",
+      "origins": [
+        1
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.db.migrations.loader import AmbiguityError",
+          "name": "django.db.migrations.loader"
+        }
+      ],
+      "symbols": [
+        "MigrationLoader.__init__",
+        "MigrationLoader.get_migration",
+        "MigrationLoader.get_migration_by_prefix",
+        "MigrationLoader.project_state"
+      ],
+      "source_sha256": "5f412751f145ca85c5727d2045e6ccb0fafbf506d13ed1fc7376f6633573c005",
+      "cost": 14
+    },
+    {
+      "id": 30,
+      "path": "django/core/exceptions.py",
+      "origins": [
+        2,
+        4,
+        5,
+        6,
+        8,
+        9,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.core.exceptions import FieldDoesNotExist",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 5,
+          "statement": "from django.core.exceptions import ImproperlyConfigured",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 18,
+          "statement": "from django.core.exceptions import DisallowedRedirect",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.core.exceptions import (",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 8,
+          "direction": "imports",
+          "line": 13,
+          "statement": "from django.core.exceptions import ImproperlyConfigured",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 32,
+          "statement": "from django.core.exceptions import (",
+          "name": "django.core.exceptions"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 18,
+          "statement": "from django.core.exceptions import FieldDoesNotExist, FieldError",
+          "name": "django.core.exceptions"
+        }
+      ],
+      "symbols": [
+        "MiddlewareNotUsed",
+        "AppRegistryNotReady",
+        "BadRequest",
+        "DisallowedHost"
+      ],
+      "source_sha256": "ac597eae46904582bb6622a997c398af546432790b62e10cfb1dc16fb5732d29",
+      "cost": 14
+    },
+    {
+      "id": 31,
+      "path": "django/core/management/commands/optimizemigration.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 5,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "828617c28183c327f9be1bcd39cb9430cc880d6f61fbf8900da9227e934cc923",
+      "cost": 14
+    },
+    {
+      "id": 32,
+      "path": "django/contrib/admin/views/main.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 820,
+          "statement": "        from django.contrib.admin.views.main import ChangeList",
+          "name": "django.contrib.admin.views.main"
+        }
+      ],
+      "symbols": [
+        "ChangeList._get_default_ordering",
+        "ChangeList.__init__",
+        "ChangeList._get_deterministic_ordering",
+        "ChangeList.get_filters"
+      ],
+      "source_sha256": "09639d9b07a658c504e178c08a282df971d3a6342b239982be34e095ed818e35",
+      "cost": 14
+    },
+    {
+      "id": 33,
+      "path": "django/core/checks/model_checks.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 630,
+          "statement": "        from django.core.checks.model_checks import _check_lazy_references",
+          "name": "django.core.checks.model_checks"
+        }
+      ],
+      "symbols": [
+        "_check_lazy_references.app_model_error",
+        "_check_lazy_references.default_error",
+        "_check_lazy_references",
+        "_check_lazy_references.build_error"
+      ],
+      "source_sha256": "2d2aba7e6906358fced70f5d9e90dde2a17d0be15725fd58c870c305fb945f06",
+      "cost": 14
+    },
+    {
+      "id": 34,
+      "path": "django/contrib/postgres/operations.py",
+      "origins": [
+        7
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.db.migrations.operations.base import Operation",
+          "name": "django.db.migrations.operations.base"
+        }
+      ],
+      "symbols": [
+        "AddConstraintNotValid.migration_name_fragment",
+        "CreateCollation.migration_name_fragment",
+        "CreateExtension.migration_name_fragment",
+        "RemoveCollation.migration_name_fragment"
+      ],
+      "source_sha256": "924c9c3e606bbc9f6e50992413a4a972939a95cb392a2a82238953ab27af595e",
+      "cost": 14
+    },
+    {
+      "id": 35,
+      "path": "django/utils/timezone.py",
+      "origins": [
+        5
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 21,
+          "statement": "from django.utils import timezone",
+          "name": "django.utils.timezone"
+        }
+      ],
+      "symbols": [
+        "get_default_timezone_name",
+        "_get_timezone_name",
+        "get_current_timezone_name",
+        "get_default_timezone"
+      ],
+      "source_sha256": "06af60687bcccac1d4ab70d94c81f9732522bb3217182e1fc2d334599b87f235",
+      "cost": 14
+    },
+    {
+      "id": 36,
+      "path": "django/db/models/query_utils.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 35,
+          "statement": "from django.db.models.query_utils import (",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "FilteredRelation.__init__",
+        "DeferredAttribute.__get__",
+        "DeferredAttribute.__init__",
+        "FilteredRelation"
+      ],
+      "source_sha256": "d6a81361f06630c876db3cf8de78da73358e8ed487c35b41e05d9695219a9108",
+      "cost": 14
+    },
+    {
+      "id": 37,
+      "path": "django/core/management/commands/testserver.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.core.management.base import BaseCommand",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "1fd94f07e2feb50e1f5c3f3d488981e780bb0f17c5499d0259bef2188a833185",
+      "cost": 11
+    },
+    {
+      "id": 38,
+      "path": "django/core/management/commands/createcachetable.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.create_table",
+        "Command.handle"
+      ],
+      "source_sha256": "9774b05df9cb6f5446323cf970291e156c86508c6f5497a941092e429a50edc0",
+      "cost": 14
+    },
+    {
+      "id": 39,
+      "path": "django/http/multipartparser.py",
+      "origins": [
+        6
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 16,
+          "statement": "from django.http.multipartparser import MultiPartParser, MultiPartParserError",
+          "name": "django.http.multipartparser"
+        }
+      ],
+      "symbols": [
+        "MultiPartParser.__init__",
+        "MultiPartParser.sanitize_file_name",
+        "BoundaryIter.__init__",
+        "ChunkIter.__init__"
+      ],
+      "source_sha256": "b23068d6f81e201f8171c37f7ec66228f56c57ab2bcd3fbf18079aadbb9d2769",
+      "cost": 14
+    },
+    {
+      "id": 40,
+      "path": "django/contrib/admin/widgets.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.contrib.admin import helpers, widgets",
+          "name": "django.contrib.admin.widgets"
+        }
+      ],
+      "symbols": [
+        "AdminSplitDateTime.get_context",
+        "AdminSplitDateTime.__init__",
+        "AdminURLFieldWidget.get_context",
+        "FilteredSelectMultiple.get_context"
+      ],
+      "source_sha256": "9243d70818304429bafcf018f9245d47416e5afa79473c8b5bda102f7aee9d8f",
+      "cost": 14
+    },
+    {
+      "id": 41,
+      "path": "django/db/migrations/graph.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.migrations.state import ProjectState",
+          "name": "django.db.migrations.state"
+        }
+      ],
+      "symbols": [
+        "MigrationGraph.__init__",
+        "MigrationGraph.make_state",
+        "DummyNode.__init__",
+        "MigrationGraph"
+      ],
+      "source_sha256": "29699e30db6951bda25d17b32765366b8134854184099cc0b4f528b63ec044e8",
+      "cost": 14
+    },
+    {
+      "id": 42,
+      "path": "django/contrib/admin/checks.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.contrib.admin.checks import (",
+          "name": "django.contrib.admin.checks"
+        }
+      ],
+      "symbols": [
+        "InlineModelAdminChecks._check_relation",
+        "ModelAdminChecks._check_list_max_show_all",
+        "BaseModelAdminChecks",
+        "BaseModelAdminChecks._check_autocomplete_fields"
+      ],
+      "source_sha256": "7b1efd2c0c99cb30ffd55a082136ffa46e9fb6b95b450592485a6559d0bdb00e",
+      "cost": 14
+    },
+    {
+      "id": 43,
+      "path": "django/core/management/utils.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 12,
+          "statement": "from .base import CommandError, CommandParser",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "get_command_line_option",
+        "find_command",
+        "get_random_secret_key",
+        "parse_apps_and_model_labels"
+      ],
+      "source_sha256": "8097d865b04fb3c3998959786b2a97dc574940f97543c590e0137cf125758777",
+      "cost": 14
+    },
+    {
+      "id": 44,
+      "path": "django/utils/datastructures.py",
+      "origins": [
+        5,
+        6
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 22,
+          "statement": "from django.utils.datastructures import CaseInsensitiveMapping",
+          "name": "django.utils.datastructures"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from django.utils.datastructures import (",
+          "name": "django.utils.datastructures"
+        }
+      ],
+      "symbols": [
+        "MultiValueDict.__init__",
+        "MultiValueDict.get",
+        "CaseInsensitiveMapping.__init__",
+        "DictWrapper.__init__"
+      ],
+      "source_sha256": "0d6690400173e9a5b337029f61c694328b9402a5f241fc80b8d03266fbbd9f6d",
+      "cost": 14
+    },
+    {
+      "id": 45,
+      "path": "django/contrib/admin/filters.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 433,
+          "statement": "        from django.contrib.admin.filters import SimpleListFilter",
+          "name": "django.contrib.admin.filters"
+        }
+      ],
+      "symbols": [
+        "AllValuesFieldListFilter.__init__",
+        "AllValuesFieldListFilter.expected_parameters",
+        "BooleanFieldListFilter.__init__",
+        "BooleanFieldListFilter.expected_parameters"
+      ],
+      "source_sha256": "2c66377326d8e24dd41061ef90d2f5e4b6d4003ca830e1e18cae0ccf09e5aa21",
+      "cost": 14
+    },
+    {
+      "id": 46,
+      "path": "django/db/migrations/utils.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 12,
+          "statement": "from django.db.migrations.utils import field_is_referenced, get_references",
+          "name": "django.db.migrations.utils"
+        }
+      ],
+      "symbols": [
+        "get_migration_name_timestamp",
+        "RegexObject.__init__",
+        "get_references",
+        "resolve_relation"
+      ],
+      "source_sha256": "1867649765e7451774a7468cc72788d6512576247331a5a156d309f6d0179868",
+      "cost": 14
+    },
+    {
+      "id": 47,
+      "path": "django/core/management/commands/check.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "cc48cab6bdfa68e7896861390afd04ca5a7e3f7dd44ce859567cbd3ab5f9ad8a",
+      "cost": 14
+    },
+    {
+      "id": 48,
+      "path": "django/utils/decorators.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 54,
+          "statement": "from django.utils.decorators import method_decorator",
+          "name": "django.utils.decorators"
+        }
+      ],
+      "symbols": [
+        "_multi_decorate",
+        "_multi_decorate._wrapper",
+        "async_only_middleware",
+        "classonlymethod.__get__"
+      ],
+      "source_sha256": "0a4fe10028f83aee0f04cb50f39275e30527baa23887663c8c53225055f53e06",
+      "cost": 14
+    },
+    {
+      "id": 49,
+      "path": "django/core/management/commands/compilemessages.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 7,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.compile_messages",
+        "Command.handle"
+      ],
+      "source_sha256": "22ec9c262959248a1f72855c9d898ba2e6f6dfae0eb64c4b031b1c259022cf80",
+      "cost": 14
+    },
+    {
+      "id": 50,
+      "path": "django/db/migrations/operations/fields.py",
+      "origins": [
+        7
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 5,
+          "statement": "from .base import Operation",
+          "name": "django.db.migrations.operations.base"
+        }
+      ],
+      "symbols": [
+        "AddField.migration_name_fragment",
+        "AlterField.migration_name_fragment",
+        "FieldOperation.model_name_lower",
+        "RemoveField.migration_name_fragment"
+      ],
+      "source_sha256": "08dedcd49db3d84643053e326aef977462bb7aae2873f1662283feb78e84ae48",
+      "cost": 14
+    },
+    {
+      "id": 51,
+      "path": "django/contrib/gis/management/commands/ogrinspect.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle",
+        "LayerOptionAction.__call__"
+      ],
+      "source_sha256": "1cb52bf52d372391f144b60b3b8b776e6434a895df7dd37518a48ee961ee2312",
+      "cost": 14
+    },
+    {
+      "id": 52,
+      "path": "django/template/response.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 52,
+          "statement": "from django.template.response import SimpleTemplateResponse, TemplateResponse",
+          "name": "django.template.response"
+        }
+      ],
+      "symbols": [
+        "SimpleTemplateResponse.__init__",
+        "SimpleTemplateResponse.resolve_context",
+        "TemplateResponse.__init__",
+        "SimpleTemplateResponse"
+      ],
+      "source_sha256": "f897d525a9dc3bbc23994cdb3858335261b5c7e0537bae729d1a2641aba05f00",
+      "cost": 14
+    },
+    {
+      "id": 53,
+      "path": "django/utils/http.py",
+      "origins": [
+        5,
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 24,
+          "statement": "from django.utils.http import content_disposition_header, http_date",
+          "name": "django.utils.http"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 24,
+          "statement": "from django.utils.http import is_same_domain, parse_header_parameters",
+          "name": "django.utils.http"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 56,
+          "statement": "from django.utils.http import urlencode",
+          "name": "django.utils.http"
+        }
+      ],
+      "symbols": [
+        "_url_has_allowed_host_and_scheme",
+        "url_has_allowed_host_and_scheme",
+        "ASCTIME_DATE",
+        "ETAG_MATCH"
+      ],
+      "source_sha256": "e7374cc2190647281b20abae8a9e5677980052df0d5761574c57ee466b9d37d5",
+      "cost": 14
+    },
+    {
+      "id": 54,
+      "path": "django/contrib/sites/models.py",
+      "origins": [
+        6
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 6,
+          "statement": "from django.http.request import split_domain_port",
+          "name": "django.http.request"
+        }
+      ],
+      "symbols": [
+        "SiteManager._get_site_by_request",
+        "SiteManager._get_site_by_id",
+        "SiteManager.get_by_natural_key",
+        "SiteManager.get_current"
+      ],
+      "source_sha256": "3ebd3b5327e93f03d787a501a1030574f92dc22cf36e2120caedaf5a5e5b4bf5",
+      "cost": 14
+    },
+    {
+      "id": 55,
+      "path": "django/core/management/commands/sqlmigrate.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.execute",
+        "Command.handle"
+      ],
+      "source_sha256": "721e20ece23a88ad754df3cf9ea9ea145f35a9f0376280fe728f2c61d0c7f712",
+      "cost": 14
+    },
+    {
+      "id": 56,
+      "path": "django/db/models/sql/subqueries.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 427,
+          "statement": "            from django.db.models.sql.subqueries import AggregateQuery",
+          "name": "django.db.models.sql.subqueries"
+        }
+      ],
+      "symbols": [
+        "AggregateQuery.__init__",
+        "InsertQuery.__init__",
+        "UpdateQuery.__init__",
+        "UpdateQuery._setup_query"
+      ],
+      "source_sha256": "90f844c5fcf8f8c3575ab3ab941920654d75c7a4d07d0def656b7353d13c4337",
+      "cost": 14
+    },
+    {
+      "id": 57,
+      "path": "django/core/management/commands/inspectdb.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command.get_field_type",
+        "Command.get_meta",
+        "Command.handle_inspection.table2model",
+        "Command.normalize_col_name"
+      ],
+      "source_sha256": "037e89ce0e4ff531d3b072accc4d1adbd18963c65f5c9e3832cc07ae336d6a88",
+      "cost": 14
+    },
+    {
+      "id": 58,
+      "path": "django/utils/functional.py",
+      "origins": [
+        2,
+        4,
+        6,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from django.utils.functional import cached_property",
+          "name": "django.utils.functional"
+        },
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.utils.functional import cached_property",
+          "name": "django.utils.functional"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 23,
+          "statement": "from django.utils.functional import cached_property",
+          "name": "django.utils.functional"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 43,
+          "statement": "from django.utils.functional import cached_property",
+          "name": "django.utils.functional"
+        }
+      ],
+      "symbols": [
+        "LazyObject.__init__",
+        "LazyObject._setup",
+        "SimpleLazyObject.__init__",
+        "SimpleLazyObject._setup"
+      ],
+      "source_sha256": "f710dd26004f0fa60e6aee2b5fe0207f7ad00966a37ae28550532c1c49abe413",
+      "cost": 14
+    },
+    {
+      "id": 59,
+      "path": "django/forms/formsets.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 41,
+          "statement": "from django.forms.formsets import DELETION_FIELD_NAME, all_valid",
+          "name": "django.forms.formsets"
+        }
+      ],
+      "symbols": [
+        "BaseFormSet.get_context",
+        "BaseFormSet.get_default_prefix",
+        "BaseFormSet.__init__",
+        "BaseFormSet.get_deletion_widget"
+      ],
+      "source_sha256": "54e0347f38f6d1de941f948bd67d0a276a4c391b9736f8d79abca43aa24966d6",
+      "cost": 14
+    },
+    {
+      "id": 60,
+      "path": "django/db/models/expressions.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 22,
+          "statement": "from django.db.models.expressions import (",
+          "name": "django.db.models.expressions"
+        }
+      ],
+      "symbols": [
+        "BaseExpression.get_db_converters",
+        "Col.get_db_converters",
+        "BaseExpression.__init__",
+        "BaseExpression.get_group_by_cols"
+      ],
+      "source_sha256": "53727b4fd09d84f45203ff70a6d790b99615817b2928709ba1fc7f649bdf380c",
+      "cost": 14
+    },
+    {
+      "id": 61,
+      "path": "django/contrib/contenttypes/models.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 80,
+          "statement": "    from django.contrib.contenttypes.models import ContentType",
+          "name": "django.contrib.contenttypes.models"
+        }
+      ],
+      "symbols": [
+        "ContentType.app_labeled_name",
+        "ContentTypeManager.get_for_model",
+        "ContentType.get_all_objects_for_this_type",
+        "ContentType.get_object_for_this_type"
+      ],
+      "source_sha256": "885060ba30d31533ad029c1af38b25a379f8505fd6a7d3a4df98c9815cc4cfa1",
+      "cost": 14
+    },
+    {
+      "id": 62,
+      "path": "django/core/signing.py",
+      "origins": [
+        5,
+        6
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from django.core import signals, signing",
+          "name": "django.core.signing"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 8,
+          "statement": "from django.core import signing",
+          "name": "django.core.signing"
+        }
+      ],
+      "symbols": [
+        "Signer.__init__",
+        "get_cookie_signer",
+        "BASE62_ALPHABET",
+        "BadSignature"
+      ],
+      "source_sha256": "ab3d220e02a7c1435f0825425353b889a1d840d1f9eebac5baca94fe46a453e2",
+      "cost": 14
+    },
+    {
+      "id": 63,
+      "path": "django/utils/module_loading.py",
+      "origins": [
+        1,
+        2,
+        4
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 13,
+          "statement": "from django.utils.module_loading import module_has_submodule",
+          "name": "django.utils.module_loading"
+        },
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 18,
+          "statement": "from django.utils.module_loading import import_string",
+          "name": "django.utils.module_loading"
+        },
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.utils.module_loading import import_string",
+          "name": "django.utils.module_loading"
+        }
+      ],
+      "symbols": [
+        "autodiscover_modules",
+        "cached_import",
+        "import_string",
+        "module_dir"
+      ],
+      "source_sha256": "dba311d64e18a53392e381dc2ac72b5fe99da4c2cf8f5266b8d64c18d813e52c",
+      "cost": 14
+    },
+    {
+      "id": 64,
+      "path": "django/contrib/auth/management/commands/changepassword.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 6,
+          "statement": "from django.core.management.base import BaseCommand, CommandError",
+          "name": "django.core.management.base"
+        }
+      ],
+      "symbols": [
+        "Command._get_pass",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "source_sha256": "a21a7d80debbe143f02b1887bb592974904da3b30ce37c3122495bd292b3de5e",
+      "cost": 14
+    }
+  ],
+  "witnesses": [
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/management/commands/makemigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemigrations.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 21,
+      "source": "from django.db.migrations.state import ProjectState"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/makemigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 8,
+      "source": "from django.core.management.base import BaseCommand, CommandError, no_translations"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/models/options.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 15,
+      "source": "from django.db.models.options import DEFAULT_NAMES, normalize_together"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/loaddata.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 14,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/db/utils.py",
+      "path": "django/db/backends/base/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/utils.py",
+      "name": "django.db.utils",
+      "line": 25,
+      "source": "from django.db.utils import DatabaseErrorWrapper"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/db/migrations/questioner.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/questioner.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import OutputWrapper"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/__init__.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 19,
+      "source": "from django.core.management.base import ("
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/fields/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 32,
+      "source": "from django.db.models.fields import Field"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/auth/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 3,
+      "source": "from django.contrib.admin.options import IS_POPUP_VAR"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/runserver.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/runserver.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 9,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/templates.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/templates.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 13,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/db/migrations/operations/base.py",
+      "path": "django/db/migrations/operations/special.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/special.py",
+      "imported": "django/db/migrations/operations/base.py",
+      "name": "django.db.migrations.operations.base",
+      "line": 3,
+      "source": "from .base import Operation"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/squashmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/squashmigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 6,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/db/migrations/executor.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/db/migrations/executor.py",
+      "name": "django.db.migrations.executor",
+      "line": 10,
+      "source": "from django.db.migrations.executor import MigrationExecutor"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/executor.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 7,
+      "source": "from .state import ProjectState"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/db/migrations/executor.py",
+      "direction": "imports",
+      "importer": "django/core/management/base.py",
+      "imported": "django/db/migrations/executor.py",
+      "name": "django.db.migrations.executor",
+      "line": 561,
+      "source": "        from django.db.migrations.executor import MigrationExecutor"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/dumpdata.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/dumpdata.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/showmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/showmigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/compiler.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/sql/compiler.py",
+      "imported": "django/db/models/sql/query.py",
+      "name": "django.db.models.sql.query",
+      "line": 22,
+      "source": "from django.db.models.sql.query import Query, get_order_dir"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/flush.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/flush.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 39,
+      "source": "from django.db import models, router, transaction"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 9,
+      "source": "from django.conf import settings"
+    },
+    {
+      "from": "django/conf/global_settings.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/conf/__init__.py",
+      "imported": "django/conf/global_settings.py",
+      "name": "django.conf.global_settings",
+      "line": 17,
+      "source": "from django.conf import global_settings"
+    },
+    {
+      "from": "django/db/utils.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/utils.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 4,
+      "source": "from django.conf import settings"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 16,
+      "source": "from django.conf import settings"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 7,
+      "source": "from django.conf import settings"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 8,
+      "source": "from django.conf import settings"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/utils.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 19,
+      "source": "from django.contrib.admin.utils import ("
+    },
+    {
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/db/migrations/autodetector.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/db/migrations/autodetector.py",
+      "name": "django.db.migrations.autodetector",
+      "line": 9,
+      "source": "from django.db.migrations.autodetector import MigrationAutodetector"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/operations/models.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/models.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 3,
+      "source": "from django.db.migrations.state import ModelState"
+    },
+    {
+      "from": "django/db/migrations/operations/base.py",
+      "path": "django/db/migrations/operations/models.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/models.py",
+      "imported": "django/db/migrations/operations/base.py",
+      "name": "django.db.migrations.operations.base",
+      "line": 2,
+      "source": "from django.db.migrations.operations.base import Operation"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/models/fields/related.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 14,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/apps/registry.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/apps/registry.py",
+      "name": "django.apps.registry",
+      "line": 7,
+      "source": "from django.apps.registry import Apps"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/auth/management/commands/createsuperuser.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/management/commands/createsuperuser.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 12,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/makemessages.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemessages.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 13,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 8,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/models.py",
+      "name": "django.forms.models",
+      "line": 42,
+      "source": "from django.forms.models import ("
+    },
+    {
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/db/migrations/loader.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/db/migrations/loader.py",
+      "name": "django.db.migrations.loader",
+      "line": 11,
+      "source": "from django.db.migrations.loader import AmbiguityError"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 10,
+      "source": "from django.core.exceptions import FieldDoesNotExist"
+    },
+    {
+      "from": "django/db/utils.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/utils.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 5,
+      "source": "from django.core.exceptions import ImproperlyConfigured"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 18,
+      "source": "from django.core.exceptions import DisallowedRedirect"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 9,
+      "source": "from django.core.exceptions import ("
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/core/management/base.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 13,
+      "source": "from django.core.exceptions import ImproperlyConfigured"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 32,
+      "source": "from django.core.exceptions import ("
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 18,
+      "source": "from django.core.exceptions import FieldDoesNotExist, FieldError"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/optimizemigration.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/optimizemigration.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 5,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/views/main.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/views/main.py",
+      "name": "django.contrib.admin.views.main",
+      "line": 820,
+      "source": "        from django.contrib.admin.views.main import ChangeList"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/checks/model_checks.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/core/checks/model_checks.py",
+      "name": "django.core.checks.model_checks",
+      "line": 630,
+      "source": "        from django.core.checks.model_checks import _check_lazy_references"
+    },
+    {
+      "from": "django/db/migrations/operations/base.py",
+      "path": "django/contrib/postgres/operations.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/operations.py",
+      "imported": "django/db/migrations/operations/base.py",
+      "name": "django.db.migrations.operations.base",
+      "line": 8,
+      "source": "from django.db.migrations.operations.base import Operation"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 21,
+      "source": "from django.utils import timezone"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/query_utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 35,
+      "source": "from django.db.models.query_utils import ("
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/testserver.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/testserver.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 2,
+      "source": "from django.core.management.base import BaseCommand"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/createcachetable.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/createcachetable.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/http/multipartparser.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/http/multipartparser.py",
+      "name": "django.http.multipartparser",
+      "line": 16,
+      "source": "from django.http.multipartparser import MultiPartParser, MultiPartParserError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/widgets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/widgets.py",
+      "name": "django.contrib.admin.widgets",
+      "line": 10,
+      "source": "from django.contrib.admin import helpers, widgets"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/graph.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/graph.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 3,
+      "source": "from django.db.migrations.state import ProjectState"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/checks.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/checks.py",
+      "name": "django.contrib.admin.checks",
+      "line": 11,
+      "source": "from django.contrib.admin.checks import ("
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/utils.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/utils.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 12,
+      "source": "from .base import CommandError, CommandParser"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 22,
+      "source": "from django.utils.datastructures import CaseInsensitiveMapping"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 17,
+      "source": "from django.utils.datastructures import ("
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/filters.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/filters.py",
+      "name": "django.contrib.admin.filters",
+      "line": 433,
+      "source": "        from django.contrib.admin.filters import SimpleListFilter"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/utils.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/migrations/utils.py",
+      "name": "django.db.migrations.utils",
+      "line": 12,
+      "source": "from django.db.migrations.utils import field_is_referenced, get_references"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/check.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/check.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/decorators.py",
+      "name": "django.utils.decorators",
+      "line": 54,
+      "source": "from django.utils.decorators import method_decorator"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/compilemessages.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/compilemessages.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/db/migrations/operations/base.py",
+      "path": "django/db/migrations/operations/fields.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/fields.py",
+      "imported": "django/db/migrations/operations/base.py",
+      "name": "django.db.migrations.operations.base",
+      "line": 5,
+      "source": "from .base import Operation"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/gis/management/commands/ogrinspect.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/management/commands/ogrinspect.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/template/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/template/response.py",
+      "name": "django.template.response",
+      "line": 52,
+      "source": "from django.template.response import SimpleTemplateResponse, TemplateResponse"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 24,
+      "source": "from django.utils.http import content_disposition_header, http_date"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 24,
+      "source": "from django.utils.http import is_same_domain, parse_header_parameters"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 56,
+      "source": "from django.utils.http import urlencode"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/contrib/sites/models.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sites/models.py",
+      "imported": "django/http/request.py",
+      "name": "django.http.request",
+      "line": 6,
+      "source": "from django.http.request import split_domain_port"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/sqlmigrate.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/sqlmigrate.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 2,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/subqueries.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/subqueries.py",
+      "name": "django.db.models.sql.subqueries",
+      "line": 427,
+      "source": "            from django.db.models.sql.subqueries import AggregateQuery"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/inspectdb.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/inspectdb.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 17,
+      "source": "from django.utils.functional import cached_property"
+    },
+    {
+      "from": "django/db/utils.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/utils.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 10,
+      "source": "from django.utils.functional import cached_property"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 23,
+      "source": "from django.utils.functional import cached_property"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 43,
+      "source": "from django.utils.functional import cached_property"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/formsets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/formsets.py",
+      "name": "django.forms.formsets",
+      "line": 41,
+      "source": "from django.forms.formsets import DELETION_FIELD_NAME, all_valid"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 22,
+      "source": "from django.db.models.expressions import ("
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/contenttypes/models.py",
+      "name": "django.contrib.contenttypes.models",
+      "line": 80,
+      "source": "    from django.contrib.contenttypes.models import ContentType"
+    },
+    {
+      "from": "django/http/response.py",
+      "path": "django/core/signing.py",
+      "direction": "imports",
+      "importer": "django/http/response.py",
+      "imported": "django/core/signing.py",
+      "name": "django.core.signing",
+      "line": 17,
+      "source": "from django.core import signals, signing"
+    },
+    {
+      "from": "django/http/request.py",
+      "path": "django/core/signing.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/core/signing.py",
+      "name": "django.core.signing",
+      "line": 8,
+      "source": "from django.core import signing"
+    },
+    {
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 13,
+      "source": "from django.utils.module_loading import module_has_submodule"
+    },
+    {
+      "from": "django/db/migrations/state.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 18,
+      "source": "from django.utils.module_loading import import_string"
+    },
+    {
+      "from": "django/db/utils.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/db/utils.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 11,
+      "source": "from django.utils.module_loading import import_string"
+    },
+    {
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/auth/management/commands/changepassword.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/management/commands/changepassword.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 6,
+      "source": "from django.core.management.base import BaseCommand, CommandError"
+    }
+  ],
+  "snapshot_id": "snapshot_9810cc7f09cc7a7ed7b08535",
+  "source_056_sha256": "27016772a8efee2c0328e1bfa39cc44f70286ceb62cbe6f54c75dbd1b7ff1b93",
+  "prompt": "Score NEW neighboring target files worth reading to investigate this issue. This task ONLY scores the supplied targets; do not generate search queries, file paths, or navigation plans. Already-read files provide context and are not selectable. Each target has a numeric id and real import evidence from one or more already-read files. imports means seed imports target; imported_by means target imports seed. Relation count alone is not evidence of fault or usefulness. Use the issue and source clues to return at most TWELVE DISTINCT listed target ids, with integer score 1 (weak) through 4 (strong), for their value as next source reads. Missing targets score zero. Return an empty list if no listed read is useful. Read priority is not a final edit prediction. Return only {\"scores\":[{\"id\":1,\"score\":4}]}.\n{\"issue\": \"migrate management command does not respect database parameter when adding Permissions.\\nDescription\\n\\t \\n\\t\\t(last modified by Vasanth)\\n\\t \\nWhen invoking migrate with a database parameter, the migration runs successfully. However, there seems to be a DB read request that runs after the migration. This call does not respect the db param and invokes the db router .\\nWhen naming the db as a parameter, all DB calls in the context of the migrate command are expected to use the database specified.\\nI came across this as I am currently using a thread-local variable to get the active DB with a custom DB router for a multi-tenant service .\\nMinimal example \\nSetup the custom middleware and custom DB Router as show below. Then run any DB migration. We see that \\\"read {}\\\" is being printed before the exception message.\\nIdeally none of this code must be called as the DB was specified during management command.\\nfrom threading import local\\nfrom django.conf import settings\\nlocal_state = local()\\nclass InvalidTenantException(Exception):\\n\\tpass\\nclass TenantSubdomainMiddleware:\\n\\tdef __init__(self, get_response):\\n\\t\\tself.get_response = get_response\\n\\tdef __call__(self, request):\\n\\t\\t## Get Subdomain\\n\\t\\thost = request.get_host().split(\\\":\\\")[0]\\n\\t\\tlocal_state.subdomain = (\\n\\t\\t\\t# We assume single level of subdomain : app.service.com \\n\\t\\t\\t# HOST_IP : used to for local dev. \\n\\t\\t\\thost if host in settings.HOST_IP else host.split(\\\".\\\")[0]\\n\\t\\t)\\n\\t\\tresponse = self.get_response(request)\\n\\t\\treturn response\\nclass TenantDatabaseRouter:\\n\\tdef _default_db(self):\\n\\t\\tsubdomain = getattr(local_state, \\\"subdomain\\\", None)\\n\\t\\tif subdomain is not None and subdomain in settings.TENANT_MAP:\\n\\t\\t\\tdb_name = settings.TENANT_MAP[local_state.subdomain]\\n\\t\\t\\treturn db_name\\n\\t\\telse:\\n\\t\\t\\traise InvalidTenantException()\\n\\tdef db_for_read(self, model, **hints):\\n\\t\\tprint(\\\"read\\\", hints)\\n\\t\\treturn self._default_db()\\n\\tdef db_for_write(self, model, **hints):\\n\\t\\tprint(\\\"write\\\", hints)\\n\\t\\treturn self._default_db()\\n\\tdef allow_relation(self, obj1, obj2, **hints):\\n\\t\\treturn None\\n\\tdef allow_migrate(self, db, app_label, model_name=None, **hints):\\n\\t\\treturn None\\n## settings.py\\nMIDDLEWARE = [\\n\\t\\\"utils.tenant_db_router.TenantSubdomainMiddleware\\\",\\n\\t\\\"django.middleware.security.SecurityMiddleware\\\",\\n\\t...\\n]\\nTENANT_MAP = {\\\"localhost\\\":\\\"default\\\", \\\"tenant_1\\\":\\\"default\\\"}\\nDATABASE_ROUTERS = [\\\"utils.tenant_db_router.TenantDatabaseRouter\\\"]\\n\", \"already_read\": [{\"seed\": 1, \"path\": \"django/core/management/commands/migrate.py\", \"source\": \"216:                     self.stdout.write(f\\\"    {app}.{name}\\\")\\n217:                 self.stdout.write(\\n218:                     self.style.NOTICE(\\n219:                         \\\"  Re-run 'manage.py migrate' if they are not marked as \\\"\\n220:                         \\\"applied, and remove 'replaces' attributes in their \\\"\\n221:                         \\\"Migration classes.\\\"\\n222:                     )\\n371:         with post_migrate_apps.bulk_update():\\n372:             model_keys = []\\n373:             for model_state in post_migrate_apps.real_models:\\n374:                 model_key = model_state.app_label, model_state.name_lower\\n375:                 model_keys.append(model_key)\\n376:                 post_migrate_apps.unregister_model(*model_key)\\n377:         post_migrate_apps.render_multiple(\"}, {\"seed\": 2, \"path\": \"django/db/migrations/state.py\", \"source\": \"116:         return self._relations\\n117: \\n118:     def add_model(self, model_state):\\n119:         model_key = model_state.app_label, model_state.name_lower\\n120:         self.models[model_key] = model_state\\n121:         if self._relations is not None:\\n122:             self.resolve_model_relations(model_key)\\n163:                 changed_field.remote_field.through = new_remote_model\\n164:             if changed_field:\\n165:                 model_state.fields[name] = changed_field\\n166:                 to_reload.add((model_state.app_label, model_state.name_lower))\\n167:         if self._relations is not None:\\n168:             old_name_key = app_label, old_name_lower\\n169:             new_name_key = app_label, new_name_lower\"}, {\"seed\": 3, \"path\": \"django/conf/global_settings.py\", \"source\": \"200: EMAIL_BACKEND = \\\"django.core.mail.backends.smtp.EmailBackend\\\"\\n201: \\n202: # Host for sending email.\\n203: EMAIL_HOST = \\\"localhost\\\"\\n204: \\n205: # Port for sending email.\\n206: EMAIL_PORT = 25\\n307: FILE_UPLOAD_MAX_MEMORY_SIZE = 2621440  # i.e. 2.5 MB\\n308: \\n309: # Maximum size in bytes of request data (excluding file uploads) that will be\\n310: # read before a SuspiciousOperation (RequestDataTooBig) is raised.\\n311: DATA_UPLOAD_MAX_MEMORY_SIZE = 2621440  # i.e. 2.5 MB\\n312: \\n313: # Maximum number of GET/POST parameters that will be read before a\"}, {\"seed\": 4, \"path\": \"django/db/utils.py\", \"source\": \"237:     db_for_read = _router_func(\\\"db_for_read\\\")\\n238:     db_for_write = _router_func(\\\"db_for_write\\\")\\n239: \\n240:     def allow_relation(self, obj1, obj2, **hints):\\n241:         for router in self.routers:\\n242:             try:\\n243:                 method = router.allow_relation\\n250:                     return allow\\n251:         return obj1._state.db == obj2._state.db\\n252: \\n253:     def allow_migrate(self, db, app_label, **hints):\\n254:         for router in self.routers:\\n255:             try:\\n256:                 method = router.allow_migrate\"}, {\"seed\": 5, \"path\": \"django/http/response.py\", \"source\": \"659:     status_code = 301\\n660: \\n661: \\n662: class HttpResponseNotModified(HttpResponse):\\n663:     status_code = 304\\n664: \\n665:     def __init__(self, *args, **kwargs):\\n720:     An HTTP response class that consumes data to be serialized to JSON.\\n721: \\n722:     :param data: Data to be dumped into json. By default only ``dict`` objects\\n723:       are allowed to be passed due to a security flaw before ECMAScript 5. See\\n724:       the ``safe`` parameter for more information.\\n725:     :param encoder: Should be a json encoder class. Defaults to\\n726:       ``django.core.serializers.json.DjangoJSONEncoder``.\"}, {\"seed\": 6, \"path\": \"django/http/request.py\", \"source\": \"144:         \\\"\\\"\\\"Return the HTTP host using the environment or request headers.\\\"\\\"\\\"\\n145:         host = self._get_raw_host()\\n146: \\n147:         # Allow variants of localhost if ALLOWED_HOSTS is empty and DEBUG=True.\\n148:         allowed_hosts = settings.ALLOWED_HOSTS\\n149:         if settings.DEBUG and not allowed_hosts:\\n150:             allowed_hosts = [\\\".localhost\\\", \\\"127.0.0.1\\\", \\\"[::1]\\\"]\\n735:     Check that the host looks valid and matches a host or host pattern in the\\n736:     given list of ``allowed_hosts``. Any pattern beginning with a period\\n737:     matches a domain and all its subdomains (e.g. ``.example.com`` matches\\n738:     ``example.com`` and any subdomain), ``*`` matches anything, and anything\\n739:     else must match exactly.\\n740: \\n741:     Note: This function assumes that the given host is lowercased and has\"}, {\"seed\": 7, \"path\": \"django/db/migrations/operations/base.py\", \"source\": \"88:     @property\\n89:     def migration_name_fragment(self):\\n90:         \\\"\\\"\\\"\\n91:         A filename part suitable for automatically naming a migration\\n92:         containing this operation, or None if not applicable.\\n93:         \\\"\\\"\\\"\\n94:         return None\\n118:         \\\"\\\"\\\"\\n119:         Return whether or not a model may be migrated.\\n120: \\n121:         This is a thin wrapper around router.allow_migrate_model() that\\n122:         preemptively rejects any proxy, swapped out, or unmanaged model.\\n123:         \\\"\\\"\\\"\\n124:         if not model._meta.can_migrate(connection_alias):\"}, {\"seed\": 8, \"path\": \"django/core/management/base.py\", \"source\": \"212:     Several attributes affect behavior at various steps along the way:\\n213: \\n214:     ``help``\\n215:         A short description of the command, which will be printed in\\n216:         help messages.\\n217: \\n218:     ``output_transaction``\\n583:                 )\\n584:             )\\n585:             self.stdout.write(\\n586:                 self.style.NOTICE(\\\"Run 'python manage.py migrate' to apply them.\\\")\\n587:             )\\n588: \\n589:     def handle(self, *args, **options):\"}, {\"seed\": 9, \"path\": \"django/contrib/admin/options.py\", \"source\": \"1742: \\n1743:     @csrf_protect_m\\n1744:     def changeform_view(self, request, object_id=None, form_url=\\\"\\\", extra_context=None):\\n1745:         with transaction.atomic(using=router.db_for_write(self.model)):\\n1746:             return self._changeform_view(request, object_id, form_url, extra_context)\\n1747: \\n1748:     def _changeform_view(self, request, object_id, form_url, extra_context):\\n2011:             )\\n2012:             if formset.is_valid():\\n2013:                 changecount = 0\\n2014:                 with transaction.atomic(using=router.db_for_write(self.model)):\\n2015:                     for form in formset.forms:\\n2016:                         if form.has_changed():\\n2017:                             obj = self.save_form(request, form, change=True)\"}, {\"seed\": 10, \"path\": \"django/db/models/sql/query.py\", \"source\": \"581:         \\\"\\\"\\\"\\n582:         Merge the 'rhs' query into the current one (with any 'rhs' effects\\n583:         being applied *after* (that is, \\\"to the right of\\\") anything in the\\n584:         current query. 'rhs' is not modified during a call to this function.\\n585: \\n586:         The 'connector' parameter describes how to connect filters from the\\n587:         'rhs' query.\\n918:         Change the alias prefix to the next letter in the alphabet in a way\\n919:         that the other query's aliases and this query's aliases will not\\n920:         conflict. Even tables that previously had no alias will get an alias\\n921:         after this call. To prevent changing aliases use the exclude parameter.\\n922:         \\\"\\\"\\\"\\n923: \\n924:         def prefix_gen():\"}], \"new_targets\": [{\"id\": 1, \"target\": \"django/core/management/commands/makemigrations.py\", \"symbols\": [\"Command.write_to_last_migration_files\", \"Command.write_migration_files\", \"Command.get_relative_path\", \"Command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imported_by\", \"line\": 21, \"statement\": \"from django.db.migrations.state import ProjectState\", \"name\": \"django.db.migrations.state\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.core.management.base import BaseCommand, CommandError, no_translations\", \"name\": \"django.core.management.base\"}]}, {\"id\": 2, \"target\": \"django/db/models/options.py\", \"symbols\": [\"Options._get_default_pk_class\", \"DEFAULT_NAMES\", \"EMPTY_RELATION_TREE\", \"Options.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 15, \"statement\": \"from django.db.models.options import DEFAULT_NAMES, normalize_together\", \"name\": \"django.db.models.options\"}]}, {\"id\": 3, \"target\": \"django/core/management/commands/loaddata.py\", \"symbols\": [\"Command.get_fixture_name_and_dirs\", \"Command.get_targets\", \"Command.load_label\", \"Command.parse_name\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 14, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 4, \"target\": \"django/db/backends/base/base.py\", \"symbols\": [\"BaseDatabaseWrapper.allow_thread_sharing\", \"BaseDatabaseWrapper.init_connection_state\", \"BaseDatabaseWrapper.__init__\", \"BaseDatabaseWrapper.check_settings\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 4, \"direction\": \"imported_by\", \"line\": 25, \"statement\": \"from django.db.utils import DatabaseErrorWrapper\", \"name\": \"django.db.utils\"}]}, {\"id\": 5, \"target\": \"django/db/migrations/questioner.py\", \"symbols\": [\"InteractiveMigrationQuestioner.__init__\", \"InteractiveMigrationQuestioner._ask_default\", \"InteractiveMigrationQuestioner.ask_rename_model\", \"InteractiveMigrationQuestioner.ask_unique_callable_default_addition\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 7, \"statement\": \"from django.core.management.base import OutputWrapper\", \"name\": \"django.core.management.base\"}]}, {\"id\": 6, \"target\": \"django/core/management/__init__.py\", \"symbols\": [\"call_command.get_actions\", \"ManagementUtility.__init__\", \"ManagementUtility.fetch_command\", \"call_command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 19, \"statement\": \"from django.core.management.base import (\", \"name\": \"django.core.management.base\"}]}, {\"id\": 7, \"target\": \"django/db/models/fields/__init__.py\", \"symbols\": [\"GenericIPAddressField.get_db_prep_value\", \"AutoFieldMixin.get_db_prep_value\", \"BinaryField.get_db_prep_value\", \"BinaryField.get_default\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 32, \"statement\": \"from django.db.models.fields import Field\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 8, \"target\": \"django/contrib/auth/admin.py\", \"symbols\": [\"UserAdmin.get_fieldsets\", \"UserAdmin.get_form\", \"UserAdmin.get_urls\", \"UserAdmin.response_add\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.contrib.admin.options import IS_POPUP_VAR\", \"name\": \"django.contrib.admin.options\"}]}, {\"id\": 9, \"target\": \"django/core/management/commands/runserver.py\", \"symbols\": [\"Command.get_handler\", \"Command.inner_run\", \"Command.run\", \"Command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 9, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 10, \"target\": \"django/core/management/templates.py\", \"symbols\": [\"TemplateCommand.validate_name\", \"TemplateCommand\", \"TemplateCommand.add_arguments\", \"TemplateCommand.apply_umask\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 13, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 11, \"target\": \"django/db/migrations/operations/special.py\", \"symbols\": [\"SeparateDatabaseAndState.__init__\", \"RunPython.__init__\", \"RunPython.database_backwards\", \"RunPython.database_forwards\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 7, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from .base import Operation\", \"name\": \"django.db.migrations.operations.base\"}]}, {\"id\": 12, \"target\": \"django/core/management/commands/squashmigrations.py\", \"symbols\": [\"Command.find_migration\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 6, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 13, \"target\": \"django/db/migrations/executor.py\", \"symbols\": [\"MigrationExecutor.__init__\", \"MigrationExecutor._create_project_state\", \"MigrationExecutor._migrate_all_backwards\", \"MigrationExecutor._migrate_all_forwards\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.db.migrations.executor import MigrationExecutor\", \"name\": \"django.db.migrations.executor\"}, {\"seed\": 2, \"direction\": \"imported_by\", \"line\": 7, \"statement\": \"from .state import ProjectState\", \"name\": \"django.db.migrations.state\"}, {\"seed\": 8, \"direction\": \"imports\", \"line\": 561, \"statement\": \"        from django.db.migrations.executor import MigrationExecutor\", \"name\": \"django.db.migrations.executor\"}]}, {\"id\": 14, \"target\": \"django/core/management/commands/dumpdata.py\", \"symbols\": [\"Command.handle.get_objects\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 7, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 15, \"target\": \"django/core/management/commands/showmigrations.py\", \"symbols\": [\"Command._validate_app_names\", \"Command.show_list\", \"Command.show_plan\", \"Command.show_plan.print_deps\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand\", \"name\": \"django.core.management.base\"}]}, {\"id\": 16, \"target\": \"django/db/models/sql/compiler.py\", \"symbols\": [\"SQLCompiler.get_default_columns\", \"SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model\", \"SQLCompiler.__init__\", \"SQLCompiler._setup_joins\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imported_by\", \"line\": 22, \"statement\": \"from django.db.models.sql.query import Query, get_order_dir\", \"name\": \"django.db.models.sql.query\"}]}, {\"id\": 17, \"target\": \"django/core/management/commands/flush.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 18, \"target\": \"django/db/transaction.py\", \"symbols\": [\"Atomic.__init__\", \"TransactionManagementError\", \"get_autocommit\", \"get_connection\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 39, \"statement\": \"from django.db import models, router, transaction\", \"name\": \"django.db.transaction\"}]}, {\"id\": 19, \"target\": \"django/conf/__init__.py\", \"symbols\": [\"LazySettings.USE_L10N\", \"LazySettings._USE_L10N_INTERNAL\", \"LazySettings.__getattr__\", \"LazySettings._setup\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.conf import settings\", \"name\": \"django.conf\"}, {\"seed\": 3, \"direction\": \"imported_by\", \"line\": 17, \"statement\": \"from django.conf import global_settings\", \"name\": \"django.conf.global_settings\"}, {\"seed\": 4, \"direction\": \"imports\", \"line\": 4, \"statement\": \"from django.conf import settings\", \"name\": \"django.conf\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 16, \"statement\": \"from django.conf import settings\", \"name\": \"django.conf\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 7, \"statement\": \"from django.conf import settings\", \"name\": \"django.conf\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 8, \"statement\": \"from django.conf import settings\", \"name\": \"django.conf\"}]}, {\"id\": 20, \"target\": \"django/contrib/admin/utils.py\", \"symbols\": [\"get_model_from_relation\", \"FieldIsAForeignKeyColumnName\", \"NestedObjects.__init__\", \"NotRelationField\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 19, \"statement\": \"from django.contrib.admin.utils import (\", \"name\": \"django.contrib.admin.utils\"}]}, {\"id\": 21, \"target\": \"django/db/migrations/autodetector.py\", \"symbols\": [\"MigrationAutodetector._generate_through_model_map\", \"MigrationAutodetector.__init__\", \"MigrationAutodetector._get_altered_foo_together_operations\", \"MigrationAutodetector._get_dependencies_for_foreign_key\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.db.migrations.autodetector import MigrationAutodetector\", \"name\": \"django.db.migrations.autodetector\"}]}, {\"id\": 22, \"target\": \"django/db/migrations/operations/models.py\", \"symbols\": [\"AlterModelManagers.migration_name_fragment\", \"AlterModelOptions.migration_name_fragment\", \"AlterModelTable.migration_name_fragment\", \"AlterOrderWithRespectTo.migration_name_fragment\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.migrations.state import ModelState\", \"name\": \"django.db.migrations.state\"}, {\"seed\": 7, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.db.migrations.operations.base import Operation\", \"name\": \"django.db.migrations.operations.base\"}]}, {\"id\": 23, \"target\": \"django/db/models/fields/related.py\", \"symbols\": [\"ForeignKey.get_db_converters\", \"ForeignKey.get_db_prep_save\", \"ForeignKey.get_db_prep_value\", \"ForeignKey.get_default\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 14, \"statement\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"name\": \"django.db.models.fields.related\"}]}, {\"id\": 24, \"target\": \"django/apps/registry.py\", \"symbols\": [\"Apps.get_swappable_settings_name\", \"Apps.get_app_config\", \"Apps.get_app_configs\", \"Apps.get_containing_app_config\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 7, \"statement\": \"from django.apps.registry import Apps\", \"name\": \"django.apps.registry\"}]}, {\"id\": 25, \"target\": \"django/contrib/auth/management/commands/createsuperuser.py\", \"symbols\": [\"Command._get_input_message\", \"Command.__init__\", \"Command.get_input_data\", \"Command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 12, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 26, \"target\": \"django/core/management/commands/makemessages.py\", \"symbols\": [\"Command.settings_available\", \"Command.write_po_file\", \"BuildFile.__init__\", \"Command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 13, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 27, \"target\": \"django/contrib/staticfiles/management/commands/collectstatic.py\", \"symbols\": [\"Command.__init__\", \"Command.is_local_storage\", \"Command.local\", \"Command\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 28, \"target\": \"django/forms/models.py\", \"symbols\": [\"BaseModelFormSet.get_date_error_message\", \"BaseModelFormSet.get_unique_error_message\", \"BaseInlineFormSet.get_default_prefix\", \"BaseInlineFormSet.get_unique_error_message\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 42, \"statement\": \"from django.forms.models import (\", \"name\": \"django.forms.models\"}]}, {\"id\": 29, \"target\": \"django/db/migrations/loader.py\", \"symbols\": [\"MigrationLoader.__init__\", \"MigrationLoader.get_migration\", \"MigrationLoader.get_migration_by_prefix\", \"MigrationLoader.project_state\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.db.migrations.loader import AmbiguityError\", \"name\": \"django.db.migrations.loader\"}]}, {\"id\": 30, \"target\": \"django/core/exceptions.py\", \"symbols\": [\"MiddlewareNotUsed\", \"AppRegistryNotReady\", \"BadRequest\", \"DisallowedHost\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.core.exceptions import FieldDoesNotExist\", \"name\": \"django.core.exceptions\"}, {\"seed\": 4, \"direction\": \"imports\", \"line\": 5, \"statement\": \"from django.core.exceptions import ImproperlyConfigured\", \"name\": \"django.core.exceptions\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 18, \"statement\": \"from django.core.exceptions import DisallowedRedirect\", \"name\": \"django.core.exceptions\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.core.exceptions import (\", \"name\": \"django.core.exceptions\"}, {\"seed\": 8, \"direction\": \"imports\", \"line\": 13, \"statement\": \"from django.core.exceptions import ImproperlyConfigured\", \"name\": \"django.core.exceptions\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 32, \"statement\": \"from django.core.exceptions import (\", \"name\": \"django.core.exceptions\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 18, \"statement\": \"from django.core.exceptions import FieldDoesNotExist, FieldError\", \"name\": \"django.core.exceptions\"}]}, {\"id\": 31, \"target\": \"django/core/management/commands/optimizemigration.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 5, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 32, \"target\": \"django/contrib/admin/views/main.py\", \"symbols\": [\"ChangeList._get_default_ordering\", \"ChangeList.__init__\", \"ChangeList._get_deterministic_ordering\", \"ChangeList.get_filters\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 820, \"statement\": \"        from django.contrib.admin.views.main import ChangeList\", \"name\": \"django.contrib.admin.views.main\"}]}, {\"id\": 33, \"target\": \"django/core/checks/model_checks.py\", \"symbols\": [\"_check_lazy_references.app_model_error\", \"_check_lazy_references.default_error\", \"_check_lazy_references\", \"_check_lazy_references.build_error\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 630, \"statement\": \"        from django.core.checks.model_checks import _check_lazy_references\", \"name\": \"django.core.checks.model_checks\"}]}, {\"id\": 34, \"target\": \"django/contrib/postgres/operations.py\", \"symbols\": [\"AddConstraintNotValid.migration_name_fragment\", \"CreateCollation.migration_name_fragment\", \"CreateExtension.migration_name_fragment\", \"RemoveCollation.migration_name_fragment\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 7, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.db.migrations.operations.base import Operation\", \"name\": \"django.db.migrations.operations.base\"}]}, {\"id\": 35, \"target\": \"django/utils/timezone.py\", \"symbols\": [\"get_default_timezone_name\", \"_get_timezone_name\", \"get_current_timezone_name\", \"get_default_timezone\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 21, \"statement\": \"from django.utils import timezone\", \"name\": \"django.utils.timezone\"}]}, {\"id\": 36, \"target\": \"django/db/models/query_utils.py\", \"symbols\": [\"FilteredRelation.__init__\", \"DeferredAttribute.__get__\", \"DeferredAttribute.__init__\", \"FilteredRelation\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 35, \"statement\": \"from django.db.models.query_utils import (\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 37, \"target\": \"django/core/management/commands/testserver.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 11, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.core.management.base import BaseCommand\", \"name\": \"django.core.management.base\"}]}, {\"id\": 38, \"target\": \"django/core/management/commands/createcachetable.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.create_table\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 39, \"target\": \"django/http/multipartparser.py\", \"symbols\": [\"MultiPartParser.__init__\", \"MultiPartParser.sanitize_file_name\", \"BoundaryIter.__init__\", \"ChunkIter.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imports\", \"line\": 16, \"statement\": \"from django.http.multipartparser import MultiPartParser, MultiPartParserError\", \"name\": \"django.http.multipartparser\"}]}, {\"id\": 40, \"target\": \"django/contrib/admin/widgets.py\", \"symbols\": [\"AdminSplitDateTime.get_context\", \"AdminSplitDateTime.__init__\", \"AdminURLFieldWidget.get_context\", \"FilteredSelectMultiple.get_context\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.contrib.admin import helpers, widgets\", \"name\": \"django.contrib.admin.widgets\"}]}, {\"id\": 41, \"target\": \"django/db/migrations/graph.py\", \"symbols\": [\"MigrationGraph.__init__\", \"MigrationGraph.make_state\", \"DummyNode.__init__\", \"MigrationGraph\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.migrations.state import ProjectState\", \"name\": \"django.db.migrations.state\"}]}, {\"id\": 42, \"target\": \"django/contrib/admin/checks.py\", \"symbols\": [\"InlineModelAdminChecks._check_relation\", \"ModelAdminChecks._check_list_max_show_all\", \"BaseModelAdminChecks\", \"BaseModelAdminChecks._check_autocomplete_fields\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.contrib.admin.checks import (\", \"name\": \"django.contrib.admin.checks\"}]}, {\"id\": 43, \"target\": \"django/core/management/utils.py\", \"symbols\": [\"get_command_line_option\", \"find_command\", \"get_random_secret_key\", \"parse_apps_and_model_labels\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 12, \"statement\": \"from .base import CommandError, CommandParser\", \"name\": \"django.core.management.base\"}]}, {\"id\": 44, \"target\": \"django/utils/datastructures.py\", \"symbols\": [\"MultiValueDict.__init__\", \"MultiValueDict.get\", \"CaseInsensitiveMapping.__init__\", \"DictWrapper.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 22, \"statement\": \"from django.utils.datastructures import CaseInsensitiveMapping\", \"name\": \"django.utils.datastructures\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from django.utils.datastructures import (\", \"name\": \"django.utils.datastructures\"}]}, {\"id\": 45, \"target\": \"django/contrib/admin/filters.py\", \"symbols\": [\"AllValuesFieldListFilter.__init__\", \"AllValuesFieldListFilter.expected_parameters\", \"BooleanFieldListFilter.__init__\", \"BooleanFieldListFilter.expected_parameters\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 433, \"statement\": \"        from django.contrib.admin.filters import SimpleListFilter\", \"name\": \"django.contrib.admin.filters\"}]}, {\"id\": 46, \"target\": \"django/db/migrations/utils.py\", \"symbols\": [\"get_migration_name_timestamp\", \"RegexObject.__init__\", \"get_references\", \"resolve_relation\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 12, \"statement\": \"from django.db.migrations.utils import field_is_referenced, get_references\", \"name\": \"django.db.migrations.utils\"}]}, {\"id\": 47, \"target\": \"django/core/management/commands/check.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 48, \"target\": \"django/utils/decorators.py\", \"symbols\": [\"_multi_decorate\", \"_multi_decorate._wrapper\", \"async_only_middleware\", \"classonlymethod.__get__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 54, \"statement\": \"from django.utils.decorators import method_decorator\", \"name\": \"django.utils.decorators\"}]}, {\"id\": 49, \"target\": \"django/core/management/commands/compilemessages.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.compile_messages\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 7, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 50, \"target\": \"django/db/migrations/operations/fields.py\", \"symbols\": [\"AddField.migration_name_fragment\", \"AlterField.migration_name_fragment\", \"FieldOperation.model_name_lower\", \"RemoveField.migration_name_fragment\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 7, \"direction\": \"imported_by\", \"line\": 5, \"statement\": \"from .base import Operation\", \"name\": \"django.db.migrations.operations.base\"}]}, {\"id\": 51, \"target\": \"django/contrib/gis/management/commands/ogrinspect.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\", \"LayerOptionAction.__call__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 52, \"target\": \"django/template/response.py\", \"symbols\": [\"SimpleTemplateResponse.__init__\", \"SimpleTemplateResponse.resolve_context\", \"TemplateResponse.__init__\", \"SimpleTemplateResponse\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 52, \"statement\": \"from django.template.response import SimpleTemplateResponse, TemplateResponse\", \"name\": \"django.template.response\"}]}, {\"id\": 53, \"target\": \"django/utils/http.py\", \"symbols\": [\"_url_has_allowed_host_and_scheme\", \"url_has_allowed_host_and_scheme\", \"ASCTIME_DATE\", \"ETAG_MATCH\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 24, \"statement\": \"from django.utils.http import content_disposition_header, http_date\", \"name\": \"django.utils.http\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 24, \"statement\": \"from django.utils.http import is_same_domain, parse_header_parameters\", \"name\": \"django.utils.http\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 56, \"statement\": \"from django.utils.http import urlencode\", \"name\": \"django.utils.http\"}]}, {\"id\": 54, \"target\": \"django/contrib/sites/models.py\", \"symbols\": [\"SiteManager._get_site_by_request\", \"SiteManager._get_site_by_id\", \"SiteManager.get_by_natural_key\", \"SiteManager.get_current\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 6, \"statement\": \"from django.http.request import split_domain_port\", \"name\": \"django.http.request\"}]}, {\"id\": 55, \"target\": \"django/core/management/commands/sqlmigrate.py\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.execute\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 56, \"target\": \"django/db/models/sql/subqueries.py\", \"symbols\": [\"AggregateQuery.__init__\", \"InsertQuery.__init__\", \"UpdateQuery.__init__\", \"UpdateQuery._setup_query\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 427, \"statement\": \"            from django.db.models.sql.subqueries import AggregateQuery\", \"name\": \"django.db.models.sql.subqueries\"}]}, {\"id\": 57, \"target\": \"django/core/management/commands/inspectdb.py\", \"symbols\": [\"Command.get_field_type\", \"Command.get_meta\", \"Command.handle_inspection.table2model\", \"Command.normalize_col_name\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}, {\"id\": 58, \"target\": \"django/utils/functional.py\", \"symbols\": [\"LazyObject.__init__\", \"LazyObject._setup\", \"SimpleLazyObject.__init__\", \"SimpleLazyObject._setup\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from django.utils.functional import cached_property\", \"name\": \"django.utils.functional\"}, {\"seed\": 4, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.utils.functional import cached_property\", \"name\": \"django.utils.functional\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 23, \"statement\": \"from django.utils.functional import cached_property\", \"name\": \"django.utils.functional\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 43, \"statement\": \"from django.utils.functional import cached_property\", \"name\": \"django.utils.functional\"}]}, {\"id\": 59, \"target\": \"django/forms/formsets.py\", \"symbols\": [\"BaseFormSet.get_context\", \"BaseFormSet.get_default_prefix\", \"BaseFormSet.__init__\", \"BaseFormSet.get_deletion_widget\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 41, \"statement\": \"from django.forms.formsets import DELETION_FIELD_NAME, all_valid\", \"name\": \"django.forms.formsets\"}]}, {\"id\": 60, \"target\": \"django/db/models/expressions.py\", \"symbols\": [\"BaseExpression.get_db_converters\", \"Col.get_db_converters\", \"BaseExpression.__init__\", \"BaseExpression.get_group_by_cols\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 22, \"statement\": \"from django.db.models.expressions import (\", \"name\": \"django.db.models.expressions\"}]}, {\"id\": 61, \"target\": \"django/contrib/contenttypes/models.py\", \"symbols\": [\"ContentType.app_labeled_name\", \"ContentTypeManager.get_for_model\", \"ContentType.get_all_objects_for_this_type\", \"ContentType.get_object_for_this_type\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 80, \"statement\": \"    from django.contrib.contenttypes.models import ContentType\", \"name\": \"django.contrib.contenttypes.models\"}]}, {\"id\": 62, \"target\": \"django/core/signing.py\", \"symbols\": [\"Signer.__init__\", \"get_cookie_signer\", \"BASE62_ALPHABET\", \"BadSignature\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from django.core import signals, signing\", \"name\": \"django.core.signing\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 8, \"statement\": \"from django.core import signing\", \"name\": \"django.core.signing\"}]}, {\"id\": 63, \"target\": \"django/utils/module_loading.py\", \"symbols\": [\"autodiscover_modules\", \"cached_import\", \"import_string\", \"module_dir\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 13, \"statement\": \"from django.utils.module_loading import module_has_submodule\", \"name\": \"django.utils.module_loading\"}, {\"seed\": 2, \"direction\": \"imports\", \"line\": 18, \"statement\": \"from django.utils.module_loading import import_string\", \"name\": \"django.utils.module_loading\"}, {\"seed\": 4, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.utils.module_loading import import_string\", \"name\": \"django.utils.module_loading\"}]}, {\"id\": 64, \"target\": \"django/contrib/auth/management/commands/changepassword.py\", \"symbols\": [\"Command._get_pass\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 6, \"statement\": \"from django.core.management.base import BaseCommand, CommandError\", \"name\": \"django.core.management.base\"}]}]}",
+  "prompt_sha256": "75b39642a941192263a7c0e75250e4f5ac7462312e9278b3f191d486a25ec674",
+  "estimate": 10422
+}

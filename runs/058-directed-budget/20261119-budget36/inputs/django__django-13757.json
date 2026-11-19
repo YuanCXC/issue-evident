@@ -1,0 +1,3748 @@
+{
+  "online": {
+    "issue": "Using __isnull=True on a KeyTransform should not match JSON null on SQLite and Oracle\nDescription\n\t\nThe KeyTransformIsNull lookup borrows the logic from HasKey for isnull=False, which is correct. If isnull=True, the query should only match objects that do not have the key. The query is correct for MariaDB, MySQL, and PostgreSQL. However, on SQLite and Oracle, the query also matches objects that have the key with the value null, which is incorrect.\nTo confirm, edit tests.model_fields.test_jsonfield.TestQuerying.test_isnull_key. For the first assertion, change\n\t\tself.assertSequenceEqual(\n\t\t\tNullableJSONModel.objects.filter(value__a__isnull=True),\n\t\t\tself.objs[:3] + self.objs[5:],\n\t\t)\nto\n\t\tself.assertSequenceEqual(\n\t\t\tNullableJSONModel.objects.filter(value__j__isnull=True),\n\t\t\tself.objs[:4] + self.objs[5:],\n\t\t)\nThe test previously only checks with value__a which could not catch this behavior because the value is not JSON null.\n",
+    "seeds": [
+      "django/db/backends/oracle/operations.py",
+      "django/db/models/sql/compiler.py",
+      "django/db/models/sql/query.py",
+      "django/db/models/fields/json.py",
+      "django/db/models/query.py",
+      "django/db/models/lookups.py",
+      "django/db/backends/sqlite3/operations.py",
+      "django/db/models/query_utils.py",
+      "django/db/models/fields/__init__.py",
+      "django/contrib/admin/options.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/db/backends/oracle/operations.py",
+        "symbols": [
+          "DatabaseOperations.cache_key_culling_sql",
+          "DatabaseOperations.sequence_reset_by_name_sql",
+          "DatabaseOperations.sequence_reset_sql",
+          "DatabaseOperations.__foreign_key_constraints"
+        ],
+        "source": "290:         # https://cx-oracle.readthedocs.io/en/latest/cursor.html#Cursor.statement\n291:         # The DB API definition does not define this attribute.\n292:         statement = cursor.statement\n293:         # Unlike Psycopg's `query` and MySQLdb`'s `_executed`, cx_Oracle's\n294:         # `statement` doesn't contain the query parameters. Substitute\n295:         # parameters manually.\n296:         if isinstance(params, (tuple, list)):\n412:         truncated_tables = {table.upper() for table in tables}\n413:         constraints = set()\n414:         # Oracle's TRUNCATE CASCADE only works with ON DELETE CASCADE foreign\n415:         # keys which Django doesn't define. Emulate the PostgreSQL behavior\n416:         # which truncates all dependent tables by manually retrieving all\n417:         # foreign key constraints and resolving dependencies.\n418:         for table in tables:"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model",
+          "SQLCompiler.explain_query",
+          "SQLCompiler.setup_query",
+          "SQLInsertCompiler.prepare_value"
+        ],
+        "source": "148: \n149:     def collapse_group_by(self, expressions, having):\n150:         # If the DB can group by primary key, then group by the primary key of\n151:         # query's main model. Note that for PostgreSQL the GROUP BY clause must\n152:         # include the primary key of every table, but for MySQL it is enough to\n153:         # have the main table's primary key.\n154:         if self.connection.features.allows_group_by_pk:\n1401: \n1402:     def execute_sql(self, returning_fields=None):\n1403:         assert not (\n1404:             returning_fields and len(self.query.objs) != 1 and\n1405:             not self.connection.features.can_return_rows_from_bulk_insert\n1406:         )\n1407:         self.returning_fields = returning_fields"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "Query.resolve_lookup_value",
+          "Query.add_distinct_fields",
+          "Query.add_fields",
+          "Query.add_filter"
+        ],
+        "source": "461:             if not inner_query.distinct:\n462:                 # If the inner query uses default select and it has some\n463:                 # aggregate annotations, then we must make sure the inner\n464:                 # query is grouped by the main model's primary key. However,\n465:                 # clearing the select clause can alter results if distinct is\n466:                 # used.\n467:                 has_existing_aggregate_annotations = any(\n1368:                 # If someval is a nullable column, someval IS NOT NULL is\n1369:                 # added.\n1370:                 if isinstance(value, Col) and self.is_nullable(value.target):\n1371:                     lookup_class = value.target.get_lookup('isnull')\n1372:                     clause.add(lookup_class(value, False), AND)\n1373:         return clause, used_joins if not require_outer else ()\n1374: "
+      },
+      {
+        "path": "django/db/models/fields/json.py",
+        "symbols": [
+          "KeyTransformIsNull.as_oracle",
+          "HasKeyLookup.as_oracle",
+          "HasKeyLookup.as_sql",
+          "JSONField.from_db_value"
+        ],
+        "source": "487:     pass\n488: \n489: \n490: class KeyTransformLte(KeyTransformNumericLookupMixin, lookups.LessThanOrEqual):\n491:     pass\n492: \n493: \n495:     pass\n496: \n497: \n498: class KeyTransformGte(KeyTransformNumericLookupMixin, lookups.GreaterThanOrEqual):\n499:     pass\n500: \n501: "
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "RawQuerySet.model_fields",
+          "QuerySet._extract_model_params",
+          "QuerySet._filter_or_exclude",
+          "QuerySet._filter_or_exclude_inplace"
+        ],
+        "source": "706:             batch_size = connections[self.db].features.max_query_params\n707:             id_list = tuple(id_list)\n708:             # If the database has a limit on the number of query parameters\n709:             # (e.g. SQLite), retrieve objects in batches if necessary.\n710:             if batch_size and batch_size < len(id_list):\n711:                 qs = ()\n712:                 for offset in range(0, len(id_list), batch_size):\n1264:         if using is None:\n1265:             using = self.db\n1266:         query = sql.InsertQuery(self.model, ignore_conflicts=ignore_conflicts)\n1267:         query.insert_values(fields, objs, raw=raw)\n1268:         return query.get_compiler(using=using).execute_sql(returning_fields)\n1269:     _insert.alters_data = True\n1270:     _insert.queryset_only = False"
+      },
+      {
+        "path": "django/db/models/lookups.py",
+        "symbols": [
+          "FieldGetDbPrepValueIterableMixin.get_prep_lookup",
+          "FieldGetDbPrepValueMixin.get_db_prep_lookup",
+          "BuiltinLookup.as_sql",
+          "FieldGetDbPrepValueIterableMixin"
+        ],
+        "source": "272: \n273: \n274: class PostgresOperatorLookup(FieldGetDbPrepValueMixin, Lookup):\n275:     \"\"\"Lookup defined by operators on PostgreSQL.\"\"\"\n276:     postgres_operator = None\n277: \n278:     def as_postgresql(self, compiler, connection):\n510:         if not isinstance(self.rhs, bool):\n511:             # When the deprecation ends, replace with:\n512:             # raise ValueError(\n513:             #     'The QuerySet value for an isnull lookup must be True or '\n514:             #     'False.'\n515:             # )\n516:             warnings.warn("
+      },
+      {
+        "path": "django/db/backends/sqlite3/operations.py",
+        "symbols": [
+          "DatabaseOperations.sequence_reset_by_name_sql",
+          "DatabaseOperations._convert_tznames_to_sql",
+          "DatabaseOperations._quote_params_for_last_executed_query",
+          "DatabaseOperations.adapt_datetimefield_value"
+        ],
+        "source": "162:                 values = self._quote_params_for_last_executed_query(values)\n163:                 params = dict(zip(params, values))\n164:             return sql % params\n165:         # For consistency with SQLiteCursorWrapper.execute(), just return sql\n166:         # when there are no parameters. See #13648 and #17158.\n167:         else:\n168:             return sql\n246:             if settings.USE_TZ:\n247:                 value = timezone.make_naive(value, self.connection.timezone)\n248:             else:\n249:                 raise ValueError(\"SQLite backend does not support timezone-aware datetimes when USE_TZ is False.\")\n250: \n251:         return str(value)\n252: "
+      },
+      {
+        "path": "django/db/models/query_utils.py",
+        "symbols": [
+          "RegisterLookupMixin.get_transform",
+          "FilteredRelation.as_sql",
+          "InvalidQuery",
+          "InvalidQueryType"
+        ],
+        "source": "223:     @classmethod\n224:     def _unregister_lookup(cls, lookup, lookup_name=None):\n225:         \"\"\"\n226:         Remove given lookup from cls lookups. For use in tests only as it's\n227:         not thread-safe.\n228:         \"\"\"\n229:         if lookup_name is None:\n235:     \"\"\"\n236:     Return True if this field should be used to descend deeper for\n237:     select_related() purposes. Used by both the query construction code\n238:     (sql.query.fill_related_selections()) and the model instance creation code\n239:     (query.get_klass_info()).\n240: \n241:     Arguments:"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "AutoFieldMixin.get_db_prep_value",
+          "BinaryField.get_db_prep_value",
+          "DateField.get_db_prep_value",
+          "DateTimeField.get_db_prep_value"
+        ],
+        "source": "761:     def db_returning(self):\n762:         \"\"\"\n763:         Private API intended only to be used by Django itself. Currently only\n764:         the PostgreSQL backend supports returning multiple fields on a model.\n765:         \"\"\"\n766:         return False\n767: \n1578:     \"\"\"\n1579:     Store timedelta objects.\n1580: \n1581:     Use interval on PostgreSQL, INTERVAL DAY TO SECOND on Oracle, and bigint\n1582:     of microseconds on other databases.\n1583:     \"\"\"\n1584:     empty_strings_allowed = False"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "BaseModelAdmin.get_autocomplete_fields",
+          "BaseModelAdmin.get_empty_value_display",
+          "BaseModelAdmin.get_fields",
+          "BaseModelAdmin.get_prepopulated_fields"
+        ],
+        "source": "1183:             args=(quote(obj.pk),),\n1184:             current_app=self.admin_site.name,\n1185:         )\n1186:         # Add a link to the object's change form if the user can edit the obj.\n1187:         if self.has_change_permission(request, obj):\n1188:             obj_repr = format_html('<a href=\"{}\">{}</a>', urlquote(obj_url), obj)\n1189:         else:\n1482: \n1483:     def get_inline_formsets(self, request, formsets, inline_instances, obj=None):\n1484:         # Edit permissions on parent model are required for editable inlines.\n1485:         can_edit_parent = self.has_change_permission(request, obj) if obj else self.has_add_permission(request)\n1486:         inline_admin_formsets = []\n1487:         for inline, formset in zip(inline_instances, formsets):\n1488:             fieldsets = list(inline.get_fieldsets(request, obj))"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/contrib/admin/utils.py",
+        "symbols": [
+          "prepare_lookup_value",
+          "FieldIsAForeignKeyColumnName",
+          "NestedObjects",
+          "NestedObjects.__init__"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "188:     def related_objects(self, related_model, related_fields, objs):"
+      },
+      {
+        "path": "django/db/backends/oracle/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._alter_column_collation_sql",
+          "DatabaseSchemaEditor._alter_column_type_sql",
+          "DatabaseSchemaEditor.delete_model",
+          "DatabaseSchemaEditor.quote_value"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "57:         /\"\"\" % {'sq_name': self.connection.ops._get_no_autofield_sequence_name(model._meta.db_table)})"
+      },
+      {
+        "path": "django/db/models/deletion.py",
+        "symbols": [
+          "Collector.add_restricted_objects",
+          "Collector.clear_restricted_objects_from_queryset",
+          "Collector.clear_restricted_objects_from_set",
+          "Collector.instances_with_model"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "319:                 self.collect(sub_objs, source=model, nullable=True, fail_on_restricted=False)"
+      },
+      {
+        "path": "django/contrib/admin/filters.py",
+        "symbols": [
+          "SimpleListFilter.value",
+          "AllValuesFieldListFilter",
+          "AllValuesFieldListFilter.__init__",
+          "AllValuesFieldListFilter.choices"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "212:             'query_string': changelist.get_query_string(remove=[self.lookup_kwarg, self.lookup_kwarg_isnull]),"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "GenericForeignKey.get_filter_kwargs_for_object",
+          "GenericForeignKey.get_forward_related_filter",
+          "GenericForeignKey",
+          "GenericForeignKey.__get__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query_utils.py",
+        "line": "478:     def bulk_related_objects(self, objs, using=DEFAULT_DB_ALIAS):"
+      },
+      {
+        "path": "django/db/models/functions/comparison.py",
+        "symbols": [
+          "JSONObject.as_oracle",
+          "JSONObject.as_oracle.ArgJoiner",
+          "JSONObject.as_oracle.ArgJoiner.join",
+          "JSONObject.as_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/json.py",
+        "line": "103:     On MySQL, Oracle, and SQLite, if any expression is null, null is returned."
+      },
+      {
+        "path": "django/db/backends/sqlite3/features.py",
+        "symbols": [
+          "DatabaseFeatures.django_test_skips",
+          "DatabaseFeatures.supports_json_field",
+          "DatabaseFeatures",
+          "DatabaseFeatures.introspected_field_types"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "57:                 'model_fields.test_decimalfield.DecimalFieldTests.test_fetch_from_db_without_float_rounding',"
+      },
+      {
+        "path": "django/db/backends/mysql/operations.py",
+        "symbols": [
+          "DatabaseOperations.sequence_reset_by_name_sql",
+          "DatabaseOperations.adapt_datetimefield_value",
+          "DatabaseOperations.adapt_timefield_value",
+          "DatabaseOperations.binary_placeholder_sql"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "180:         # MySQL and MariaDB < 10.5.0 don't support an INSERT...RETURNING"
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.get_db_prep_value",
+          "ForeignKey.db_check",
+          "ForeignKey.db_parameters",
+          "ForeignKey.db_type"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query_utils.py",
+        "line": "28:     RelatedIsNull, RelatedLessThan, RelatedLessThanOrEqual,"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "ForeignKeyDeferredAttribute",
+          "ForeignKeyDeferredAttribute.__set__",
+          "create_forward_many_to_many_manager.ManyRelatedManager._remove_prefetched_objects",
+          "create_reverse_many_to_one_manager.RelatedManager._remove_prefetched_objects"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "744:                         old_objs = set(self.using(db).all())"
+      },
+      {
+        "path": "django/contrib/admin/views/main.py",
+        "symbols": [
+          "ChangeList.get_query_string",
+          "ChangeList",
+          "ChangeList.__init__",
+          "ChangeList._get_default_ordering"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "11:     IS_POPUP_VAR, TO_FIELD_VAR, IncorrectLookupParameters,"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._check_model_name_db_lookup_clashes",
+          "Model._check_fields",
+          "Model._check_local_fields",
+          "Model._check_single_primary_key"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "2052:     ordered_obj.objects.db_manager(using).filter(**filter_args).bulk_update(["
+      },
+      {
+        "path": "django/db/models/expressions.py",
+        "symbols": [
+          "SQLiteNumericMixin",
+          "SQLiteNumericMixin.as_sqlite",
+          "Value.as_sql",
+          "BaseExpression._convert_value_noop"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "18: class SQLiteNumericMixin:"
+      },
+      {
+        "path": "django/db/backends/sqlite3/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection._get_foreign_key_constraints",
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_primary_key_column",
+          "DatabaseIntrospection.get_table_description"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "384:             # SQLite 3.8.9+ has 5 columns, however older versions only give 3"
+      },
+      {
+        "path": "django/db/backends/base/operations.py",
+        "symbols": [
+          "BaseDatabaseOperations.cache_key_culling_sql",
+          "BaseDatabaseOperations.sequence_reset_by_name_sql",
+          "BaseDatabaseOperations.sequence_reset_sql",
+          "BaseDatabaseOperations.adapt_datefield_value"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "79:         Return an SQL query that retrieves the first cache key greater than the"
+      },
+      {
+        "path": "django/db/backends/postgresql/operations.py",
+        "symbols": [
+          "DatabaseOperations.sequence_reset_by_name_sql",
+          "DatabaseOperations.sequence_reset_sql",
+          "DatabaseOperations.adapt_datefield_value",
+          "DatabaseOperations.adapt_datetimefield_value"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "160:     def sequence_reset_sql(self, style, model_list):"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.sql_mode",
+          "CursorWrapper",
+          "CursorWrapper.__getattr__",
+          "CursorWrapper.__init__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "351:                 # MariaDB < 10.4.3 doesn't automatically use the JSON_VALID as"
+      },
+      {
+        "path": "django/db/backends/mysql/features.py",
+        "symbols": [
+          "DatabaseFeatures.is_sql_auto_is_null_enabled",
+          "DatabaseFeatures.can_introspect_json_field",
+          "DatabaseFeatures.django_test_skips",
+          "DatabaseFeatures.supports_json_field"
+        ],
+        "distance": 2,
+        "via": "django/utils/functional.py",
+        "line": "61:                 'model_fields.test_textfield.TextFieldTests.test_emoji',"
+      },
+      {
+        "path": "django/db/backends/oracle/features.py",
+        "symbols": [
+          "DatabaseFeatures.has_json_object_function",
+          "DatabaseFeatures",
+          "DatabaseFeatures.introspected_field_types",
+          "DatabaseFeatures.supports_collation_on_charfield"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "88:             'model_fields.test_jsonfield.TestQuerying.test_usage_in_subquery',"
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper.cx_oracle_version",
+          "DatabaseWrapper.oracle_version",
+          "OracleParam",
+          "OracleParam.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "285:     # Oracle doesn't support releasing savepoints. But we fake them when query"
+      },
+      {
+        "path": "django/contrib/postgres/fields/array.py",
+        "symbols": [
+          "ArrayField._from_db_value",
+          "ArrayField.get_db_prep_value",
+          "ArrayLenTransform.as_sql",
+          "IndexTransform.as_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/models/lookups.py",
+        "line": "7: from django.db.models import Field, Func, IntegerField, Transform, Value"
+      },
+      {
+        "path": "django/contrib/gis/db/backends/oracle/operations.py",
+        "symbols": [
+          "OracleOperations.geo_db_type",
+          "OracleOperations",
+          "OracleOperations.convert_extent",
+          "OracleOperations.geo_quote_name"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "122:             # Generally, Oracle returns a polygon for the extent -- however,"
+      },
+      {
+        "path": "django/db/backends/base/features.py",
+        "symbols": [
+          "BaseDatabaseFeatures.allows_group_by_selected_pks_on_model",
+          "BaseDatabaseFeatures.supports_explaining_query_execution",
+          "BaseDatabaseFeatures",
+          "BaseDatabaseFeatures.__init__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "301:     # Does the backend use PostgreSQL-style JSON operators like '->'?"
+      },
+      {
+        "path": "django/db/backends/base/schema.py",
+        "symbols": [
+          "BaseDatabaseSchemaEditor._alter_column_null_sql",
+          "BaseDatabaseSchemaEditor._create_primary_key_sql",
+          "BaseDatabaseSchemaEditor._delete_primary_key_sql",
+          "BaseDatabaseSchemaEditor._model_indexes_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/backends/utils.py",
+        "line": "893:         (e.g. SERIAL in PostgreSQL, PostGIS fields)."
+      },
+      {
+        "path": "django/db/models/sql/subqueries.py",
+        "symbols": [
+          "UpdateQuery.add_update_fields",
+          "AggregateQuery",
+          "AggregateQuery.__init__",
+          "DeleteQuery"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "146:     def insert_values(self, fields, objs, raw=False):"
+      },
+      {
+        "path": "django/db/models/functions/text.py",
+        "symbols": [
+          "Chr.as_oracle",
+          "Left.as_oracle",
+          "OracleHashMixin",
+          "OracleHashMixin.as_oracle"
+        ],
+        "distance": 1,
+        "via": "django/db/models/lookups.py",
+        "line": "249: class SHA1(OracleHashMixin, PostgreSQLSHAMixin, Transform):"
+      },
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation._clone_test_db",
+          "BaseDatabaseCreation._create_test_db",
+          "BaseDatabaseCreation._destroy_test_db",
+          "BaseDatabaseCreation._execute_create_test_db"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "148:             # Disable constraint checks, because some databases (MySQL) doesn't"
+      },
+      {
+        "path": "django/db/models/sql/where.py",
+        "symbols": [
+          "ExtraWhere.as_sql",
+          "NothingNode.as_sql",
+          "SubqueryConstraint.as_sql",
+          "WhereNode.as_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "24:     However, a child could also be any class with as_sql() and either"
+      },
+      {
+        "path": "django/db/models/fields/related_lookups.py",
+        "symbols": [
+          "RelatedLookupMixin.as_sql",
+          "MultiColSource.get_lookup",
+          "RelatedGreaterThanOrEqual",
+          "RelatedIn.as_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "2:     Exact, GreaterThan, GreaterThanOrEqual, In, IsNull, LessThan,"
+      },
+      {
+        "path": "django/db/backends/mysql/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._alter_column_type_sql",
+          "DatabaseSchemaEditor._column_default_sql",
+          "DatabaseSchemaEditor._rename_field_sql",
+          "DatabaseSchemaEditor._set_field_new_type_null_status"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "42:         # MariaDB >= 10.5.2 and MySQL >= 8.0.4 support an"
+      },
+      {
+        "path": "django/contrib/postgres/fields/hstore.py",
+        "symbols": [
+          "KeyTransform.as_sql",
+          "KeyTransform",
+          "KeyTransform.__init__",
+          "KeyTransformFactory"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "17:         'not_a_string': _('The value of “%(key)s” is not a string or null.'),"
+      },
+      {
+        "path": "django/db/backends/sqlite3/base.py",
+        "symbols": [
+          "SQLiteCursorWrapper.convert_query",
+          "SQLiteCursorWrapper",
+          "SQLiteCursorWrapper.execute",
+          "SQLiteCursorWrapper.executemany"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/sqlite3/operations.py",
+        "line": "128:     # SQLite requires LIKE statements to include an ESCAPE clause if the value"
+      },
+      {
+        "path": "django/contrib/gis/db/models/functions.py",
+        "symbols": [
+          "AsGeoJSON.as_oracle",
+          "SQLiteDecimalToFloatMixin",
+          "SQLiteDecimalToFloatMixin.as_sqlite",
+          "Area.as_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "98: class SQLiteDecimalToFloatMixin:"
+      },
+      {
+        "path": "django/contrib/postgres/fields/ranges.py",
+        "symbols": [
+          "AdjacentToLookup",
+          "BigIntegerRangeField.db_type",
+          "DateRangeField.db_type",
+          "DateTimeRangeField.db_type"
+        ],
+        "distance": 1,
+        "via": "django/db/models/lookups.py",
+        "line": "174:         # Transform rhs value for db lookup."
+      },
+      {
+        "path": "django/contrib/sites/management.py",
+        "symbols": [
+          "create_default_site"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "32:         sequence_sql = connections[using].ops.sequence_reset_sql(no_style(), [Site])"
+      },
+      {
+        "path": "django/contrib/admin/checks.py",
+        "symbols": [
+          "BaseModelAdminChecks._check_prepopulated_fields_key",
+          "BaseModelAdminChecks._check_prepopulated_fields_value",
+          "BaseModelAdminChecks._check_prepopulated_fields_value_item",
+          "BaseModelAdminChecks._check_radio_fields_key"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "397:         \"\"\" Check that filter_vertical is a sequence of field names. \"\"\""
+      },
+      {
+        "path": "django/db/backends/sqlite3/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._collate_sql",
+          "DatabaseSchemaEditor.alter_db_table",
+          "DatabaseSchemaEditor.delete_model",
+          "DatabaseSchemaEditor.quote_value"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "92:                     'supported on SQLite < 3.26 because it would break referential '"
+      },
+      {
+        "path": "django/db/models/fields/reverse_related.py",
+        "symbols": [
+          "ForeignObjectRel.db_type",
+          "ForeignObjectRel.get_lookup",
+          "ForeignObjectRel.related_model",
+          "ForeignObjectRel"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "215:     Note: Because we somewhat abuse the Rel objects by using them as reverse"
+      },
+      {
+        "path": "django/db/backends/oracle/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_primary_key_column",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "67:         elif data_type == cx_Oracle.NCLOB and description.is_json:"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseModelFormSet.add_fields",
+          "BaseModelFormSet.add_fields.pk_is_not_editable",
+          "BaseModelFormSet.save_existing_objects",
+          "BaseModelFormSet.save_new_objects"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "401:         # However, these fields *must* be included in uniqueness checks,"
+      },
+      {
+        "path": "django/core/management/commands/loaddata.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.find_fixtures",
+          "Command.fixture_dirs"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "83:         # can return incorrect results. See Django #7572, MySQL #37735."
+      },
+      {
+        "path": "django/db/backends/oracle/creation.py",
+        "symbols": [
+          "DatabaseCreation._create_test_db",
+          "DatabaseCreation._destroy_test_db",
+          "DatabaseCreation._execute_test_db_creation",
+          "DatabaseCreation._execute_test_db_destruction"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "159:                 self.log('Tests cancelled -- test database cannot be recreated.')"
+      },
+      {
+        "path": "django/db/backends/mysql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_description.to_int",
+          "DatabaseIntrospection"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "61:         # JSON data type is an alias for LONGTEXT in MariaDB, use check"
+      },
+      {
+        "path": "django/db/backends/utils.py",
+        "symbols": [
+          "CursorDebugWrapper.debug_sql",
+          "CursorDebugWrapper",
+          "CursorDebugWrapper.execute",
+          "CursorDebugWrapper.executemany"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/oracle/operations.py",
+        "line": "37:         # (#17671). Catch errors liberally because errors in cleanup code"
+      },
+      {
+        "path": "django/contrib/gis/db/models/fields.py",
+        "symbols": [
+          "BaseSpatialField.get_db_prep_value",
+          "RasterField.from_db_value",
+          "BaseSpatialField.db_type",
+          "BaseSpatialField.get_prep_value"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "276:         of the spatial backend. For example, Oracle and MySQL require custom"
+      },
+      {
+        "path": "django/db/backends/base/introspection.py",
+        "symbols": [
+          "BaseDatabaseIntrospection.get_key_columns",
+          "BaseDatabaseIntrospection.get_primary_key_column",
+          "BaseDatabaseIntrospection.get_table_description",
+          "BaseDatabaseIntrospection.sequence_list"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "130:                 sequence_list.extend(self.get_sequences(cursor, model._meta.db_table, model._meta.local_fields))"
+      },
+      {
+        "path": "django/contrib/contenttypes/models.py",
+        "symbols": [
+          "ContentType.get_all_objects_for_this_type",
+          "ContentType.model_class",
+          "ContentType.natural_key",
+          "ContentTypeManager.get_by_natural_key"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "181:         return self.model_class()._base_manager.using(self._state.db).filter(**kwargs)"
+      },
+      {
+        "path": "django/contrib/auth/models.py",
+        "symbols": [
+          "Group.natural_key",
+          "GroupManager.get_by_natural_key",
+          "Permission.natural_key",
+          "PermissionManager.get_by_natural_key"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "31:             content_type=ContentType.objects.db_manager(self.db).get_by_natural_key(app_label, model),"
+      },
+      {
+        "path": "django/db/backends/postgresql/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._alter_column_type_sql",
+          "DatabaseSchemaEditor._create_index_sql",
+          "DatabaseSchemaEditor._create_like_index_sql",
+          "DatabaseSchemaEditor._delete_index_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/backends/utils.py",
+        "line": "224:             model, fields, name=name, suffix=suffix, using=using, db_tablespace=db_tablespace,"
+      },
+      {
+        "path": "django/core/management/commands/inspectdb.py",
+        "symbols": [
+          "Command.handle_inspection.table2model",
+          "Command",
+          "Command.add_arguments",
+          "Command.get_field_type"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "51:             yield \"#   * Make sure each ForeignKey and OneToOneField has `on_delete` set to the desired behavior\""
+      },
+      {
+        "path": "django/contrib/gis/utils/layermapping.py",
+        "symbols": [
+          "LayerMapping.coord_transform",
+          "MissingForeignKey",
+          "InvalidDecimal",
+          "InvalidInteger"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "177:         # TODO: Support more than one geometry field / model.  However, this"
+      },
+      {
+        "path": "django/contrib/admin/widgets.py",
+        "symbols": [
+          "ForeignKeyRawIdWidget.label_and_url_for_value",
+          "ForeignKeyRawIdWidget",
+          "ForeignKeyRawIdWidget.__init__",
+          "ForeignKeyRawIdWidget.base_url_parameters"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "176:             obj = self.rel.model._default_manager.using(self.db).get(**{key: value})"
+      },
+      {
+        "path": "django/shortcuts.py",
+        "symbols": [
+          "_get_queryset",
+          "get_list_or_404",
+          "get_object_or_404",
+          "redirect"
+        ],
+        "distance": 2,
+        "via": "django/utils/functional.py",
+        "line": "78:         raise Http404('No %s matches the given query.' % queryset.model._meta.object_name)"
+      },
+      {
+        "path": "django/contrib/auth/forms.py",
+        "symbols": [
+          "AdminPasswordChangeForm",
+          "AdminPasswordChangeForm.__init__",
+          "AdminPasswordChangeForm.changed_data",
+          "AdminPasswordChangeForm.clean_password2"
+        ],
+        "distance": 2,
+        "via": "django/utils/encoding.py",
+        "line": "367:         'password_incorrect': _(\"Your old password was entered incorrectly. Please enter it again.\"),"
+      },
+      {
+        "path": "django/contrib/admin/models.py",
+        "symbols": [
+          "CHANGE",
+          "LogEntry.get_change_message",
+          "LogEntry.is_change",
+          "ACTION_FLAG_CHOICES"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "28:             change_message = json.dumps(change_message)"
+      },
+      {
+        "path": "django/db/backends/sqlite3/creation.py",
+        "symbols": [
+          "DatabaseCreation._clone_test_db",
+          "DatabaseCreation._create_test_db",
+          "DatabaseCreation._destroy_test_db",
+          "DatabaseCreation._get_test_db_name"
+        ],
+        "distance": 2,
+        "via": "django/db/backends/sqlite3/base.py",
+        "line": "86:             # Remove the SQLite database file"
+      },
+      {
+        "path": "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle",
+          "NoFastDeleteCollector"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "40:             ContentType.objects.using(db).order_by('app_label', 'model'),"
+      },
+      {
+        "path": "django/db/backends/postgresql/features.py",
+        "symbols": [
+          "DatabaseFeatures.test_collations",
+          "DatabaseFeatures",
+          "DatabaseFeatures.introspected_field_types",
+          "DatabaseFeatures.is_postgresql_10"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "64:             'indexes.tests.SchemaIndexesNotPostgreSQLTests.test_create_index_ignores_opclasses',"
+      },
+      {
+        "path": "django/contrib/gis/db/backends/spatialite/operations.py",
+        "symbols": [
+          "SpatiaLiteOperations.geo_db_type",
+          "SpatialiteNullCheckOperator.as_sql",
+          "SpatiaLiteOperations",
+          "SpatiaLiteOperations._get_spatialite_func"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/sqlite3/operations.py",
+        "line": "96:                 'Was the SpatiaLite initialization SQL loaded on this database?' % ("
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.constraint_checks_disabled",
+          "NO_DB_ALIAS",
+          "BaseDatabaseWrapper",
+          "BaseDatabaseWrapper.__init__"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "397:         SQLite does not properly start a transaction when disabling"
+      },
+      {
+        "path": "django/utils/http.py",
+        "symbols": [
+          "ETAG_MATCH",
+          "ASCTIME_DATE",
+          "MONTHS",
+          "RFC1123_DATE"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "265:         etag_matches = (ETAG_MATCH.match(etag.strip()) for etag in etag_str.split(','))"
+      },
+      {
+        "path": "django/contrib/contenttypes/admin.py",
+        "symbols": [
+          "GenericInlineModelAdminChecks",
+          "GenericInlineModelAdminChecks._check_exclude_of_parent_model",
+          "GenericInlineModelAdminChecks._check_relation",
+          "GenericInlineModelAdmin"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "125:     template = 'admin/edit_inline/stacked.html'"
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "FILTER_ARGUMENT_SEPARATOR",
+          "FILTER_SEPARATOR",
+          "FilterExpression",
+          "FilterExpression.__init__"
+        ],
+        "distance": 2,
+        "via": "django/utils/regex_helper.py",
+        "line": "626:         matches = filter_re.finditer(token)"
+      },
+      {
+        "path": "django/contrib/admin/helpers.py",
+        "symbols": [
+          "InlineAdminFormSet.fields",
+          "ACTION_CHECKBOX_NAME",
+          "ActionForm",
+          "AdminErrorList"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "208:             f, attr, value = lookup_field(field, obj, model_admin)"
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "id": 1,
+      "path": "django/contrib/admin/utils.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from django.contrib.admin.utils import (",
+          "name": "django.contrib.admin.utils"
+        }
+      ],
+      "symbols": [
+        "prepare_lookup_value",
+        "FieldIsAForeignKeyColumnName",
+        "NestedObjects",
+        "NestedObjects.__init__"
+      ],
+      "source_sha256": "1ee3541ff6712d416f45d1dc2b05acde01bcc876ebfddfb35ec9d774cb6e785a",
+      "cost": 14
+    },
+    {
+      "id": 2,
+      "path": "django/db/models/functions/comparison.py",
+      "origins": [
+        4
+      ],
+      "relations": [
+        {
+          "seed": 4,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.db.models.fields.json import JSONField",
+          "name": "django.db.models.fields.json"
+        }
+      ],
+      "symbols": [
+        "JSONObject.as_oracle",
+        "JSONObject.as_oracle.ArgJoiner",
+        "JSONObject.as_oracle.ArgJoiner.join",
+        "JSONObject.as_sql"
+      ],
+      "source_sha256": "887bd2a9ef9d3acd6cac7a54e764ff61b468008a63fa3a3313fa08467cf8fa39",
+      "cost": 14
+    },
+    {
+      "id": 3,
+      "path": "django/contrib/admin/filters.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 378,
+          "statement": "        from django.contrib.admin.filters import SimpleListFilter",
+          "name": "django.contrib.admin.filters"
+        }
+      ],
+      "symbols": [
+        "SimpleListFilter.value",
+        "AllValuesFieldListFilter",
+        "AllValuesFieldListFilter.__init__",
+        "AllValuesFieldListFilter.choices"
+      ],
+      "source_sha256": "aa52a3ea0c1b48719718bb38acf312b5380f8bbdd9ec725d60807b08e226ecbb",
+      "cost": 14
+    },
+    {
+      "id": 4,
+      "path": "django/db/models/deletion.py",
+      "origins": [
+        5,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 19,
+          "statement": "from django.db.models.deletion import Collector",
+          "name": "django.db.models.deletion"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.db.models import query_utils, signals, sql",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "Collector.add_restricted_objects",
+        "Collector.clear_restricted_objects_from_queryset",
+        "Collector.clear_restricted_objects_from_set",
+        "Collector.instances_with_model"
+      ],
+      "source_sha256": "682e69f55c1dd9955e4b85b8d2b623643b0c69f2d8a720652962bc0c70503026",
+      "cost": 14
+    },
+    {
+      "id": 5,
+      "path": "django/contrib/contenttypes/fields.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 16,
+          "statement": "from django.db.models.query_utils import PathInfo",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "GenericForeignKey.get_filter_kwargs_for_object",
+        "GenericForeignKey.get_forward_related_filter",
+        "GenericForeignKey",
+        "GenericForeignKey.__get__"
+      ],
+      "source_sha256": "146c95907c9576dcdef4897c1250697e875f4b567c377f8555c815e0a7b30b46",
+      "cost": 14
+    },
+    {
+      "id": 6,
+      "path": "django/db/models/fields/related_descriptors.py",
+      "origins": [
+        5,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imported_by",
+          "line": 69,
+          "statement": "from django.db.models.query import QuerySet",
+          "name": "django.db.models.query"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 70,
+          "statement": "from django.db.models.query_utils import DeferredAttribute",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "ForeignKeyDeferredAttribute",
+        "ForeignKeyDeferredAttribute.__set__",
+        "create_forward_many_to_many_manager.ManyRelatedManager._remove_prefetched_objects",
+        "create_reverse_many_to_one_manager.RelatedManager._remove_prefetched_objects"
+      ],
+      "source_sha256": "b581ed54b01171554cac91343b5eb8ec8365c857087762625799ec031365fb17",
+      "cost": 14
+    },
+    {
+      "id": 7,
+      "path": "django/contrib/admin/views/main.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 722,
+          "statement": "        from django.contrib.admin.views.main import ChangeList",
+          "name": "django.contrib.admin.views.main"
+        }
+      ],
+      "symbols": [
+        "ChangeList.get_query_string",
+        "ChangeList",
+        "ChangeList.__init__",
+        "ChangeList._get_default_ordering"
+      ],
+      "source_sha256": "168a0cac3cafed4f1b746086de44b27ff000c42f6c311c6589cf1f39771a67e1",
+      "cost": 14
+    },
+    {
+      "id": 8,
+      "path": "django/db/backends/base/operations.py",
+      "origins": [
+        1,
+        7
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 7,
+          "statement": "from django.db.backends.base.operations import BaseDatabaseOperations",
+          "name": "django.db.backends.base.operations"
+        },
+        {
+          "seed": 7,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.db.backends.base.operations import BaseDatabaseOperations",
+          "name": "django.db.backends.base.operations"
+        }
+      ],
+      "symbols": [
+        "BaseDatabaseOperations.cache_key_culling_sql",
+        "BaseDatabaseOperations.sequence_reset_by_name_sql",
+        "BaseDatabaseOperations.sequence_reset_sql",
+        "BaseDatabaseOperations.adapt_datefield_value"
+      ],
+      "source_sha256": "97a8e715b8931ffa611f1ff821feed083018a704cab35c3ad230dcfec59b2382",
+      "cost": 14
+    },
+    {
+      "id": 9,
+      "path": "django/db/models/functions/text.py",
+      "origins": [
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 5,
+          "statement": "from django.db.models.lookups import Transform",
+          "name": "django.db.models.lookups"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.models.fields import CharField, IntegerField",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "Chr.as_oracle",
+        "Left.as_oracle",
+        "OracleHashMixin",
+        "OracleHashMixin.as_oracle"
+      ],
+      "source_sha256": "d708dea40ffe9b4f065ecdcda5bd039156344a97aae4dc32cb02bc0396f27c20",
+      "cost": 14
+    },
+    {
+      "id": 10,
+      "path": "django/contrib/gis/db/backends/oracle/operations.py",
+      "origins": [
+        1
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imported_by",
+          "line": 21,
+          "statement": "from django.db.backends.oracle.operations import DatabaseOperations",
+          "name": "django.db.backends.oracle.operations"
+        }
+      ],
+      "symbols": [
+        "OracleOperations.geo_db_type",
+        "OracleOperations",
+        "OracleOperations.convert_extent",
+        "OracleOperations.geo_quote_name"
+      ],
+      "source_sha256": "8da50fe6973b912e9f2b5d16f368240e6cf14e53d417c914d2bb8b77e8f132d6",
+      "cost": 14
+    },
+    {
+      "id": 11,
+      "path": "django/db/models/fields/related.py",
+      "origins": [
+        8,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 14,
+          "statement": "from django.db.models.query_utils import PathInfo",
+          "name": "django.db.models.query_utils"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 19,
+          "statement": "from . import Field",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "ForeignKey.get_db_prep_value",
+        "ForeignKey.db_check",
+        "ForeignKey.db_parameters",
+        "ForeignKey.db_type"
+      ],
+      "source_sha256": "27ec27033703556f34222c6dca1f870c839b8f48716db7e242bb5ae9d91261b4",
+      "cost": 14
+    },
+    {
+      "id": 12,
+      "path": "django/db/models/expressions.py",
+      "origins": [
+        1,
+        2,
+        3,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 10,
+          "statement": "from django.db.models.expressions import RawSQL",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.db.models.expressions import F, OrderBy, RawSQL, Ref, Value",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 24,
+          "statement": "from django.db.models.expressions import (",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 20,
+          "statement": "from django.db.models.expressions import Case, Expression, F, Ref, Value, When",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 7,
+          "statement": "from django.db.models.expressions import Case, Exists, Func, Value, When",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 7,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.db.models.expressions import Col",
+          "name": "django.db.models.expressions"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 12,
+          "statement": "from django.db.models.query_utils import Q",
+          "name": "django.db.models.query_utils"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 399,
+          "statement": "            from django.db.models.expressions import Col",
+          "name": "django.db.models.expressions"
+        }
+      ],
+      "symbols": [
+        "SQLiteNumericMixin",
+        "SQLiteNumericMixin.as_sqlite",
+        "Value.as_sql",
+        "BaseExpression._convert_value_noop"
+      ],
+      "source_sha256": "19630293bbef227e24e7c6fcb88e8b5e3d3cf923feba46c16dcbe148a270e728",
+      "cost": 14
+    },
+    {
+      "id": 13,
+      "path": "django/db/models/base.py",
+      "origins": [
+        5
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imported_by",
+          "line": 31,
+          "statement": "from django.db.models.query import F, Q",
+          "name": "django.db.models.query"
+        }
+      ],
+      "symbols": [
+        "Model._check_model_name_db_lookup_clashes",
+        "Model._check_fields",
+        "Model._check_local_fields",
+        "Model._check_single_primary_key"
+      ],
+      "source_sha256": "77d3c507a1b5af668cf68154171c0c5c1df78bea3b87a9927c61be7bb27dac58",
+      "cost": 14
+    },
+    {
+      "id": 14,
+      "path": "django/contrib/postgres/fields/array.py",
+      "origins": [
+        6
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 9,
+          "statement": "from django.db.models.lookups import Exact, In",
+          "name": "django.db.models.lookups"
+        }
+      ],
+      "symbols": [
+        "ArrayField._from_db_value",
+        "ArrayField.get_db_prep_value",
+        "ArrayLenTransform.as_sql",
+        "IndexTransform.as_sql"
+      ],
+      "source_sha256": "dde48150cf4e9e61b2e53a9e99091d73d8b372847507c77717c63f9ffeb2765a",
+      "cost": 14
+    },
+    {
+      "id": 15,
+      "path": "django/db/backends/oracle/base.py",
+      "origins": [
+        1
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from .base import Database",
+          "name": "django.db.backends.oracle.base"
+        }
+      ],
+      "symbols": [
+        "DatabaseWrapper.cx_oracle_version",
+        "DatabaseWrapper.oracle_version",
+        "OracleParam",
+        "OracleParam.__init__"
+      ],
+      "source_sha256": "2088c0f7a922f7563145c4a9bf2a61b007e65e0dd844f45d4ccf500ff43eaa66",
+      "cost": 14
+    },
+    {
+      "id": 16,
+      "path": "django/db/models/fields/related_lookups.py",
+      "origins": [
+        3,
+        6
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 28,
+          "statement": "from django.db.models.fields.related_lookups import MultiColSource",
+          "name": "django.db.models.fields.related_lookups"
+        },
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 1,
+          "statement": "from django.db.models.lookups import (",
+          "name": "django.db.models.lookups"
+        }
+      ],
+      "symbols": [
+        "RelatedLookupMixin.as_sql",
+        "MultiColSource.get_lookup",
+        "RelatedGreaterThanOrEqual",
+        "RelatedIn.as_sql"
+      ],
+      "source_sha256": "c066118696c1fed1725942048f11a97afdc22e525a19c269bcf6cb6760e63958",
+      "cost": 12
+    },
+    {
+      "id": 17,
+      "path": "django/db/models/sql/subqueries.py",
+      "origins": [
+        3,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 449,
+          "statement": "            from django.db.models.sql.subqueries import AggregateQuery",
+          "name": "django.db.models.sql.subqueries"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 6,
+          "statement": "from django.db.models.query_utils import Q",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "UpdateQuery.add_update_fields",
+        "AggregateQuery",
+        "AggregateQuery.__init__",
+        "DeleteQuery"
+      ],
+      "source_sha256": "e44713c20b68662d355b876a8e2bf8501a4b073ec2f8828f0d00749f72619187",
+      "cost": 14
+    },
+    {
+      "id": 18,
+      "path": "django/db/models/sql/where.py",
+      "origins": [
+        1,
+        3
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.db.models.sql.where import WhereNode",
+          "name": "django.db.models.sql.where"
+        },
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 37,
+          "statement": "from django.db.models.sql.where import (",
+          "name": "django.db.models.sql.where"
+        }
+      ],
+      "symbols": [
+        "ExtraWhere.as_sql",
+        "NothingNode.as_sql",
+        "SubqueryConstraint.as_sql",
+        "WhereNode.as_sql"
+      ],
+      "source_sha256": "9e4b0094b5ba23a6ff8887527b2c0868fea3dd46f72b6710a1749d0cfcb45aee",
+      "cost": 14
+    },
+    {
+      "id": 19,
+      "path": "django/contrib/postgres/fields/ranges.py",
+      "origins": [
+        6
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.db.models.lookups import PostgresOperatorLookup",
+          "name": "django.db.models.lookups"
+        }
+      ],
+      "symbols": [
+        "AdjacentToLookup",
+        "BigIntegerRangeField.db_type",
+        "DateRangeField.db_type",
+        "DateTimeRangeField.db_type"
+      ],
+      "source_sha256": "0d598ea3a0d76e0e2f33c056a615eb9c0b4c25a58e9c355d824e0f48df41d0c9",
+      "cost": 14
+    },
+    {
+      "id": 20,
+      "path": "django/db/models/__init__.py",
+      "origins": [
+        1,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.db.models import AutoField, Exists, ExpressionWrapper",
+          "name": "django.db.models"
+        },
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 6,
+          "statement": "from django.db.models import lookups",
+          "name": "django.db.models"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 17,
+          "statement": "from django.db.models import AutoField, DateField, DateTimeField, sql",
+          "name": "django.db.models"
+        },
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 25,
+          "statement": "from django.db.models.lookups import Lookup, Transform",
+          "name": "django.db.models.lookups"
+        },
+        {
+          "seed": 7,
+          "direction": "imports",
+          "line": 9,
+          "statement": "from django.db import DatabaseError, NotSupportedError, models",
+          "name": "django.db.models"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 28,
+          "statement": "from django.db.models.query_utils import FilteredRelation, Q",
+          "name": "django.db.models.query_utils"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 18,
+          "statement": "from django.db.models.fields import *  # NOQA",
+          "name": "django.db.models.fields"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 31,
+          "statement": "from django.db import models, router, transaction",
+          "name": "django.db.models"
+        }
+      ],
+      "symbols": [
+        "__all__"
+      ],
+      "source_sha256": "58d2bc75bfb0af671f389314bb9cd270bd39f070f8ddad84f1604f2e7c701694",
+      "cost": 14
+    },
+    {
+      "id": 21,
+      "path": "django/db/models/fields/reverse_related.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 16,
+          "statement": "from . import BLANK_CHOICE_DASH",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "ForeignObjectRel.db_type",
+        "ForeignObjectRel.get_lookup",
+        "ForeignObjectRel.related_model",
+        "ForeignObjectRel"
+      ],
+      "source_sha256": "fb47bda1890e956feef523a188cd9ab701fa80cc6823683ad522b01822904617",
+      "cost": 14
+    },
+    {
+      "id": 22,
+      "path": "django/db/backends/sqlite3/base.py",
+      "origins": [
+        7
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 34,
+          "statement": "from .operations import DatabaseOperations",
+          "name": "django.db.backends.sqlite3.operations"
+        }
+      ],
+      "symbols": [
+        "SQLiteCursorWrapper.convert_query",
+        "SQLiteCursorWrapper",
+        "SQLiteCursorWrapper.execute",
+        "SQLiteCursorWrapper.executemany"
+      ],
+      "source_sha256": "55f4f64ef682215b6f71e26576796c5ebad669452583c9b336491264ae881512",
+      "cost": 12
+    },
+    {
+      "id": 23,
+      "path": "django/contrib/admin/models.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 811,
+          "statement": "        from django.contrib.admin.models import ADDITION, LogEntry",
+          "name": "django.contrib.admin.models"
+        }
+      ],
+      "symbols": [
+        "CHANGE",
+        "LogEntry.get_change_message",
+        "LogEntry.is_change",
+        "ACTION_FLAG_CHOICES"
+      ],
+      "source_sha256": "2bd2c07b1df55ba68154a359592b485af3f2229fc0305d745f3988a69d17af5e",
+      "cost": 14
+    },
+    {
+      "id": 24,
+      "path": "django/db/models/functions/math.py",
+      "origins": [
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 9,
+          "statement": "from django.db.models.lookups import Transform",
+          "name": "django.db.models.lookups"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.db.models.fields import FloatField, IntegerField",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "Ceil.as_oracle",
+        "Cot.as_oracle",
+        "Degrees.as_oracle",
+        "Pi.as_oracle"
+      ],
+      "source_sha256": "0f79d639fc88f1d645c298a879f5aac28735a01962630bf582fb9bfba14008be",
+      "cost": 14
+    },
+    {
+      "id": 25,
+      "path": "django/db/models/options.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 11,
+          "statement": "from django.db.models.query_utils import PathInfo",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "Options.db_returning_fields",
+        "Options.fields.is_not_a_generic_foreign_key",
+        "Options._forward_fields_map",
+        "Options._get_fields"
+      ],
+      "source_sha256": "885ef8a13029ab0c8f8c1bc9d9561e239701deb61060a2d2dfbce5fa71da8c01",
+      "cost": 14
+    },
+    {
+      "id": 26,
+      "path": "django/contrib/contenttypes/models.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 64,
+          "statement": "    from django.contrib.contenttypes.models import ContentType",
+          "name": "django.contrib.contenttypes.models"
+        }
+      ],
+      "symbols": [
+        "ContentType.get_all_objects_for_this_type",
+        "ContentType.model_class",
+        "ContentType.natural_key",
+        "ContentTypeManager.get_by_natural_key"
+      ],
+      "source_sha256": "c6f703d445e6dad477959ddc4d023c5edb4f81e2943368c92cebbe49b4bb4911",
+      "cost": 14
+    },
+    {
+      "id": 27,
+      "path": "django/forms/models.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 34,
+          "statement": "from django.forms.models import (",
+          "name": "django.forms.models"
+        }
+      ],
+      "symbols": [
+        "BaseModelFormSet.add_fields",
+        "BaseModelFormSet.add_fields.pk_is_not_editable",
+        "BaseModelFormSet.save_existing_objects",
+        "BaseModelFormSet.save_new_objects"
+      ],
+      "source_sha256": "7fa8074ae40198603cf03a61e199d842e758c31e0024a747b9b2fdfc45526d72",
+      "cost": 14
+    },
+    {
+      "id": 28,
+      "path": "django/db/backends/utils.py",
+      "origins": [
+        1
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 8,
+          "statement": "from django.db.backends.utils import strip_quotes, truncate_name",
+          "name": "django.db.backends.utils"
+        }
+      ],
+      "symbols": [
+        "CursorDebugWrapper.debug_sql",
+        "CursorDebugWrapper",
+        "CursorDebugWrapper.execute",
+        "CursorDebugWrapper.executemany"
+      ],
+      "source_sha256": "f37bc6694c836f95512952af86f847c2215ef526780cb88498aec0400bff60f2",
+      "cost": 14
+    },
+    {
+      "id": 29,
+      "path": "django/contrib/auth/admin.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.contrib.admin.options import IS_POPUP_VAR",
+          "name": "django.contrib.admin.options"
+        }
+      ],
+      "symbols": [
+        "UserAdmin.lookup_allowed",
+        "UserAdmin.user_change_password",
+        "GroupAdmin",
+        "GroupAdmin.formfield_for_manytomany"
+      ],
+      "source_sha256": "e210bc4977e7b37accea5223234dc4d26fd69a5c4b2752e846cf205896c0bc6e",
+      "cost": 14
+    },
+    {
+      "id": 30,
+      "path": "django/db/models/fields/files.py",
+      "origins": [
+        8,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 11,
+          "statement": "from django.db.models.query_utils import DeferredAttribute",
+          "name": "django.db.models.query_utils"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 10,
+          "statement": "from django.db.models.fields import Field",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "FileField._check_primary_key",
+        "FileField.get_prep_value",
+        "ImageField.update_dimension_fields",
+        "FieldFile"
+      ],
+      "source_sha256": "546de27c8b21c70405106c67f63d7caef22c0ac927421d10b625b8c86c8b7210",
+      "cost": 14
+    },
+    {
+      "id": 31,
+      "path": "django/contrib/admin/checks.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 12,
+          "statement": "from django.contrib.admin.checks import (",
+          "name": "django.contrib.admin.checks"
+        }
+      ],
+      "symbols": [
+        "BaseModelAdminChecks._check_prepopulated_fields_key",
+        "BaseModelAdminChecks._check_prepopulated_fields_value",
+        "BaseModelAdminChecks._check_prepopulated_fields_value_item",
+        "BaseModelAdminChecks._check_radio_fields_key"
+      ],
+      "source_sha256": "1315c2ac8188819d343e8bf4d380a19f38a4b088ef7eed07bbec50fc6a0ee254",
+      "cost": 14
+    },
+    {
+      "id": 32,
+      "path": "django/utils/http.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 45,
+          "statement": "from django.utils.http import urlencode",
+          "name": "django.utils.http"
+        }
+      ],
+      "symbols": [
+        "ETAG_MATCH",
+        "ASCTIME_DATE",
+        "MONTHS",
+        "RFC1123_DATE"
+      ],
+      "source_sha256": "2b015fed364d86cd03461d6d4310bbc9d40c70806e7cad1777ea089107e5f455",
+      "cost": 14
+    },
+    {
+      "id": 33,
+      "path": "django/contrib/admin/widgets.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.contrib.admin import helpers, widgets",
+          "name": "django.contrib.admin.widgets"
+        }
+      ],
+      "symbols": [
+        "ForeignKeyRawIdWidget.label_and_url_for_value",
+        "ForeignKeyRawIdWidget",
+        "ForeignKeyRawIdWidget.__init__",
+        "ForeignKeyRawIdWidget.base_url_parameters"
+      ],
+      "source_sha256": "c41fc83c1dfd8983b943a3ba6662c5d5569eb743a8fcc8225b958ec70265c10b",
+      "cost": 14
+    },
+    {
+      "id": 34,
+      "path": "django/contrib/contenttypes/admin.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets",
+          "name": "django.contrib.admin.options"
+        }
+      ],
+      "symbols": [
+        "GenericInlineModelAdminChecks",
+        "GenericInlineModelAdminChecks._check_exclude_of_parent_model",
+        "GenericInlineModelAdminChecks._check_relation",
+        "GenericInlineModelAdmin"
+      ],
+      "source_sha256": "409394829bec907c39dc0966236722a1ba0d8ada28420d96b1418edbbe367db4",
+      "cost": 14
+    },
+    {
+      "id": 35,
+      "path": "django/contrib/gis/db/models/lookups.py",
+      "origins": [
+        3
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imported_by",
+          "line": 5,
+          "statement": "from django.db.models.sql.query import Query",
+          "name": "django.db.models.sql.query"
+        }
+      ],
+      "symbols": [
+        "DistanceLookupFromFunction.as_sql",
+        "GISLookup.as_sql",
+        "GISLookup.get_db_prep_lookup",
+        "RasterBandTransform.as_sql"
+      ],
+      "source_sha256": "790f5b4b7183e6006db83643f8af0b1a7d8c297518345c63fdd1ab117ac7ac6e",
+      "cost": 14
+    },
+    {
+      "id": 36,
+      "path": "django/contrib/admin/helpers.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from django.contrib.admin import helpers, widgets",
+          "name": "django.contrib.admin.helpers"
+        }
+      ],
+      "symbols": [
+        "InlineAdminFormSet.fields",
+        "ACTION_CHECKBOX_NAME",
+        "ActionForm",
+        "AdminErrorList"
+      ],
+      "source_sha256": "f051d01c17b56f62c6b3a55a8c9f1842e3fdc83acc15c7e7098304f9c2a5d6f5",
+      "cost": 14
+    },
+    {
+      "id": 37,
+      "path": "django/contrib/gis/db/backends/spatialite/operations.py",
+      "origins": [
+        7
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imported_by",
+          "line": 15,
+          "statement": "from django.db.backends.sqlite3.operations import DatabaseOperations",
+          "name": "django.db.backends.sqlite3.operations"
+        }
+      ],
+      "symbols": [
+        "SpatiaLiteOperations.geo_db_type",
+        "SpatialiteNullCheckOperator.as_sql",
+        "SpatiaLiteOperations",
+        "SpatiaLiteOperations._get_spatialite_func"
+      ],
+      "source_sha256": "e04868c518118cedb529b2c6f5a689b64e9d32b97d4e4984fa63be9f18a3176d",
+      "cost": 14
+    },
+    {
+      "id": 38,
+      "path": "django/db/models/indexes.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.db.models.query_utils import Q",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "Index._get_condition_sql",
+        "Index.create_sql",
+        "Index.remove_sql",
+        "Index.set_name_with_model"
+      ],
+      "source_sha256": "94e2e57bd5e732f7f926cfa01c00f07840a085628f68df5549d78ae054c4b371",
+      "cost": 13
+    },
+    {
+      "id": 39,
+      "path": "django/utils/tree.py",
+      "origins": [
+        3,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 43,
+          "statement": "from django.utils.tree import Node",
+          "name": "django.utils.tree"
+        },
+        {
+          "seed": 8,
+          "direction": "imports",
+          "line": 16,
+          "statement": "from django.utils import tree",
+          "name": "django.utils.tree"
+        }
+      ],
+      "symbols": [
+        "Node",
+        "Node.__bool__",
+        "Node.__contains__",
+        "Node.__deepcopy__"
+      ],
+      "source_sha256": "e56f5792105a1e9e79787108a35d1d0cc26f2bbc8da0743e0d8b96d37292c42b",
+      "cost": 14
+    },
+    {
+      "id": 40,
+      "path": "django/contrib/gis/db/models/proxy.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.db.models.query_utils import DeferredAttribute",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "SpatialProxy",
+        "SpatialProxy.__get__",
+        "SpatialProxy.__init__",
+        "SpatialProxy.__set__"
+      ],
+      "source_sha256": "ca33568235e922a7acfba5a850a4e22ea53ee2a498eaac8ab1d319d86558e814",
+      "cost": 13
+    },
+    {
+      "id": 41,
+      "path": "django/db/backends/mysql/compiler.py",
+      "origins": [
+        2
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.db.models.sql import compiler",
+          "name": "django.db.models.sql.compiler"
+        }
+      ],
+      "symbols": [
+        "SQLAggregateCompiler",
+        "SQLCompiler",
+        "SQLCompiler.as_subquery_condition",
+        "SQLDeleteCompiler"
+      ],
+      "source_sha256": "04cb0321674cded9ab237b97f85f15cfb21c9c6838f25be39a2f778edb117b98",
+      "cost": 14
+    },
+    {
+      "id": 42,
+      "path": "django/db/models/functions/datetime.py",
+      "origins": [
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 8,
+          "statement": "from django.db.models.lookups import (",
+          "name": "django.db.models.lookups"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 5,
+          "statement": "from django.db.models.fields import (",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "Extract.as_sql",
+        "TruncBase.as_sql",
+        "TruncBase.convert_value",
+        "TruncDate.as_sql"
+      ],
+      "source_sha256": "10bf24a616da3040a220ee265babbb7ccef67ea39fc27cee10ab3c3d02c39863",
+      "cost": 14
+    },
+    {
+      "id": 43,
+      "path": "django/utils/html.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 44,
+          "statement": "from django.utils.html import format_html",
+          "name": "django.utils.html"
+        }
+      ],
+      "symbols": [
+        "_json_script_escapes",
+        "json_script",
+        "DOTS",
+        "MLStripper"
+      ],
+      "source_sha256": "af99603b380368a3057dc989bbba9f3d9191e507a0673ddbb6b915ba059cbedf",
+      "cost": 14
+    },
+    {
+      "id": 44,
+      "path": "django/http/response.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 40,
+          "statement": "from django.http.response import HttpResponseBase",
+          "name": "django.http.response"
+        }
+      ],
+      "symbols": [
+        "JsonResponse",
+        "JsonResponse.__init__",
+        "BadHeaderError",
+        "FileResponse"
+      ],
+      "source_sha256": "98a659e4de5ed99e360895030bb4760bbeb838400a889745a63c6011b3691404",
+      "cost": 14
+    },
+    {
+      "id": 45,
+      "path": "django/db/models/sql/datastructures.py",
+      "origins": [
+        3
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 34,
+          "statement": "from django.db.models.sql.datastructures import (",
+          "name": "django.db.models.sql.datastructures"
+        }
+      ],
+      "symbols": [
+        "BaseTable.as_sql",
+        "Join.as_sql",
+        "BaseTable",
+        "BaseTable.__eq__"
+      ],
+      "source_sha256": "f162c8267568343ae7ed23355974828b179f3250d73e5a751f98935102b0cda1",
+      "cost": 14
+    },
+    {
+      "id": 46,
+      "path": "django/utils/dateparse.py",
+      "origins": [
+        7,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 7,
+          "direction": "imports",
+          "line": 13,
+          "statement": "from django.utils.dateparse import parse_date, parse_datetime, parse_time",
+          "name": "django.utils.dateparse"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 20,
+          "statement": "from django.utils.dateparse import (",
+          "name": "django.utils.dateparse"
+        }
+      ],
+      "symbols": [
+        "date_re",
+        "datetime_re",
+        "iso8601_duration_re",
+        "parse_date"
+      ],
+      "source_sha256": "137618b59b1483052d3efc06ce5b68f2f9aac0c5fb13ba3b45eaf8f736a2a291",
+      "cost": 14
+    },
+    {
+      "id": 47,
+      "path": "django/contrib/postgres/fields/jsonb.py",
+      "origins": [
+        4
+      ],
+      "relations": [
+        {
+          "seed": 4,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.db.models.fields.json import (",
+          "name": "django.db.models.fields.json"
+        }
+      ],
+      "symbols": [
+        "KeyTextTransform",
+        "KeyTextTransform.__init__",
+        "KeyTransform",
+        "KeyTransform.__init__"
+      ],
+      "source_sha256": "68e0966a209f5c25dc9f1f49d5a1060507c639db93a1e5d77faf993962be514e",
+      "cost": 14
+    },
+    {
+      "id": 48,
+      "path": "django/db/models/functions/mixins.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.models.fields import DecimalField, FloatField, IntegerField",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "FixDurationInputMixin.as_oracle",
+        "FixDecimalInputMixin",
+        "FixDecimalInputMixin.as_postgresql",
+        "FixDurationInputMixin"
+      ],
+      "source_sha256": "952ae72c3f2f9958f1a674600a895c74c8f76972e274150d4cc67f395e310f0f",
+      "cost": 14
+    },
+    {
+      "id": 49,
+      "path": "django/db/models/manager.py",
+      "origins": [
+        5
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 210,
+          "statement": "        from django.db.models.manager import Manager",
+          "name": "django.db.models.manager"
+        }
+      ],
+      "symbols": [
+        "BaseManager.db",
+        "BaseManager.db_manager",
+        "BaseManager",
+        "BaseManager.__class_getitem__"
+      ],
+      "source_sha256": "20157113fdd07ce58636c570b641b058abb39b0dbe48f51416d30e6f266a6459",
+      "cost": 14
+    },
+    {
+      "id": 50,
+      "path": "django/db/models/constraints.py",
+      "origins": [
+        3,
+        8
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imported_by",
+          "line": 4,
+          "statement": "from django.db.models.sql.query import Query",
+          "name": "django.db.models.sql.query"
+        },
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.models.query_utils import Q",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "BaseConstraint.constraint_sql",
+        "BaseConstraint.create_sql",
+        "BaseConstraint.remove_sql",
+        "CheckConstraint._get_check_sql"
+      ],
+      "source_sha256": "51abe9c9296e71a99800a5a0a26b9599f5c493953196edc32f6761d66670013f",
+      "cost": 14
+    },
+    {
+      "id": 51,
+      "path": "django/utils/timezone.py",
+      "origins": [
+        1,
+        5,
+        7,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 1,
+          "direction": "imports",
+          "line": 12,
+          "statement": "from django.utils import timezone",
+          "name": "django.utils.timezone"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 25,
+          "statement": "from django.utils import timezone",
+          "name": "django.utils.timezone"
+        },
+        {
+          "seed": 7,
+          "direction": "imports",
+          "line": 12,
+          "statement": "from django.utils import timezone",
+          "name": "django.utils.timezone"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 18,
+          "statement": "from django.utils import timezone",
+          "name": "django.utils.timezone"
+        }
+      ],
+      "symbols": [
+        "__all__",
+        "_active",
+        "_get_timezone_name",
+        "activate"
+      ],
+      "source_sha256": "fc9be8775a8db6ec2b543c70a9d0c4d98349b688bd5a892be6dce30d42aeaabe",
+      "cost": 14
+    },
+    {
+      "id": 52,
+      "path": "django/core/validators.py",
+      "origins": [
+        9
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 14,
+          "statement": "from django.core import checks, exceptions, validators",
+          "name": "django.core.validators"
+        }
+      ],
+      "symbols": [
+        "MaxValueValidator",
+        "MaxValueValidator.compare",
+        "MinValueValidator",
+        "MinValueValidator.compare"
+      ],
+      "source_sha256": "49d57c95156c4635acba92cda63b3a324793ad06a03f5406f0e5f044adfa321a",
+      "cost": 14
+    },
+    {
+      "id": 53,
+      "path": "django/db/models/aggregates.py",
+      "origins": [
+        3,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 3,
+          "direction": "imports",
+          "line": 22,
+          "statement": "from django.db.models.aggregates import Count",
+          "name": "django.db.models.aggregates"
+        },
+        {
+          "seed": 9,
+          "direction": "imported_by",
+          "line": 6,
+          "statement": "from django.db.models.fields import IntegerField",
+          "name": "django.db.models.fields"
+        }
+      ],
+      "symbols": [
+        "Aggregate.as_sql",
+        "Aggregate.get_source_fields",
+        "Count.convert_value",
+        "Aggregate"
+      ],
+      "source_sha256": "33f3d6476a56d42cfefef4c7607bec506d5bbd12d77065a972b716b51a20b708",
+      "cost": 14
+    },
+    {
+      "id": 54,
+      "path": "django/db/models/utils.py",
+      "origins": [
+        5
+      ],
+      "relations": [
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 24,
+          "statement": "from django.db.models.utils import create_namedtuple_class, resolve_callables",
+          "name": "django.db.models.utils"
+        }
+      ],
+      "symbols": [
+        "make_model_tuple",
+        "create_namedtuple_class",
+        "create_namedtuple_class.__reduce__",
+        "resolve_callables"
+      ],
+      "source_sha256": "a7f5453e7ac4142217815a5181c82515fcc030c10e95e1669a3a20e5f4850378",
+      "cost": 14
+    },
+    {
+      "id": 55,
+      "path": "django/forms/widgets.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 38,
+          "statement": "from django.forms.widgets import CheckboxSelectMultiple, SelectMultiple",
+          "name": "django.forms.widgets"
+        }
+      ],
+      "symbols": [
+        "NullBooleanSelect.format_value",
+        "NullBooleanSelect.value_from_datadict",
+        "CheckboxInput.format_value",
+        "CheckboxInput.value_from_datadict"
+      ],
+      "source_sha256": "a02e6336b960c74439bf732b25f6fa361d510b1cdfa83a6523acc2efe9f216c2",
+      "cost": 14
+    },
+    {
+      "id": 56,
+      "path": "django/core/paginator.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 30,
+          "statement": "from django.core.paginator import Paginator",
+          "name": "django.core.paginator"
+        }
+      ],
+      "symbols": [
+        "EmptyPage",
+        "InvalidPage",
+        "Page",
+        "Page.__getitem__"
+      ],
+      "source_sha256": "e652f8c5abd53d7234862b36476d352cd65eedb0d767d889e240429d4d63e287",
+      "cost": 14
+    },
+    {
+      "id": 57,
+      "path": "django/utils/translation/__init__.py",
+      "origins": [
+        4,
+        9,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 8,
+          "statement": "from django.utils.translation import gettext_lazy as _",
+          "name": "django.utils.translation"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 28,
+          "statement": "from django.utils.translation import gettext_lazy as _",
+          "name": "django.utils.translation"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 50,
+          "statement": "from django.utils.translation import gettext as _, ngettext",
+          "name": "django.utils.translation"
+        }
+      ],
+      "symbols": [
+        "LANGUAGE_SESSION_KEY",
+        "Trans",
+        "Trans.__getattr__",
+        "TranslatorCommentWarning"
+      ],
+      "source_sha256": "b933b15e02bbb6217b3bef4c4122f17e89f261a8a0c43dd2fc5c45916d3f45b3",
+      "cost": 14
+    },
+    {
+      "id": 58,
+      "path": "django/utils/text.py",
+      "origins": [
+        9,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 27,
+          "statement": "from django.utils.text import capfirst",
+          "name": "django.utils.text"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 47,
+          "statement": "from django.utils.text import (",
+          "name": "django.utils.text"
+        }
+      ],
+      "symbols": [
+        "compress_sequence",
+        "StreamingBuffer",
+        "StreamingBuffer.read",
+        "Truncator"
+      ],
+      "source_sha256": "85020d5ab2639e18c6e3ee8a3754a2db45a196c6bb7a1a4db1abefec941e4cde",
+      "cost": 14
+    },
+    {
+      "id": 59,
+      "path": "django/contrib/postgres/lookups.py",
+      "origins": [
+        6
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imported_by",
+          "line": 2,
+          "statement": "from django.db.models.lookups import PostgresOperatorLookup",
+          "name": "django.db.models.lookups"
+        }
+      ],
+      "symbols": [
+        "HasKey",
+        "HasKeys.get_prep_lookup",
+        "SearchLookup",
+        "SearchLookup.process_lhs"
+      ],
+      "source_sha256": "15cabe726157d57c643b58dd8cc079b54ed49f75a1eecd20912afa3dc8654852",
+      "cost": 11
+    },
+    {
+      "id": 60,
+      "path": "django/utils/datastructures.py",
+      "origins": [
+        6,
+        9
+      ],
+      "relations": [
+        {
+          "seed": 6,
+          "direction": "imports",
+          "line": 12,
+          "statement": "from django.utils.datastructures import OrderedSet",
+          "name": "django.utils.datastructures"
+        },
+        {
+          "seed": 9,
+          "direction": "imports",
+          "line": 19,
+          "statement": "from django.utils.datastructures import DictWrapper",
+          "name": "django.utils.datastructures"
+        }
+      ],
+      "symbols": [
+        "MultiValueDictKeyError",
+        "MultiValueDict",
+        "MultiValueDict.__copy__",
+        "MultiValueDict.__deepcopy__"
+      ],
+      "source_sha256": "c2feb514ca1120fcc67b6ceaa43befdc92924ee5eefa00065c4b0c1fa55ec118",
+      "cost": 14
+    },
+    {
+      "id": 61,
+      "path": "django/db/models/fields/mixins.py",
+      "origins": [
+        4
+      ],
+      "relations": [
+        {
+          "seed": 4,
+          "direction": "imports",
+          "line": 11,
+          "statement": "from .mixins import CheckFieldDefaultMixin",
+          "name": "django.db.models.fields.mixins"
+        }
+      ],
+      "symbols": [
+        "FieldCacheMixin.delete_cached_value",
+        "FieldCacheMixin.get_cached_value",
+        "FieldCacheMixin.set_cached_value",
+        "CheckFieldDefaultMixin"
+      ],
+      "source_sha256": "fe1b71986f9cc552497ba33514b9f6ac84e819222780fdd836146f951b1ae488",
+      "cost": 14
+    },
+    {
+      "id": 62,
+      "path": "django/db/transaction.py",
+      "origins": [
+        2,
+        5,
+        10
+      ],
+      "relations": [
+        {
+          "seed": 2,
+          "direction": "imports",
+          "line": 16,
+          "statement": "from django.db.transaction import TransactionManagementError",
+          "name": "django.db.transaction"
+        },
+        {
+          "seed": 5,
+          "direction": "imports",
+          "line": 13,
+          "statement": "from django.db import (",
+          "name": "django.db.transaction"
+        },
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 31,
+          "statement": "from django.db import models, router, transaction",
+          "name": "django.db.transaction"
+        }
+      ],
+      "symbols": [
+        "Atomic",
+        "Atomic.__enter__",
+        "Atomic.__exit__",
+        "Atomic.__init__"
+      ],
+      "source_sha256": "91adcadd49102bf5ad0d7901df363137a63b4ada0166310147022354c99728be",
+      "cost": 14
+    },
+    {
+      "id": 63,
+      "path": "django/contrib/admin/exceptions.py",
+      "origins": [
+        10
+      ],
+      "relations": [
+        {
+          "seed": 10,
+          "direction": "imports",
+          "line": 15,
+          "statement": "from django.contrib.admin.exceptions import DisallowedModelAdminToField",
+          "name": "django.contrib.admin.exceptions"
+        }
+      ],
+      "symbols": [
+        "DisallowedModelAdminLookup",
+        "DisallowedModelAdminToField"
+      ],
+      "source_sha256": "3115c3cc805960f1f8344750103d0a1e583c011f20122fe632c9581418747045",
+      "cost": 7
+    },
+    {
+      "id": 64,
+      "path": "django/contrib/auth/apps.py",
+      "origins": [
+        8
+      ],
+      "relations": [
+        {
+          "seed": 8,
+          "direction": "imported_by",
+          "line": 3,
+          "statement": "from django.db.models.query_utils import DeferredAttribute",
+          "name": "django.db.models.query_utils"
+        }
+      ],
+      "symbols": [
+        "AuthConfig",
+        "AuthConfig.ready"
+      ],
+      "source_sha256": "8e9f657f2b9dda4d54f30ccdfcfd0d38cf53c8b53c63d553cd770c523df6deb8",
+      "cost": 12
+    }
+  ],
+  "witnesses": [
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/utils.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 17,
+      "source": "from django.contrib.admin.utils import ("
+    },
+    {
+      "from": "django/db/models/fields/json.py",
+      "path": "django/db/models/functions/comparison.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/comparison.py",
+      "imported": "django/db/models/fields/json.py",
+      "name": "django.db.models.fields.json",
+      "line": 4,
+      "source": "from django.db.models.fields.json import JSONField"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/filters.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/filters.py",
+      "name": "django.contrib.admin.filters",
+      "line": 378,
+      "source": "        from django.contrib.admin.filters import SimpleListFilter"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/deletion.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/deletion.py",
+      "name": "django.db.models.deletion",
+      "line": 19,
+      "source": "from django.db.models.deletion import Collector"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/deletion.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/deletion.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 8,
+      "source": "from django.db.models import query_utils, signals, sql"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/contrib/contenttypes/fields.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/fields.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 16,
+      "source": "from django.db.models.query_utils import PathInfo"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/fields/related_descriptors.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/related_descriptors.py",
+      "imported": "django/db/models/query.py",
+      "name": "django.db.models.query",
+      "line": 69,
+      "source": "from django.db.models.query import QuerySet"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/fields/related_descriptors.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/related_descriptors.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 70,
+      "source": "from django.db.models.query_utils import DeferredAttribute"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/views/main.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/views/main.py",
+      "name": "django.contrib.admin.views.main",
+      "line": 722,
+      "source": "        from django.contrib.admin.views.main import ChangeList"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/backends/base/operations.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 7,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/db/backends/base/operations.py",
+      "direction": "imports",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 10,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/functions/text.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/text.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 5,
+      "source": "from django.db.models.lookups import Transform"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/text.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/text.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 3,
+      "source": "from django.db.models.fields import CharField, IntegerField"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/contrib/gis/db/backends/oracle/operations.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/backends/oracle/operations.py",
+      "imported": "django/db/backends/oracle/operations.py",
+      "name": "django.db.backends.oracle.operations",
+      "line": 21,
+      "source": "from django.db.backends.oracle.operations import DatabaseOperations"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/fields/related.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 14,
+      "source": "from django.db.models.query_utils import PathInfo"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/related.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 19,
+      "source": "from . import Field"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 10,
+      "source": "from django.db.models.expressions import RawSQL"
+    },
+    {
+      "from": "django/db/models/sql/compiler.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/compiler.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 9,
+      "source": "from django.db.models.expressions import F, OrderBy, RawSQL, Ref, Value"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 24,
+      "source": "from django.db.models.expressions import ("
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 20,
+      "source": "from django.db.models.expressions import Case, Expression, F, Ref, Value, When"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/lookups.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 7,
+      "source": "from django.db.models.expressions import Case, Exists, Func, Value, When"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 11,
+      "source": "from django.db.models.expressions import Col"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/expressions.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 12,
+      "source": "from django.db.models.query_utils import Q"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 399,
+      "source": "            from django.db.models.expressions import Col"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/query.py",
+      "name": "django.db.models.query",
+      "line": 31,
+      "source": "from django.db.models.query import F, Q"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/contrib/postgres/fields/array.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/fields/array.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 9,
+      "source": "from django.db.models.lookups import Exact, In"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/backends/oracle/base.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/backends/oracle/base.py",
+      "name": "django.db.backends.oracle.base",
+      "line": 17,
+      "source": "from .base import Database"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/fields/related_lookups.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/fields/related_lookups.py",
+      "name": "django.db.models.fields.related_lookups",
+      "line": 28,
+      "source": "from django.db.models.fields.related_lookups import MultiColSource"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/fields/related_lookups.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/related_lookups.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 1,
+      "source": "from django.db.models.lookups import ("
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/subqueries.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/subqueries.py",
+      "name": "django.db.models.sql.subqueries",
+      "line": 449,
+      "source": "            from django.db.models.sql.subqueries import AggregateQuery"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/sql/subqueries.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/sql/subqueries.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 6,
+      "source": "from django.db.models.query_utils import Q"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/models/sql/where.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/models/sql/where.py",
+      "name": "django.db.models.sql.where",
+      "line": 11,
+      "source": "from django.db.models.sql.where import WhereNode"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/where.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/where.py",
+      "name": "django.db.models.sql.where",
+      "line": 37,
+      "source": "from django.db.models.sql.where import ("
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/contrib/postgres/fields/ranges.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/fields/ranges.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 8,
+      "source": "from django.db.models.lookups import PostgresOperatorLookup"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 9,
+      "source": "from django.db.models import AutoField, Exists, ExpressionWrapper"
+    },
+    {
+      "from": "django/db/models/fields/json.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/json.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 6,
+      "source": "from django.db.models import lookups"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 17,
+      "source": "from django.db.models import AutoField, DateField, DateTimeField, sql"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/__init__.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 25,
+      "source": "from django.db.models.lookups import Lookup, Transform"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 9,
+      "source": "from django.db import DatabaseError, NotSupportedError, models"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/__init__.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 28,
+      "source": "from django.db.models.query_utils import FilteredRelation, Q"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/__init__.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 18,
+      "source": "from django.db.models.fields import *  # NOQA"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 31,
+      "source": "from django.db import models, router, transaction"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/reverse_related.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/reverse_related.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 16,
+      "source": "from . import BLANK_CHOICE_DASH"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/db/backends/sqlite3/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/base.py",
+      "imported": "django/db/backends/sqlite3/operations.py",
+      "name": "django.db.backends.sqlite3.operations",
+      "line": 34,
+      "source": "from .operations import DatabaseOperations"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/models.py",
+      "name": "django.contrib.admin.models",
+      "line": 811,
+      "source": "        from django.contrib.admin.models import ADDITION, LogEntry"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/functions/math.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/math.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 9,
+      "source": "from django.db.models.lookups import Transform"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/math.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/math.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 4,
+      "source": "from django.db.models.fields import FloatField, IntegerField"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/options.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/options.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 11,
+      "source": "from django.db.models.query_utils import PathInfo"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/contenttypes/models.py",
+      "name": "django.contrib.contenttypes.models",
+      "line": 64,
+      "source": "    from django.contrib.contenttypes.models import ContentType"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/models.py",
+      "name": "django.forms.models",
+      "line": 34,
+      "source": "from django.forms.models import ("
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/db/backends/utils.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/backends/utils.py",
+      "name": "django.db.backends.utils",
+      "line": 8,
+      "source": "from django.db.backends.utils import strip_quotes, truncate_name"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/auth/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 3,
+      "source": "from django.contrib.admin.options import IS_POPUP_VAR"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/fields/files.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/files.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 11,
+      "source": "from django.db.models.query_utils import DeferredAttribute"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/files.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/files.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 10,
+      "source": "from django.db.models.fields import Field"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/checks.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/checks.py",
+      "name": "django.contrib.admin.checks",
+      "line": 12,
+      "source": "from django.contrib.admin.checks import ("
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 45,
+      "source": "from django.utils.http import urlencode"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/widgets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/widgets.py",
+      "name": "django.contrib.admin.widgets",
+      "line": 11,
+      "source": "from django.contrib.admin import helpers, widgets"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 4,
+      "source": "from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/contrib/gis/db/models/lookups.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/models/lookups.py",
+      "imported": "django/db/models/sql/query.py",
+      "name": "django.db.models.sql.query",
+      "line": 5,
+      "source": "from django.db.models.sql.query import Query"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/helpers.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/helpers.py",
+      "name": "django.contrib.admin.helpers",
+      "line": 11,
+      "source": "from django.contrib.admin import helpers, widgets"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/contrib/gis/db/backends/spatialite/operations.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/backends/spatialite/operations.py",
+      "imported": "django/db/backends/sqlite3/operations.py",
+      "name": "django.db.backends.sqlite3.operations",
+      "line": 15,
+      "source": "from django.db.backends.sqlite3.operations import DatabaseOperations"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/indexes.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/indexes.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 2,
+      "source": "from django.db.models.query_utils import Q"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/utils/tree.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/utils/tree.py",
+      "name": "django.utils.tree",
+      "line": 43,
+      "source": "from django.utils.tree import Node"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/utils/tree.py",
+      "direction": "imports",
+      "importer": "django/db/models/query_utils.py",
+      "imported": "django/utils/tree.py",
+      "name": "django.utils.tree",
+      "line": 16,
+      "source": "from django.utils import tree"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/contrib/gis/db/models/proxy.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/models/proxy.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 8,
+      "source": "from django.db.models.query_utils import DeferredAttribute"
+    },
+    {
+      "from": "django/db/models/sql/compiler.py",
+      "path": "django/db/backends/mysql/compiler.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/compiler.py",
+      "imported": "django/db/models/sql/compiler.py",
+      "name": "django.db.models.sql.compiler",
+      "line": 2,
+      "source": "from django.db.models.sql import compiler"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/db/models/functions/datetime.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/datetime.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 8,
+      "source": "from django.db.models.lookups import ("
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/datetime.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/datetime.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 5,
+      "source": "from django.db.models.fields import ("
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/html.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/html.py",
+      "name": "django.utils.html",
+      "line": 44,
+      "source": "from django.utils.html import format_html"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/http/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/http/response.py",
+      "name": "django.http.response",
+      "line": 40,
+      "source": "from django.http.response import HttpResponseBase"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/datastructures.py",
+      "name": "django.db.models.sql.datastructures",
+      "line": 34,
+      "source": "from django.db.models.sql.datastructures import ("
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/utils/dateparse.py",
+      "direction": "imports",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/utils/dateparse.py",
+      "name": "django.utils.dateparse",
+      "line": 13,
+      "source": "from django.utils.dateparse import parse_date, parse_datetime, parse_time"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/dateparse.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/dateparse.py",
+      "name": "django.utils.dateparse",
+      "line": 20,
+      "source": "from django.utils.dateparse import ("
+    },
+    {
+      "from": "django/db/models/fields/json.py",
+      "path": "django/contrib/postgres/fields/jsonb.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/fields/jsonb.py",
+      "imported": "django/db/models/fields/json.py",
+      "name": "django.db.models.fields.json",
+      "line": 4,
+      "source": "from django.db.models.fields.json import ("
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/mixins.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/mixins.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 3,
+      "source": "from django.db.models.fields import DecimalField, FloatField, IntegerField"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/manager.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/manager.py",
+      "name": "django.db.models.manager",
+      "line": 210,
+      "source": "        from django.db.models.manager import Manager"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/constraints.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/constraints.py",
+      "imported": "django/db/models/sql/query.py",
+      "name": "django.db.models.sql.query",
+      "line": 4,
+      "source": "from django.db.models.sql.query import Query"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/db/models/constraints.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/constraints.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 3,
+      "source": "from django.db.models.query_utils import Q"
+    },
+    {
+      "from": "django/db/backends/oracle/operations.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 12,
+      "source": "from django.utils import timezone"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 25,
+      "source": "from django.utils import timezone"
+    },
+    {
+      "from": "django/db/backends/sqlite3/operations.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 12,
+      "source": "from django.utils import timezone"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 18,
+      "source": "from django.utils import timezone"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/core/validators.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/core/validators.py",
+      "name": "django.core.validators",
+      "line": 14,
+      "source": "from django.core import checks, exceptions, validators"
+    },
+    {
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/aggregates.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/aggregates.py",
+      "name": "django.db.models.aggregates",
+      "line": 22,
+      "source": "from django.db.models.aggregates import Count"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/aggregates.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/aggregates.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 6,
+      "source": "from django.db.models.fields import IntegerField"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/utils.py",
+      "name": "django.db.models.utils",
+      "line": 24,
+      "source": "from django.db.models.utils import create_namedtuple_class, resolve_callables"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/widgets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 38,
+      "source": "from django.forms.widgets import CheckboxSelectMultiple, SelectMultiple"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/core/paginator.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/core/paginator.py",
+      "name": "django.core.paginator",
+      "line": 30,
+      "source": "from django.core.paginator import Paginator"
+    },
+    {
+      "from": "django/db/models/fields/json.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/json.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 8,
+      "source": "from django.utils.translation import gettext_lazy as _"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 28,
+      "source": "from django.utils.translation import gettext_lazy as _"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 50,
+      "source": "from django.utils.translation import gettext as _, ngettext"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 27,
+      "source": "from django.utils.text import capfirst"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 47,
+      "source": "from django.utils.text import ("
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/contrib/postgres/lookups.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/lookups.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 2,
+      "source": "from django.db.models.lookups import PostgresOperatorLookup"
+    },
+    {
+      "from": "django/db/models/lookups.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/lookups.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 12,
+      "source": "from django.utils.datastructures import OrderedSet"
+    },
+    {
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 19,
+      "source": "from django.utils.datastructures import DictWrapper"
+    },
+    {
+      "from": "django/db/models/fields/json.py",
+      "path": "django/db/models/fields/mixins.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/json.py",
+      "imported": "django/db/models/fields/mixins.py",
+      "name": "django.db.models.fields.mixins",
+      "line": 11,
+      "source": "from .mixins import CheckFieldDefaultMixin"
+    },
+    {
+      "from": "django/db/models/sql/compiler.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/compiler.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 16,
+      "source": "from django.db.transaction import TransactionManagementError"
+    },
+    {
+      "from": "django/db/models/query.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 13,
+      "source": "from django.db import ("
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 31,
+      "source": "from django.db import models, router, transaction"
+    },
+    {
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/exceptions.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/exceptions.py",
+      "name": "django.contrib.admin.exceptions",
+      "line": 15,
+      "source": "from django.contrib.admin.exceptions import DisallowedModelAdminToField"
+    },
+    {
+      "from": "django/db/models/query_utils.py",
+      "path": "django/contrib/auth/apps.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/apps.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 3,
+      "source": "from django.db.models.query_utils import DeferredAttribute"
+    }
+  ],
+  "snapshot_id": "snapshot_d8d3379979be2715773a005e",
+  "source_056_sha256": "172bc069558b39bd468612ea01ab7387c831d7d546c8e38347a1475acb0a437a",
+  "prompt": "Score NEW neighboring target files worth reading to investigate this issue. This task ONLY scores the supplied targets; do not generate search queries, file paths, or navigation plans. Already-read files provide context and are not selectable. Each target has a numeric id and real import evidence from one or more already-read files. imports means seed imports target; imported_by means target imports seed. Relation count alone is not evidence of fault or usefulness. Use the issue and source clues to return at most TWELVE DISTINCT listed target ids, with integer score 1 (weak) through 4 (strong), for their value as next source reads. Missing targets score zero. Return an empty list if no listed read is useful. Read priority is not a final edit prediction. Return only {\"scores\":[{\"id\":1,\"score\":4}]}.\n{\"issue\": \"Using __isnull=True on a KeyTransform should not match JSON null on SQLite and Oracle\\nDescription\\n\\t\\nThe KeyTransformIsNull lookup borrows the logic from HasKey for isnull=False, which is correct. If isnull=True, the query should only match objects that do not have the key. The query is correct for MariaDB, MySQL, and PostgreSQL. However, on SQLite and Oracle, the query also matches objects that have the key with the value null, which is incorrect.\\nTo confirm, edit tests.model_fields.test_jsonfield.TestQuerying.test_isnull_key. For the first assertion, change\\n\\t\\tself.assertSequenceEqual(\\n\\t\\t\\tNullableJSONModel.objects.filter(value__a__isnull=True),\\n\\t\\t\\tself.objs[:3] + self.objs[5:],\\n\\t\\t)\\nto\\n\\t\\tself.assertSequenceEqual(\\n\\t\\t\\tNullableJSONModel.objects.filter(value__j__isnull=True),\\n\\t\\t\\tself.objs[:4] + self.objs[5:],\\n\\t\\t)\\nThe test previously only checks with value__a which could not catch this behavior because the value is not JSON null.\\n\", \"already_read\": [{\"seed\": 1, \"path\": \"django/db/backends/oracle/operations.py\", \"source\": \"290:         # https://cx-oracle.readthedocs.io/en/latest/cursor.html#Cursor.statement\\n291:         # The DB API definition does not define this attribute.\\n292:         statement = cursor.statement\\n293:         # Unlike Psycopg's `query` and MySQLdb`'s `_executed`, cx_Oracle's\\n294:         # `statement` doesn't contain the query parameters. Substitute\\n295:         # parameters manually.\\n296:         if isinstance(params, (tuple, list)):\\n412:         truncated_tables = {table.upper() for table in tables}\\n413:         constraints = set()\\n414:         # Oracle's TRUNCATE CASCADE only works with ON DELETE CASCADE foreign\\n415:         # keys which Django doesn't define. Emulate the PostgreSQL behavior\\n416:         # which truncates all dependent tables by manually retrieving all\\n417:         # foreign key constraints and resolving dependencies.\\n418:         for table in tables:\"}, {\"seed\": 2, \"path\": \"django/db/models/sql/compiler.py\", \"source\": \"148: \\n149:     def collapse_group_by(self, expressions, having):\\n150:         # If the DB can group by primary key, then group by the primary key of\\n151:         # query's main model. Note that for PostgreSQL the GROUP BY clause must\\n152:         # include the primary key of every table, but for MySQL it is enough to\\n153:         # have the main table's primary key.\\n154:         if self.connection.features.allows_group_by_pk:\\n1401: \\n1402:     def execute_sql(self, returning_fields=None):\\n1403:         assert not (\\n1404:             returning_fields and len(self.query.objs) != 1 and\\n1405:             not self.connection.features.can_return_rows_from_bulk_insert\\n1406:         )\\n1407:         self.returning_fields = returning_fields\"}, {\"seed\": 3, \"path\": \"django/db/models/sql/query.py\", \"source\": \"461:             if not inner_query.distinct:\\n462:                 # If the inner query uses default select and it has some\\n463:                 # aggregate annotations, then we must make sure the inner\\n464:                 # query is grouped by the main model's primary key. However,\\n465:                 # clearing the select clause can alter results if distinct is\\n466:                 # used.\\n467:                 has_existing_aggregate_annotations = any(\\n1368:                 # If someval is a nullable column, someval IS NOT NULL is\\n1369:                 # added.\\n1370:                 if isinstance(value, Col) and self.is_nullable(value.target):\\n1371:                     lookup_class = value.target.get_lookup('isnull')\\n1372:                     clause.add(lookup_class(value, False), AND)\\n1373:         return clause, used_joins if not require_outer else ()\\n1374: \"}, {\"seed\": 4, \"path\": \"django/db/models/fields/json.py\", \"source\": \"487:     pass\\n488: \\n489: \\n490: class KeyTransformLte(KeyTransformNumericLookupMixin, lookups.LessThanOrEqual):\\n491:     pass\\n492: \\n493: \\n495:     pass\\n496: \\n497: \\n498: class KeyTransformGte(KeyTransformNumericLookupMixin, lookups.GreaterThanOrEqual):\\n499:     pass\\n500: \\n501: \"}, {\"seed\": 5, \"path\": \"django/db/models/query.py\", \"source\": \"706:             batch_size = connections[self.db].features.max_query_params\\n707:             id_list = tuple(id_list)\\n708:             # If the database has a limit on the number of query parameters\\n709:             # (e.g. SQLite), retrieve objects in batches if necessary.\\n710:             if batch_size and batch_size < len(id_list):\\n711:                 qs = ()\\n712:                 for offset in range(0, len(id_list), batch_size):\\n1264:         if using is None:\\n1265:             using = self.db\\n1266:         query = sql.InsertQuery(self.model, ignore_conflicts=ignore_conflicts)\\n1267:         query.insert_values(fields, objs, raw=raw)\\n1268:         return query.get_compiler(using=using).execute_sql(returning_fields)\\n1269:     _insert.alters_data = True\\n1270:     _insert.queryset_only = False\"}, {\"seed\": 6, \"path\": \"django/db/models/lookups.py\", \"source\": \"272: \\n273: \\n274: class PostgresOperatorLookup(FieldGetDbPrepValueMixin, Lookup):\\n275:     \\\"\\\"\\\"Lookup defined by operators on PostgreSQL.\\\"\\\"\\\"\\n276:     postgres_operator = None\\n277: \\n278:     def as_postgresql(self, compiler, connection):\\n510:         if not isinstance(self.rhs, bool):\\n511:             # When the deprecation ends, replace with:\\n512:             # raise ValueError(\\n513:             #     'The QuerySet value for an isnull lookup must be True or '\\n514:             #     'False.'\\n515:             # )\\n516:             warnings.warn(\"}, {\"seed\": 7, \"path\": \"django/db/backends/sqlite3/operations.py\", \"source\": \"162:                 values = self._quote_params_for_last_executed_query(values)\\n163:                 params = dict(zip(params, values))\\n164:             return sql % params\\n165:         # For consistency with SQLiteCursorWrapper.execute(), just return sql\\n166:         # when there are no parameters. See #13648 and #17158.\\n167:         else:\\n168:             return sql\\n246:             if settings.USE_TZ:\\n247:                 value = timezone.make_naive(value, self.connection.timezone)\\n248:             else:\\n249:                 raise ValueError(\\\"SQLite backend does not support timezone-aware datetimes when USE_TZ is False.\\\")\\n250: \\n251:         return str(value)\\n252: \"}, {\"seed\": 8, \"path\": \"django/db/models/query_utils.py\", \"source\": \"223:     @classmethod\\n224:     def _unregister_lookup(cls, lookup, lookup_name=None):\\n225:         \\\"\\\"\\\"\\n226:         Remove given lookup from cls lookups. For use in tests only as it's\\n227:         not thread-safe.\\n228:         \\\"\\\"\\\"\\n229:         if lookup_name is None:\\n235:     \\\"\\\"\\\"\\n236:     Return True if this field should be used to descend deeper for\\n237:     select_related() purposes. Used by both the query construction code\\n238:     (sql.query.fill_related_selections()) and the model instance creation code\\n239:     (query.get_klass_info()).\\n240: \\n241:     Arguments:\"}, {\"seed\": 9, \"path\": \"django/db/models/fields/__init__.py\", \"source\": \"761:     def db_returning(self):\\n762:         \\\"\\\"\\\"\\n763:         Private API intended only to be used by Django itself. Currently only\\n764:         the PostgreSQL backend supports returning multiple fields on a model.\\n765:         \\\"\\\"\\\"\\n766:         return False\\n767: \\n1578:     \\\"\\\"\\\"\\n1579:     Store timedelta objects.\\n1580: \\n1581:     Use interval on PostgreSQL, INTERVAL DAY TO SECOND on Oracle, and bigint\\n1582:     of microseconds on other databases.\\n1583:     \\\"\\\"\\\"\\n1584:     empty_strings_allowed = False\"}, {\"seed\": 10, \"path\": \"django/contrib/admin/options.py\", \"source\": \"1183:             args=(quote(obj.pk),),\\n1184:             current_app=self.admin_site.name,\\n1185:         )\\n1186:         # Add a link to the object's change form if the user can edit the obj.\\n1187:         if self.has_change_permission(request, obj):\\n1188:             obj_repr = format_html('<a href=\\\"{}\\\">{}</a>', urlquote(obj_url), obj)\\n1189:         else:\\n1482: \\n1483:     def get_inline_formsets(self, request, formsets, inline_instances, obj=None):\\n1484:         # Edit permissions on parent model are required for editable inlines.\\n1485:         can_edit_parent = self.has_change_permission(request, obj) if obj else self.has_add_permission(request)\\n1486:         inline_admin_formsets = []\\n1487:         for inline, formset in zip(inline_instances, formsets):\\n1488:             fieldsets = list(inline.get_fieldsets(request, obj))\"}], \"new_targets\": [{\"id\": 1, \"target\": \"django/contrib/admin/utils.py\", \"symbols\": [\"prepare_lookup_value\", \"FieldIsAForeignKeyColumnName\", \"NestedObjects\", \"NestedObjects.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from django.contrib.admin.utils import (\", \"name\": \"django.contrib.admin.utils\"}]}, {\"id\": 2, \"target\": \"django/db/models/functions/comparison.py\", \"symbols\": [\"JSONObject.as_oracle\", \"JSONObject.as_oracle.ArgJoiner\", \"JSONObject.as_oracle.ArgJoiner.join\", \"JSONObject.as_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 4, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.db.models.fields.json import JSONField\", \"name\": \"django.db.models.fields.json\"}]}, {\"id\": 3, \"target\": \"django/contrib/admin/filters.py\", \"symbols\": [\"SimpleListFilter.value\", \"AllValuesFieldListFilter\", \"AllValuesFieldListFilter.__init__\", \"AllValuesFieldListFilter.choices\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 378, \"statement\": \"        from django.contrib.admin.filters import SimpleListFilter\", \"name\": \"django.contrib.admin.filters\"}]}, {\"id\": 4, \"target\": \"django/db/models/deletion.py\", \"symbols\": [\"Collector.add_restricted_objects\", \"Collector.clear_restricted_objects_from_queryset\", \"Collector.clear_restricted_objects_from_set\", \"Collector.instances_with_model\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 19, \"statement\": \"from django.db.models.deletion import Collector\", \"name\": \"django.db.models.deletion\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.db.models import query_utils, signals, sql\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 5, \"target\": \"django/contrib/contenttypes/fields.py\", \"symbols\": [\"GenericForeignKey.get_filter_kwargs_for_object\", \"GenericForeignKey.get_forward_related_filter\", \"GenericForeignKey\", \"GenericForeignKey.__get__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 16, \"statement\": \"from django.db.models.query_utils import PathInfo\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 6, \"target\": \"django/db/models/fields/related_descriptors.py\", \"symbols\": [\"ForeignKeyDeferredAttribute\", \"ForeignKeyDeferredAttribute.__set__\", \"create_forward_many_to_many_manager.ManyRelatedManager._remove_prefetched_objects\", \"create_reverse_many_to_one_manager.RelatedManager._remove_prefetched_objects\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imported_by\", \"line\": 69, \"statement\": \"from django.db.models.query import QuerySet\", \"name\": \"django.db.models.query\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 70, \"statement\": \"from django.db.models.query_utils import DeferredAttribute\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 7, \"target\": \"django/contrib/admin/views/main.py\", \"symbols\": [\"ChangeList.get_query_string\", \"ChangeList\", \"ChangeList.__init__\", \"ChangeList._get_default_ordering\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 722, \"statement\": \"        from django.contrib.admin.views.main import ChangeList\", \"name\": \"django.contrib.admin.views.main\"}]}, {\"id\": 8, \"target\": \"django/db/backends/base/operations.py\", \"symbols\": [\"BaseDatabaseOperations.cache_key_culling_sql\", \"BaseDatabaseOperations.sequence_reset_by_name_sql\", \"BaseDatabaseOperations.sequence_reset_sql\", \"BaseDatabaseOperations.adapt_datefield_value\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 7, \"statement\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"name\": \"django.db.backends.base.operations\"}, {\"seed\": 7, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"name\": \"django.db.backends.base.operations\"}]}, {\"id\": 9, \"target\": \"django/db/models/functions/text.py\", \"symbols\": [\"Chr.as_oracle\", \"Left.as_oracle\", \"OracleHashMixin\", \"OracleHashMixin.as_oracle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 5, \"statement\": \"from django.db.models.lookups import Transform\", \"name\": \"django.db.models.lookups\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.models.fields import CharField, IntegerField\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 10, \"target\": \"django/contrib/gis/db/backends/oracle/operations.py\", \"symbols\": [\"OracleOperations.geo_db_type\", \"OracleOperations\", \"OracleOperations.convert_extent\", \"OracleOperations.geo_quote_name\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imported_by\", \"line\": 21, \"statement\": \"from django.db.backends.oracle.operations import DatabaseOperations\", \"name\": \"django.db.backends.oracle.operations\"}]}, {\"id\": 11, \"target\": \"django/db/models/fields/related.py\", \"symbols\": [\"ForeignKey.get_db_prep_value\", \"ForeignKey.db_check\", \"ForeignKey.db_parameters\", \"ForeignKey.db_type\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 14, \"statement\": \"from django.db.models.query_utils import PathInfo\", \"name\": \"django.db.models.query_utils\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 19, \"statement\": \"from . import Field\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 12, \"target\": \"django/db/models/expressions.py\", \"symbols\": [\"SQLiteNumericMixin\", \"SQLiteNumericMixin.as_sqlite\", \"Value.as_sql\", \"BaseExpression._convert_value_noop\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 10, \"statement\": \"from django.db.models.expressions import RawSQL\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 2, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.db.models.expressions import F, OrderBy, RawSQL, Ref, Value\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 3, \"direction\": \"imports\", \"line\": 24, \"statement\": \"from django.db.models.expressions import (\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 20, \"statement\": \"from django.db.models.expressions import Case, Expression, F, Ref, Value, When\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 6, \"direction\": \"imports\", \"line\": 7, \"statement\": \"from django.db.models.expressions import Case, Exists, Func, Value, When\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 7, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.db.models.expressions import Col\", \"name\": \"django.db.models.expressions\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 12, \"statement\": \"from django.db.models.query_utils import Q\", \"name\": \"django.db.models.query_utils\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 399, \"statement\": \"            from django.db.models.expressions import Col\", \"name\": \"django.db.models.expressions\"}]}, {\"id\": 13, \"target\": \"django/db/models/base.py\", \"symbols\": [\"Model._check_model_name_db_lookup_clashes\", \"Model._check_fields\", \"Model._check_local_fields\", \"Model._check_single_primary_key\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imported_by\", \"line\": 31, \"statement\": \"from django.db.models.query import F, Q\", \"name\": \"django.db.models.query\"}]}, {\"id\": 14, \"target\": \"django/contrib/postgres/fields/array.py\", \"symbols\": [\"ArrayField._from_db_value\", \"ArrayField.get_db_prep_value\", \"ArrayLenTransform.as_sql\", \"IndexTransform.as_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 9, \"statement\": \"from django.db.models.lookups import Exact, In\", \"name\": \"django.db.models.lookups\"}]}, {\"id\": 15, \"target\": \"django/db/backends/oracle/base.py\", \"symbols\": [\"DatabaseWrapper.cx_oracle_version\", \"DatabaseWrapper.oracle_version\", \"OracleParam\", \"OracleParam.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from .base import Database\", \"name\": \"django.db.backends.oracle.base\"}]}, {\"id\": 16, \"target\": \"django/db/models/fields/related_lookups.py\", \"symbols\": [\"RelatedLookupMixin.as_sql\", \"MultiColSource.get_lookup\", \"RelatedGreaterThanOrEqual\", \"RelatedIn.as_sql\"], \"source_line_cost\": 12, \"relations\": [{\"seed\": 3, \"direction\": \"imports\", \"line\": 28, \"statement\": \"from django.db.models.fields.related_lookups import MultiColSource\", \"name\": \"django.db.models.fields.related_lookups\"}, {\"seed\": 6, \"direction\": \"imported_by\", \"line\": 1, \"statement\": \"from django.db.models.lookups import (\", \"name\": \"django.db.models.lookups\"}]}, {\"id\": 17, \"target\": \"django/db/models/sql/subqueries.py\", \"symbols\": [\"UpdateQuery.add_update_fields\", \"AggregateQuery\", \"AggregateQuery.__init__\", \"DeleteQuery\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imports\", \"line\": 449, \"statement\": \"            from django.db.models.sql.subqueries import AggregateQuery\", \"name\": \"django.db.models.sql.subqueries\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 6, \"statement\": \"from django.db.models.query_utils import Q\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 18, \"target\": \"django/db/models/sql/where.py\", \"symbols\": [\"ExtraWhere.as_sql\", \"NothingNode.as_sql\", \"SubqueryConstraint.as_sql\", \"WhereNode.as_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.db.models.sql.where import WhereNode\", \"name\": \"django.db.models.sql.where\"}, {\"seed\": 3, \"direction\": \"imports\", \"line\": 37, \"statement\": \"from django.db.models.sql.where import (\", \"name\": \"django.db.models.sql.where\"}]}, {\"id\": 19, \"target\": \"django/contrib/postgres/fields/ranges.py\", \"symbols\": [\"AdjacentToLookup\", \"BigIntegerRangeField.db_type\", \"DateRangeField.db_type\", \"DateTimeRangeField.db_type\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.db.models.lookups import PostgresOperatorLookup\", \"name\": \"django.db.models.lookups\"}]}, {\"id\": 20, \"target\": \"django/db/models/__init__.py\", \"symbols\": [\"__all__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.db.models import AutoField, Exists, ExpressionWrapper\", \"name\": \"django.db.models\"}, {\"seed\": 4, \"direction\": \"imports\", \"line\": 6, \"statement\": \"from django.db.models import lookups\", \"name\": \"django.db.models\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 17, \"statement\": \"from django.db.models import AutoField, DateField, DateTimeField, sql\", \"name\": \"django.db.models\"}, {\"seed\": 6, \"direction\": \"imported_by\", \"line\": 25, \"statement\": \"from django.db.models.lookups import Lookup, Transform\", \"name\": \"django.db.models.lookups\"}, {\"seed\": 7, \"direction\": \"imports\", \"line\": 9, \"statement\": \"from django.db import DatabaseError, NotSupportedError, models\", \"name\": \"django.db.models\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 28, \"statement\": \"from django.db.models.query_utils import FilteredRelation, Q\", \"name\": \"django.db.models.query_utils\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 18, \"statement\": \"from django.db.models.fields import *  # NOQA\", \"name\": \"django.db.models.fields\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 31, \"statement\": \"from django.db import models, router, transaction\", \"name\": \"django.db.models\"}]}, {\"id\": 21, \"target\": \"django/db/models/fields/reverse_related.py\", \"symbols\": [\"ForeignObjectRel.db_type\", \"ForeignObjectRel.get_lookup\", \"ForeignObjectRel.related_model\", \"ForeignObjectRel\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imported_by\", \"line\": 16, \"statement\": \"from . import BLANK_CHOICE_DASH\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 22, \"target\": \"django/db/backends/sqlite3/base.py\", \"symbols\": [\"SQLiteCursorWrapper.convert_query\", \"SQLiteCursorWrapper\", \"SQLiteCursorWrapper.execute\", \"SQLiteCursorWrapper.executemany\"], \"source_line_cost\": 12, \"relations\": [{\"seed\": 7, \"direction\": \"imported_by\", \"line\": 34, \"statement\": \"from .operations import DatabaseOperations\", \"name\": \"django.db.backends.sqlite3.operations\"}]}, {\"id\": 23, \"target\": \"django/contrib/admin/models.py\", \"symbols\": [\"CHANGE\", \"LogEntry.get_change_message\", \"LogEntry.is_change\", \"ACTION_FLAG_CHOICES\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 811, \"statement\": \"        from django.contrib.admin.models import ADDITION, LogEntry\", \"name\": \"django.contrib.admin.models\"}]}, {\"id\": 24, \"target\": \"django/db/models/functions/math.py\", \"symbols\": [\"Ceil.as_oracle\", \"Cot.as_oracle\", \"Degrees.as_oracle\", \"Pi.as_oracle\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 9, \"statement\": \"from django.db.models.lookups import Transform\", \"name\": \"django.db.models.lookups\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.db.models.fields import FloatField, IntegerField\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 25, \"target\": \"django/db/models/options.py\", \"symbols\": [\"Options.db_returning_fields\", \"Options.fields.is_not_a_generic_foreign_key\", \"Options._forward_fields_map\", \"Options._get_fields\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 11, \"statement\": \"from django.db.models.query_utils import PathInfo\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 26, \"target\": \"django/contrib/contenttypes/models.py\", \"symbols\": [\"ContentType.get_all_objects_for_this_type\", \"ContentType.model_class\", \"ContentType.natural_key\", \"ContentTypeManager.get_by_natural_key\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 64, \"statement\": \"    from django.contrib.contenttypes.models import ContentType\", \"name\": \"django.contrib.contenttypes.models\"}]}, {\"id\": 27, \"target\": \"django/forms/models.py\", \"symbols\": [\"BaseModelFormSet.add_fields\", \"BaseModelFormSet.add_fields.pk_is_not_editable\", \"BaseModelFormSet.save_existing_objects\", \"BaseModelFormSet.save_new_objects\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 34, \"statement\": \"from django.forms.models import (\", \"name\": \"django.forms.models\"}]}, {\"id\": 28, \"target\": \"django/db/backends/utils.py\", \"symbols\": [\"CursorDebugWrapper.debug_sql\", \"CursorDebugWrapper\", \"CursorDebugWrapper.execute\", \"CursorDebugWrapper.executemany\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 8, \"statement\": \"from django.db.backends.utils import strip_quotes, truncate_name\", \"name\": \"django.db.backends.utils\"}]}, {\"id\": 29, \"target\": \"django/contrib/auth/admin.py\", \"symbols\": [\"UserAdmin.lookup_allowed\", \"UserAdmin.user_change_password\", \"GroupAdmin\", \"GroupAdmin.formfield_for_manytomany\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.contrib.admin.options import IS_POPUP_VAR\", \"name\": \"django.contrib.admin.options\"}]}, {\"id\": 30, \"target\": \"django/db/models/fields/files.py\", \"symbols\": [\"FileField._check_primary_key\", \"FileField.get_prep_value\", \"ImageField.update_dimension_fields\", \"FieldFile\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 11, \"statement\": \"from django.db.models.query_utils import DeferredAttribute\", \"name\": \"django.db.models.query_utils\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 10, \"statement\": \"from django.db.models.fields import Field\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 31, \"target\": \"django/contrib/admin/checks.py\", \"symbols\": [\"BaseModelAdminChecks._check_prepopulated_fields_key\", \"BaseModelAdminChecks._check_prepopulated_fields_value\", \"BaseModelAdminChecks._check_prepopulated_fields_value_item\", \"BaseModelAdminChecks._check_radio_fields_key\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 12, \"statement\": \"from django.contrib.admin.checks import (\", \"name\": \"django.contrib.admin.checks\"}]}, {\"id\": 32, \"target\": \"django/utils/http.py\", \"symbols\": [\"ETAG_MATCH\", \"ASCTIME_DATE\", \"MONTHS\", \"RFC1123_DATE\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 45, \"statement\": \"from django.utils.http import urlencode\", \"name\": \"django.utils.http\"}]}, {\"id\": 33, \"target\": \"django/contrib/admin/widgets.py\", \"symbols\": [\"ForeignKeyRawIdWidget.label_and_url_for_value\", \"ForeignKeyRawIdWidget\", \"ForeignKeyRawIdWidget.__init__\", \"ForeignKeyRawIdWidget.base_url_parameters\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.contrib.admin import helpers, widgets\", \"name\": \"django.contrib.admin.widgets\"}]}, {\"id\": 34, \"target\": \"django/contrib/contenttypes/admin.py\", \"symbols\": [\"GenericInlineModelAdminChecks\", \"GenericInlineModelAdminChecks._check_exclude_of_parent_model\", \"GenericInlineModelAdminChecks._check_relation\", \"GenericInlineModelAdmin\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets\", \"name\": \"django.contrib.admin.options\"}]}, {\"id\": 35, \"target\": \"django/contrib/gis/db/models/lookups.py\", \"symbols\": [\"DistanceLookupFromFunction.as_sql\", \"GISLookup.as_sql\", \"GISLookup.get_db_prep_lookup\", \"RasterBandTransform.as_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imported_by\", \"line\": 5, \"statement\": \"from django.db.models.sql.query import Query\", \"name\": \"django.db.models.sql.query\"}]}, {\"id\": 36, \"target\": \"django/contrib/admin/helpers.py\", \"symbols\": [\"InlineAdminFormSet.fields\", \"ACTION_CHECKBOX_NAME\", \"ActionForm\", \"AdminErrorList\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from django.contrib.admin import helpers, widgets\", \"name\": \"django.contrib.admin.helpers\"}]}, {\"id\": 37, \"target\": \"django/contrib/gis/db/backends/spatialite/operations.py\", \"symbols\": [\"SpatiaLiteOperations.geo_db_type\", \"SpatialiteNullCheckOperator.as_sql\", \"SpatiaLiteOperations\", \"SpatiaLiteOperations._get_spatialite_func\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 7, \"direction\": \"imported_by\", \"line\": 15, \"statement\": \"from django.db.backends.sqlite3.operations import DatabaseOperations\", \"name\": \"django.db.backends.sqlite3.operations\"}]}, {\"id\": 38, \"target\": \"django/db/models/indexes.py\", \"symbols\": [\"Index._get_condition_sql\", \"Index.create_sql\", \"Index.remove_sql\", \"Index.set_name_with_model\"], \"source_line_cost\": 13, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.db.models.query_utils import Q\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 39, \"target\": \"django/utils/tree.py\", \"symbols\": [\"Node\", \"Node.__bool__\", \"Node.__contains__\", \"Node.__deepcopy__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imports\", \"line\": 43, \"statement\": \"from django.utils.tree import Node\", \"name\": \"django.utils.tree\"}, {\"seed\": 8, \"direction\": \"imports\", \"line\": 16, \"statement\": \"from django.utils import tree\", \"name\": \"django.utils.tree\"}]}, {\"id\": 40, \"target\": \"django/contrib/gis/db/models/proxy.py\", \"symbols\": [\"SpatialProxy\", \"SpatialProxy.__get__\", \"SpatialProxy.__init__\", \"SpatialProxy.__set__\"], \"source_line_cost\": 13, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.db.models.query_utils import DeferredAttribute\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 41, \"target\": \"django/db/backends/mysql/compiler.py\", \"symbols\": [\"SQLAggregateCompiler\", \"SQLCompiler\", \"SQLCompiler.as_subquery_condition\", \"SQLDeleteCompiler\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.db.models.sql import compiler\", \"name\": \"django.db.models.sql.compiler\"}]}, {\"id\": 42, \"target\": \"django/db/models/functions/datetime.py\", \"symbols\": [\"Extract.as_sql\", \"TruncBase.as_sql\", \"TruncBase.convert_value\", \"TruncDate.as_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 8, \"statement\": \"from django.db.models.lookups import (\", \"name\": \"django.db.models.lookups\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 5, \"statement\": \"from django.db.models.fields import (\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 43, \"target\": \"django/utils/html.py\", \"symbols\": [\"_json_script_escapes\", \"json_script\", \"DOTS\", \"MLStripper\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 44, \"statement\": \"from django.utils.html import format_html\", \"name\": \"django.utils.html\"}]}, {\"id\": 44, \"target\": \"django/http/response.py\", \"symbols\": [\"JsonResponse\", \"JsonResponse.__init__\", \"BadHeaderError\", \"FileResponse\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 40, \"statement\": \"from django.http.response import HttpResponseBase\", \"name\": \"django.http.response\"}]}, {\"id\": 45, \"target\": \"django/db/models/sql/datastructures.py\", \"symbols\": [\"BaseTable.as_sql\", \"Join.as_sql\", \"BaseTable\", \"BaseTable.__eq__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imports\", \"line\": 34, \"statement\": \"from django.db.models.sql.datastructures import (\", \"name\": \"django.db.models.sql.datastructures\"}]}, {\"id\": 46, \"target\": \"django/utils/dateparse.py\", \"symbols\": [\"date_re\", \"datetime_re\", \"iso8601_duration_re\", \"parse_date\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 7, \"direction\": \"imports\", \"line\": 13, \"statement\": \"from django.utils.dateparse import parse_date, parse_datetime, parse_time\", \"name\": \"django.utils.dateparse\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 20, \"statement\": \"from django.utils.dateparse import (\", \"name\": \"django.utils.dateparse\"}]}, {\"id\": 47, \"target\": \"django/contrib/postgres/fields/jsonb.py\", \"symbols\": [\"KeyTextTransform\", \"KeyTextTransform.__init__\", \"KeyTransform\", \"KeyTransform.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 4, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.db.models.fields.json import (\", \"name\": \"django.db.models.fields.json\"}]}, {\"id\": 48, \"target\": \"django/db/models/functions/mixins.py\", \"symbols\": [\"FixDurationInputMixin.as_oracle\", \"FixDecimalInputMixin\", \"FixDecimalInputMixin.as_postgresql\", \"FixDurationInputMixin\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.models.fields import DecimalField, FloatField, IntegerField\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 49, \"target\": \"django/db/models/manager.py\", \"symbols\": [\"BaseManager.db\", \"BaseManager.db_manager\", \"BaseManager\", \"BaseManager.__class_getitem__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 210, \"statement\": \"        from django.db.models.manager import Manager\", \"name\": \"django.db.models.manager\"}]}, {\"id\": 50, \"target\": \"django/db/models/constraints.py\", \"symbols\": [\"BaseConstraint.constraint_sql\", \"BaseConstraint.create_sql\", \"BaseConstraint.remove_sql\", \"CheckConstraint._get_check_sql\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imported_by\", \"line\": 4, \"statement\": \"from django.db.models.sql.query import Query\", \"name\": \"django.db.models.sql.query\"}, {\"seed\": 8, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.models.query_utils import Q\", \"name\": \"django.db.models.query_utils\"}]}, {\"id\": 51, \"target\": \"django/utils/timezone.py\", \"symbols\": [\"__all__\", \"_active\", \"_get_timezone_name\", \"activate\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 1, \"direction\": \"imports\", \"line\": 12, \"statement\": \"from django.utils import timezone\", \"name\": \"django.utils.timezone\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 25, \"statement\": \"from django.utils import timezone\", \"name\": \"django.utils.timezone\"}, {\"seed\": 7, \"direction\": \"imports\", \"line\": 12, \"statement\": \"from django.utils import timezone\", \"name\": \"django.utils.timezone\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 18, \"statement\": \"from django.utils import timezone\", \"name\": \"django.utils.timezone\"}]}, {\"id\": 52, \"target\": \"django/core/validators.py\", \"symbols\": [\"MaxValueValidator\", \"MaxValueValidator.compare\", \"MinValueValidator\", \"MinValueValidator.compare\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 14, \"statement\": \"from django.core import checks, exceptions, validators\", \"name\": \"django.core.validators\"}]}, {\"id\": 53, \"target\": \"django/db/models/aggregates.py\", \"symbols\": [\"Aggregate.as_sql\", \"Aggregate.get_source_fields\", \"Count.convert_value\", \"Aggregate\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 3, \"direction\": \"imports\", \"line\": 22, \"statement\": \"from django.db.models.aggregates import Count\", \"name\": \"django.db.models.aggregates\"}, {\"seed\": 9, \"direction\": \"imported_by\", \"line\": 6, \"statement\": \"from django.db.models.fields import IntegerField\", \"name\": \"django.db.models.fields\"}]}, {\"id\": 54, \"target\": \"django/db/models/utils.py\", \"symbols\": [\"make_model_tuple\", \"create_namedtuple_class\", \"create_namedtuple_class.__reduce__\", \"resolve_callables\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 5, \"direction\": \"imports\", \"line\": 24, \"statement\": \"from django.db.models.utils import create_namedtuple_class, resolve_callables\", \"name\": \"django.db.models.utils\"}]}, {\"id\": 55, \"target\": \"django/forms/widgets.py\", \"symbols\": [\"NullBooleanSelect.format_value\", \"NullBooleanSelect.value_from_datadict\", \"CheckboxInput.format_value\", \"CheckboxInput.value_from_datadict\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 38, \"statement\": \"from django.forms.widgets import CheckboxSelectMultiple, SelectMultiple\", \"name\": \"django.forms.widgets\"}]}, {\"id\": 56, \"target\": \"django/core/paginator.py\", \"symbols\": [\"EmptyPage\", \"InvalidPage\", \"Page\", \"Page.__getitem__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 30, \"statement\": \"from django.core.paginator import Paginator\", \"name\": \"django.core.paginator\"}]}, {\"id\": 57, \"target\": \"django/utils/translation/__init__.py\", \"symbols\": [\"LANGUAGE_SESSION_KEY\", \"Trans\", \"Trans.__getattr__\", \"TranslatorCommentWarning\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 4, \"direction\": \"imports\", \"line\": 8, \"statement\": \"from django.utils.translation import gettext_lazy as _\", \"name\": \"django.utils.translation\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 28, \"statement\": \"from django.utils.translation import gettext_lazy as _\", \"name\": \"django.utils.translation\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 50, \"statement\": \"from django.utils.translation import gettext as _, ngettext\", \"name\": \"django.utils.translation\"}]}, {\"id\": 58, \"target\": \"django/utils/text.py\", \"symbols\": [\"compress_sequence\", \"StreamingBuffer\", \"StreamingBuffer.read\", \"Truncator\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 9, \"direction\": \"imports\", \"line\": 27, \"statement\": \"from django.utils.text import capfirst\", \"name\": \"django.utils.text\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 47, \"statement\": \"from django.utils.text import (\", \"name\": \"django.utils.text\"}]}, {\"id\": 59, \"target\": \"django/contrib/postgres/lookups.py\", \"symbols\": [\"HasKey\", \"HasKeys.get_prep_lookup\", \"SearchLookup\", \"SearchLookup.process_lhs\"], \"source_line_cost\": 11, \"relations\": [{\"seed\": 6, \"direction\": \"imported_by\", \"line\": 2, \"statement\": \"from django.db.models.lookups import PostgresOperatorLookup\", \"name\": \"django.db.models.lookups\"}]}, {\"id\": 60, \"target\": \"django/utils/datastructures.py\", \"symbols\": [\"MultiValueDictKeyError\", \"MultiValueDict\", \"MultiValueDict.__copy__\", \"MultiValueDict.__deepcopy__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 6, \"direction\": \"imports\", \"line\": 12, \"statement\": \"from django.utils.datastructures import OrderedSet\", \"name\": \"django.utils.datastructures\"}, {\"seed\": 9, \"direction\": \"imports\", \"line\": 19, \"statement\": \"from django.utils.datastructures import DictWrapper\", \"name\": \"django.utils.datastructures\"}]}, {\"id\": 61, \"target\": \"django/db/models/fields/mixins.py\", \"symbols\": [\"FieldCacheMixin.delete_cached_value\", \"FieldCacheMixin.get_cached_value\", \"FieldCacheMixin.set_cached_value\", \"CheckFieldDefaultMixin\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 4, \"direction\": \"imports\", \"line\": 11, \"statement\": \"from .mixins import CheckFieldDefaultMixin\", \"name\": \"django.db.models.fields.mixins\"}]}, {\"id\": 62, \"target\": \"django/db/transaction.py\", \"symbols\": [\"Atomic\", \"Atomic.__enter__\", \"Atomic.__exit__\", \"Atomic.__init__\"], \"source_line_cost\": 14, \"relations\": [{\"seed\": 2, \"direction\": \"imports\", \"line\": 16, \"statement\": \"from django.db.transaction import TransactionManagementError\", \"name\": \"django.db.transaction\"}, {\"seed\": 5, \"direction\": \"imports\", \"line\": 13, \"statement\": \"from django.db import (\", \"name\": \"django.db.transaction\"}, {\"seed\": 10, \"direction\": \"imports\", \"line\": 31, \"statement\": \"from django.db import models, router, transaction\", \"name\": \"django.db.transaction\"}]}, {\"id\": 63, \"target\": \"django/contrib/admin/exceptions.py\", \"symbols\": [\"DisallowedModelAdminLookup\", \"DisallowedModelAdminToField\"], \"source_line_cost\": 7, \"relations\": [{\"seed\": 10, \"direction\": \"imports\", \"line\": 15, \"statement\": \"from django.contrib.admin.exceptions import DisallowedModelAdminToField\", \"name\": \"django.contrib.admin.exceptions\"}]}, {\"id\": 64, \"target\": \"django/contrib/auth/apps.py\", \"symbols\": [\"AuthConfig\", \"AuthConfig.ready\"], \"source_line_cost\": 12, \"relations\": [{\"seed\": 8, \"direction\": \"imported_by\", \"line\": 3, \"statement\": \"from django.db.models.query_utils import DeferredAttribute\", \"name\": \"django.db.models.query_utils\"}]}]}",
+  "prompt_sha256": "d35c3ceef9f0185ecb7a1267d6616c99f92fb41f4b2be4b92099b19b7515afbb",
+  "estimate": 10622
+}
