@@ -1,0 +1,2710 @@
+{
+  "issue": "socket.error exception not caught/wrapped in a requests exception (ConnectionError perhaps?)\nI just noticed a case where I had a socket reset on me, and was raised to me as a raw socket error as opposed to something like a requests.exceptions.ConnectionError:\n\n```\n  File \"/home/rtdean/***/***/***/***/***/***.py\", line 67, in dir_parse\n    root = ElementTree.fromstring(response.text)\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/requests-2.3.0-py2.7.egg/requests/models.py\", line 721, in text\n    if not self.content:\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/requests-2.3.0-py2.7.egg/requests/models.py\", line 694, in content\n    self._content = bytes().join(self.iter_content(CONTENT_CHUNK_SIZE)) or bytes()\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/requests-2.3.0-py2.7.egg/requests/models.py\", line 627, in generate\n    for chunk in self.raw.stream(chunk_size, decode_content=True):\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/requests-2.3.0-py2.7.egg/requests/packages/urllib3/response.py\", line 240, in stream\n    data = self.read(amt=amt, decode_content=decode_content)\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/requests-2.3.0-py2.7.egg/requests/packages/urllib3/response.py\", line 187, in read\n    data = self._fp.read(amt)\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/httplib.py\", line 543, in read\n    return self._read_chunked(amt)\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/httplib.py\", line 612, in _read_chunked\n    value.append(self._safe_read(chunk_left))\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/httplib.py\", line 658, in _safe_read\n    chunk = self.fp.read(min(amt, MAXAMOUNT))\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/socket.py\", line 380, in read\n    data = self._sock.recv(left)\n  File \"/home/rtdean/.pyenv/versions/2.7.6/lib/python2.7/site-packages/gevent-1.0.1-py2.7-linux-x86_64.egg/gevent/socket.py\", line 385, in recv\n    return sock.recv(*args)\nsocket.error: [Errno 104] Connection reset by peer\n```\n\nNot sure if this is by accident or design... in general, I guess I'd expect a requests exception when using requests, but I can start looking for socket errors and the like as well.\n\n",
+  "seeds": [
+    "requests/packages/urllib3/response.py",
+    "requests/models.py",
+    "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/connection.py",
+    "requests/exceptions.py",
+    "requests/packages/urllib3/util/retry.py",
+    "requests/packages/urllib3/util/connection.py",
+    "requests/packages/urllib3/util/timeout.py",
+    "requests/adapters.py",
+    "requests/packages/urllib3/exceptions.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "requests/packages/urllib3/response.py",
+      "symbols": [
+        "HTTPResponse.data",
+        "HTTPResponse.from_httplib",
+        "HTTPResponse.read",
+        "HTTPResponse.stream"
+      ],
+      "source": "233:             if self._original_response and self._original_response.isclosed():\n234:                 self.release_conn()\n235: \n236:     def stream(self, amt=2**16, decode_content=None):\n237:         \"\"\"\n238:         A generator wrapper for the read() method. A call will block until\n239:         ``amt`` bytes have been read from the connection or until the\n250:             'content-encoding' header.\n251:         \"\"\"\n252:         while not is_fp_closed(self._fp):\n253:             data = self.read(amt=amt, decode_content=decode_content)\n254: \n255:             if data:\n256:                 yield data"
+    },
+    {
+      "path": "requests/models.py",
+      "symbols": [
+        "Response.iter_content.generate",
+        "CONTENT_CHUNK_SIZE",
+        "ITER_CHUNK_SIZE",
+        "Response.iter_content"
+      ],
+      "source": "634:             try:\n635:                 # Special case for urllib3.\n636:                 try:\n637:                     for chunk in self.raw.stream(chunk_size, decode_content=True):\n638:                         yield chunk\n639:                 except IncompleteRead as e:\n640:                     raise ChunkedEncodingError(e)\n701:                 if self.status_code == 0:\n702:                     self._content = None\n703:                 else:\n704:                     self._content = bytes().join(self.iter_content(CONTENT_CHUNK_SIZE)) or bytes()\n705: \n706:             except AttributeError:\n707:                 self._content = None"
+    },
+    {
+      "path": "requests/packages/urllib3/connectionpool.py",
+      "symbols": [
+        "ConnectionPool",
+        "ConnectionPool.__init__",
+        "ConnectionPool.__str__",
+        "HTTPConnectionPool"
+      ],
+      "source": "72:         return '%s(host=%r, port=%r)' % (type(self).__name__,\n73:                                          self.host, self.port)\n74: \n75: # This is taken from http://hg.python.org/cpython/file/7aaba721ebc0/Lib/socket.py#l252\n76: _blocking_errnos = set([errno.EAGAIN, errno.EWOULDBLOCK])\n77: \n78: \n315:             # In Python 3 socket.py will catch EAGAIN and return None when you\n316:             # try and read into the file pointer created by http.client, which\n317:             # instead raises a BadStatusLine exception. Instead of catching\n318:             # the exception and assuming all BadStatusLine exceptions are read\n319:             # timeouts, check for a zero timeout before making the request.\n320:             if read_timeout == 0:\n321:                 raise ReadTimeoutError("
+    },
+    {
+      "path": "requests/packages/urllib3/connection.py",
+      "symbols": [
+        "DummyConnection",
+        "HTTPConnection",
+        "HTTPConnection.__init__",
+        "HTTPConnection._new_conn"
+      ],
+      "source": "161:     def connect(self):\n162:         conn = self._new_conn()\n163:         self._prepare_conn(conn)\n164:         self.sock = ssl.wrap_socket(conn, self.key_file, self.cert_file)\n165: \n166: \n167: class VerifiedHTTPSConnection(HTTPSConnection):\n206:             # Override the host with the one we're requesting data from.\n207:             hostname = self._tunnel_host\n208: \n209:         # Wrap socket using verification with the root certs in\n210:         # trusted_root_certs\n211:         self.sock = ssl_wrap_socket(conn, self.key_file, self.cert_file,\n212:                                     cert_reqs=resolved_cert_reqs,"
+    },
+    {
+      "path": "requests/exceptions.py",
+      "symbols": [
+        "ChunkedEncodingError",
+        "ConnectionError",
+        "ContentDecodingError",
+        "HTTPError"
+      ],
+      "source": "7: This module contains the set of Requests' exceptions.\n8: \n9: \"\"\"\n10: from .packages.urllib3.exceptions import HTTPError as BaseHTTPError\n11: \n12: \n13: class RequestException(IOError):\n68: \n69: \n70: class ChunkedEncodingError(RequestException):\n71:     \"\"\"The server declared chunked encoding but sent an invalid chunk.\"\"\"\n72: \n73: \n74: class ContentDecodingError(RequestException, BaseHTTPError):"
+    },
+    {
+      "path": "requests/packages/urllib3/util/retry.py",
+      "symbols": [
+        "Retry._is_connection_error",
+        "Retry._is_read_error",
+        "Retry",
+        "Retry.__init__"
+      ],
+      "source": "33: \n34:         response = http.request('GET', 'http://example.com/', retries=False)\n35: \n36:     Errors will be wrapped in :class:`~urllib3.exceptions.MaxRetryError` unless\n37:     retries are disabled, in which case the causing exception will be raised.\n38: \n39: \n178:         time.sleep(backoff)\n179: \n180:     def _is_connection_error(self, err):\n181:         \"\"\" Errors when we're fairly sure that the server did not receive the\n182:         request, so it should be safe to retry.\n183:         \"\"\"\n184:         return isinstance(err, ConnectTimeoutError)"
+    },
+    {
+      "path": "requests/packages/urllib3/util/connection.py",
+      "symbols": [
+        "_set_socket_options",
+        "create_connection",
+        "is_connection_dropped"
+      ],
+      "source": "22:     sock = getattr(conn, 'sock', False)\n23:     if sock is False:  # Platform-specific: AppEngine\n24:         return False\n25:     if sock is None:  # Connection already closed (such as by httplib).\n26:         return True\n27: \n28:     if not poll:\n61: \n62:     host, port = address\n63:     err = None\n64:     for res in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):\n65:         af, socktype, proto, canonname, sa = res\n66:         sock = None\n67:         try:"
+    },
+    {
+      "path": "requests/packages/urllib3/util/timeout.py",
+      "symbols": [
+        "Timeout.read_timeout",
+        "Timeout.start_connect",
+        "Timeout",
+        "Timeout.__init__"
+      ],
+      "source": "49:         The maximum amount of time to wait for a connection attempt to a server\n50:         to succeed. Omitting the parameter will default the connect timeout to\n51:         the system default, probably `the global default timeout in socket.py\n52:         <http://hg.python.org/cpython/file/603b4d593758/Lib/socket.py#l535>`_.\n53:         None will set an infinite timeout for connection attempts.\n54: \n55:     :type connect: integer, float, or None\n59:         read operations for a response from the server. Omitting\n60:         the parameter will default the read timeout to the system\n61:         default, probably `the global default timeout in socket.py\n62:         <http://hg.python.org/cpython/file/603b4d593758/Lib/socket.py#l535>`_.\n63:         None will set an infinite timeout.\n64: \n65:     :type read: integer, float, or None"
+    },
+    {
+      "path": "requests/adapters.py",
+      "symbols": [
+        "HTTPAdapter.build_response",
+        "HTTPAdapter.get_connection",
+        "BaseAdapter",
+        "BaseAdapter.__init__"
+      ],
+      "source": "19: from .utils import (DEFAULT_CA_BUNDLE_PATH, get_encoding_from_headers,\n20:                     prepend_scheme_if_needed, get_auth_from_url)\n21: from .structures import CaseInsensitiveDict\n22: from .packages.urllib3.exceptions import MaxRetryError\n23: from .packages.urllib3.exceptions import TimeoutError\n24: from .packages.urllib3.exceptions import SSLError as _SSLError\n25: from .packages.urllib3.exceptions import HTTPError as _HTTPError\n188:         for use when subclassing the\n189:         :class:`HTTPAdapter <requests.adapters.HTTPAdapter>`\n190: \n191:         :param req: The :class:`PreparedRequest <PreparedRequest>` used to generate the response.\n192:         :param resp: The urllib3 response object.\n193:         \"\"\"\n194:         response = Response()"
+    },
+    {
+      "path": "requests/packages/urllib3/exceptions.py",
+      "symbols": [
+        "ConnectionError",
+        "DecodeError",
+        "LocationParseError",
+        "LocationParseError.__init__"
+      ],
+      "source": "49: \n50: \n51: class ProtocolError(HTTPError):\n52:     \"Raised when something unexpected happens mid-request/response.\"\n53:     pass\n54: \n55: \n120: \n121: \n122: class LocationValueError(ValueError, HTTPError):\n123:     \"Raised when there is something wrong with a given URL input.\"\n124:     pass\n125: \n126: "
+    }
+  ],
+  "cards": [
+    {
+      "path": "requests/packages/urllib3/contrib/pyopenssl.py",
+      "symbols": [
+        "WrappedSocket.recv",
+        "WrappedSocket",
+        "WrappedSocket.__init__",
+        "WrappedSocket.close"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connection.py",
+      "line": "173:             data = self.connection.recv(*args, **kwargs)"
+    },
+    {
+      "path": "requests/utils.py",
+      "symbols": [
+        "stream_decode_response_unicode",
+        "get_encodings_from_content",
+        "get_unicode_from_response",
+        "guess_filename"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "178:     It basically works like :func:`parse_set_header` just that items"
+    },
+    {
+      "path": "requests/packages/urllib3/fields.py",
+      "symbols": [
+        "guess_content_type",
+        "RequestField",
+        "RequestField.__init__",
+        "RequestField._render_part"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "7: def guess_content_type(filename, default='application/octet-stream'):"
+    },
+    {
+      "path": "requests/cookies.py",
+      "symbols": [
+        "CookieConflictError",
+        "MockResponse",
+        "MockResponse.__init__",
+        "MockResponse.getheaders"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "124:     # the _original_response field is the wrapped httplib.HTTPResponse object,"
+    },
+    {
+      "path": "requests/sessions.py",
+      "symbols": [
+        "Session",
+        "Session.__enter__",
+        "Session.__exit__",
+        "Session.__getstate__"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "101:                 resp.raw.read(decode_content=False)"
+    },
+    {
+      "path": "requests/packages/urllib3/util/ssl_.py",
+      "symbols": [
+        "assert_fingerprint",
+        "resolve_cert_reqs",
+        "resolve_ssl_version"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connection.py",
+      "line": "95:     def ssl_wrap_socket(sock, keyfile=None, certfile=None, cert_reqs=None,"
+    },
+    {
+      "path": "requests/packages/urllib3/packages/six.py",
+      "symbols": [
+        "PY3",
+        "MovedAttribute",
+        "MovedAttribute.__init__",
+        "MovedAttribute._resolve"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/response.py",
+      "line": "337:         fp = kwargs.pop(\"file\", sys.stdout)"
+    },
+    {
+      "path": "requests/packages/urllib3/_collections.py",
+      "symbols": [
+        "HTTPHeaderDict.__iter__",
+        "RecentlyUsedContainer.__iter__",
+        "HTTPHeaderDict",
+        "HTTPHeaderDict.__delitem__"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/response.py",
+      "line": "160:         self._data.setdefault(key.lower(), []).append((key, value))"
+    },
+    {
+      "path": "requests/packages/urllib3/packages/ordered_dict.py",
+      "symbols": [
+        "OrderedDict.__iter__",
+        "OrderedDict",
+        "OrderedDict.__delitem__",
+        "OrderedDict.__eq__"
+      ],
+      "distance": 2,
+      "via": "requests/packages/urllib3/_collections.py",
+      "line": "24:     # The circular doubly linked list starts and ends with a sentinel element."
+    },
+    {
+      "path": "requests/packages/urllib3/filepost.py",
+      "symbols": [
+        "iter_field_objects",
+        "iter_fields",
+        "choose_boundary",
+        "encode_multipart_formdata"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "82:         if isinstance(data, six.text_type):"
+    },
+    {
+      "path": "requests/packages/urllib3/poolmanager.py",
+      "symbols": [
+        "PoolManager.connection_from_host",
+        "PoolManager.connection_from_url",
+        "ProxyManager.connection_from_host",
+        "PoolManager"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connectionpool.py",
+      "line": "179:     Behaves just like :class:`PoolManager`, but sends all requests through"
+    },
+    {
+      "path": "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "symbols": [
+        "CertificateError",
+        "__version__",
+        "_dnsname_match",
+        "match_hostname"
+      ],
+      "distance": 2,
+      "via": "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py",
+      "line": "83:             dnsnames.append(value)"
+    },
+    {
+      "path": "requests/packages/urllib3/request.py",
+      "symbols": [
+        "RequestMethods",
+        "RequestMethods.__init__",
+        "RequestMethods.request",
+        "RequestMethods.request_encode_body"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connectionpool.py",
+      "line": "2:     from urllib.parse import urlencode"
+    },
+    {
+      "path": "requests/auth.py",
+      "symbols": [
+        "CONTENT_TYPE_FORM_URLENCODED",
+        "CONTENT_TYPE_MULTI_PART",
+        "AuthBase",
+        "AuthBase.__call__"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "157:             # Rewind the file position indicator of the body to where"
+    },
+    {
+      "path": "requests/packages/urllib3/util/response.py",
+      "symbols": [
+        "is_fp_closed"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/response.py",
+      "line": "3:     Checks whether a given file-like object is closed."
+    },
+    {
+      "path": "requests/certs.py",
+      "symbols": [],
+      "distance": 2,
+      "via": "requests/utils.py",
+      "line": "10: If you are packaging Requests, e.g., for a Linux distribution or a managed"
+    },
+    {
+      "path": "requests/packages/urllib3/__init__.py",
+      "symbols": [
+        "__author__",
+        "__license__",
+        "__version__",
+        "add_stderr_logger"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/response.py",
+      "line": "2: urllib3 - Thread-safe connection pooling and re-using."
+    },
+    {
+      "path": "requests/__init__.py",
+      "symbols": [
+        "__author__",
+        "__build__",
+        "__copyright__",
+        "__license__"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "59: from .models import Request, Response, PreparedRequest"
+    },
+    {
+      "path": "requests/structures.py",
+      "symbols": [
+        "CaseInsensitiveDict.__iter__",
+        "CaseInsensitiveDict",
+        "CaseInsensitiveDict.__delitem__",
+        "CaseInsensitiveDict.__eq__"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "34:     value of a ``'Content-Encoding'`` response header, regardless"
+    },
+    {
+      "path": "requests/api.py",
+      "symbols": [
+        "delete",
+        "get",
+        "head",
+        "options"
+      ],
+      "distance": 2,
+      "via": "requests/__init__.py",
+      "line": "24:     :param data: (optional) Dictionary, bytes, or file-like object to send in the body of the :class:`Request`."
+    },
+    {
+      "path": "requests/packages/urllib3/util/url.py",
+      "symbols": [
+        "parse_url",
+        "Url",
+        "Url.__new__",
+        "Url.hostname"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connectionpool.py",
+      "line": "3: from ..exceptions import LocationParseError"
+    },
+    {
+      "path": "requests/packages/urllib3/contrib/ntlmpool.py",
+      "symbols": [
+        "NTLMConnectionPool",
+        "NTLMConnectionPool.__init__",
+        "NTLMConnectionPool._new_conn",
+        "NTLMConnectionPool.urlopen"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "64:         log.debug('Response data: %s [...]' % res.read(100))"
+    },
+    {
+      "path": "requests/packages/urllib3/util/request.py",
+      "symbols": [
+        "ACCEPT_ENCODING",
+        "make_headers"
+      ],
+      "distance": 2,
+      "via": "requests/packages/urllib3/__init__.py",
+      "line": "49:             accept_encoding = ','.join(accept_encoding)"
+    },
+    {
+      "path": "requests/packages/chardet/__init__.py",
+      "symbols": [
+        "__version__",
+        "detect"
+      ],
+      "distance": 2,
+      "via": "requests/compat.py",
+      "line": "25:         raise ValueError('Expected a bytes object, not a unicode object')"
+    },
+    {
+      "path": "requests/compat.py",
+      "symbols": [
+        "is_linux",
+        "is_py2",
+        "is_py24",
+        "is_py25"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "95:     from httplib import IncompleteRead"
+    },
+    {
+      "path": "docs/conf.py",
+      "symbols": [
+        "copyright",
+        "exclude_patterns",
+        "extensions",
+        "html_show_sourcelink"
+      ],
+      "distance": 2,
+      "via": "requests/__init__.py",
+      "line": "6: # This file is execfile()d with the current directory set to its containing dir."
+    },
+    {
+      "path": "requests/packages/chardet/hebrewprober.py",
+      "symbols": [
+        "HebrewProber.reset",
+        "MIN_FINAL_CHAR_DISTANCE",
+        "MIN_MODEL_DISTANCE",
+        "FINAL_KAF"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "59: # draws it from left to right. The text itself when ordered naturally is read"
+    },
+    {
+      "path": "requests/packages/chardet/jpcntx.py",
+      "symbols": [
+        "JapaneseContextAnalysis.got_enough_data",
+        "JapaneseContextAnalysis.reset",
+        "MINIMUM_DATA_THRESHOLD",
+        "DONT_KNOW"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "170:         # This is just one way to calculate confidence. It works well for me."
+    },
+    {
+      "path": "setup.py",
+      "symbols": [
+        "packages",
+        "requires"
+      ],
+      "distance": 2,
+      "via": "requests/__init__.py",
+      "line": "45:     package_dir={'requests': 'requests'},"
+    },
+    {
+      "path": "requests/packages/chardet/chardistribution.py",
+      "symbols": [
+        "CharDistributionAnalysis.got_enough_data",
+        "CharDistributionAnalysis.reset",
+        "ENOUGH_DATA_THRESHOLD",
+        "MINIMUM_DATA_THRESHOLD"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "41: SURE_YES = 0.99"
+    },
+    {
+      "path": "requests/packages/urllib3/util/__init__.py",
+      "symbols": [],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "4: from .response import is_fp_closed"
+    },
+    {
+      "path": "requests/packages/chardet/charsetgroupprober.py",
+      "symbols": [
+        "CharSetGroupProber.reset",
+        "CharSetGroupProber",
+        "CharSetGroupProber.__init__",
+        "CharSetGroupProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "38:         self._mBestGuessProber = None"
+    },
+    {
+      "path": "requests/packages/chardet/eucjpprober.py",
+      "symbols": [
+        "EUCJPProber.reset",
+        "EUCJPProber",
+        "EUCJPProber.__init__",
+        "EUCJPProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "67:             elif codingState == constants.eStart:"
+    },
+    {
+      "path": "requests/packages/chardet/codingstatemachine.py",
+      "symbols": [
+        "CodingStateMachine.reset",
+        "CodingStateMachine",
+        "CodingStateMachine.__init__",
+        "CodingStateMachine.get_coding_state_machine"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "45:         # PY3K: aBuf is a byte stream, so c is an int, not a byte"
+    },
+    {
+      "path": "requests/packages/chardet/chardetect.py",
+      "symbols": [
+        "description_of",
+        "main"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "24:     for line in file:"
+    },
+    {
+      "path": "requests/packages/chardet/mbcharsetprober.py",
+      "symbols": [
+        "MultiByteCharSetProber.reset",
+        "MultiByteCharSetProber",
+        "MultiByteCharSetProber.__init__",
+        "MultiByteCharSetProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "67:             elif codingState == constants.eStart:"
+    },
+    {
+      "path": "requests/packages/chardet/escprober.py",
+      "symbols": [
+        "EscCharSetProber.reset",
+        "EscCharSetProber",
+        "EscCharSetProber.__init__",
+        "EscCharSetProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "79:                         self._mState = constants.eNotMe"
+    },
+    {
+      "path": "requests/hooks.py",
+      "symbols": [
+        "HOOKS",
+        "default_hooks",
+        "dispatch_hook"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "11: ``response``:"
+    },
+    {
+      "path": "requests/packages/chardet/sbcharsetprober.py",
+      "symbols": [
+        "SAMPLE_SIZE",
+        "SingleByteCharSetProber.reset",
+        "NEGATIVE_SHORTCUT_THRESHOLD",
+        "NUMBER_OF_SEQ_CAT"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "34: SAMPLE_SIZE = 64"
+    },
+    {
+      "path": "requests/packages/chardet/utf8prober.py",
+      "symbols": [
+        "UTF8Prober.reset",
+        "ONE_CHAR_PROB",
+        "UTF8Prober",
+        "UTF8Prober.__init__"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "59:             elif codingState == constants.eStart:"
+    },
+    {
+      "path": "requests/packages/chardet/universaldetector.py",
+      "symbols": [
+        "UniversalDetector.reset",
+        "MINIMUM_THRESHOLD",
+        "UniversalDetector",
+        "UniversalDetector.__init__"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "55:         self._mStart = True"
+    },
+    {
+      "path": "requests/status_codes.py",
+      "symbols": [
+        "_codes",
+        "codes"
+      ],
+      "distance": 1,
+      "via": "requests/models.py",
+      "line": "18:     205: ('reset_content', 'reset'),"
+    },
+    {
+      "path": "requests/packages/chardet/sjisprober.py",
+      "symbols": [
+        "SJISProber.reset",
+        "SJISProber",
+        "SJISProber.__init__",
+        "SJISProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "66:             elif codingState == constants.eStart:"
+    },
+    {
+      "path": "requests/packages/chardet/constants.py",
+      "symbols": [
+        "eError",
+        "eItsMe",
+        "eNotMe",
+        "eStart"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "35: eStart = 0"
+    },
+    {
+      "path": "requests/packages/chardet/latin1prober.py",
+      "symbols": [
+        "Latin1Prober.reset",
+        "ACO",
+        "ACV",
+        "ASC"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "30: from .constants import eNotMe"
+    },
+    {
+      "path": "requests/packages/chardet/euckrfreq.py",
+      "symbols": [
+        "EUCKR_TABLE_SIZE",
+        "EUCKRCharToFreqOrder",
+        "EUCKR_TYPICAL_DISTRIBUTION_RATIO"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "43: EUCKR_TABLE_SIZE = 2352"
+    },
+    {
+      "path": "requests/packages/__init__.py",
+      "symbols": [],
+      "distance": 2,
+      "via": "requests/packages/urllib3/__init__.py",
+      "line": "3: from . import urllib3"
+    },
+    {
+      "path": "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py",
+      "symbols": [
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connectionpool.py",
+      "line": "3:     from ssl import CertificateError, match_hostname"
+    },
+    {
+      "path": "requests/packages/urllib3/contrib/__init__.py",
+      "symbols": [],
+      "distance": 2,
+      "via": "requests/__init__.py",
+      "line": ""
+    },
+    {
+      "path": "requests/packages/chardet/euckrprober.py",
+      "symbols": [
+        "EUCKRProber",
+        "EUCKRProber.__init__",
+        "EUCKRProber.get_charset_name"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "39:         self.reset()"
+    },
+    {
+      "path": "requests/packages/urllib3/packages/__init__.py",
+      "symbols": [],
+      "distance": 1,
+      "via": "requests/packages/urllib3/connectionpool.py",
+      "line": "1: from __future__ import absolute_import"
+    },
+    {
+      "path": "requests/packages/chardet/charsetprober.py",
+      "symbols": [
+        "CharSetProber.reset",
+        "CharSetProber",
+        "CharSetProber.__init__",
+        "CharSetProber.feed"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "37:     def reset(self):"
+    },
+    {
+      "path": "requests/packages/chardet/euctwprober.py",
+      "symbols": [
+        "EUCTWProber",
+        "EUCTWProber.__init__",
+        "EUCTWProber.get_charset_name"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "38:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/big5prober.py",
+      "symbols": [
+        "Big5Prober",
+        "Big5Prober.__init__",
+        "Big5Prober.get_charset_name"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "39:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/gb2312prober.py",
+      "symbols": [
+        "GB2312Prober",
+        "GB2312Prober.__init__",
+        "GB2312Prober.get_charset_name"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "38:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/mbcsgroupprober.py",
+      "symbols": [
+        "MBCSGroupProber",
+        "MBCSGroupProber.__init__"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "54:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/cp949prober.py",
+      "symbols": [
+        "CP949Prober",
+        "CP949Prober.__init__",
+        "CP949Prober.get_charset_name"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "41:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/sbcsgroupprober.py",
+      "symbols": [
+        "SBCSGroupProber",
+        "SBCSGroupProber.__init__"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "69:         self.reset()"
+    },
+    {
+      "path": "requests/packages/chardet/mbcssm.py",
+      "symbols": [
+        "BIG5_cls",
+        "BIG5_st",
+        "Big5CharLenTable",
+        "Big5SMModel"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "327: # each code range there as well. So it is safe to set it to be"
+    },
+    {
+      "path": "requests/packages/chardet/escsm.py",
+      "symbols": [
+        "HZCharLenTable",
+        "HZSMModel",
+        "HZ_cls",
+        "HZ_st"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "28: from .constants import eStart, eError, eItsMe"
+    },
+    {
+      "path": "docs/_themes/flask_theme_support.py",
+      "symbols": [
+        "FlaskyStyle"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "13:         #Text:                     \"\", # class:  ''"
+    },
+    {
+      "path": "requests/packages/chardet/langbulgarianmodel.py",
+      "symbols": [
+        "BulgarianLangModel",
+        "Latin5BulgarianModel",
+        "Latin5_BulgarianCharToOrderMap",
+        "Win1251BulgarianModel"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "35: # only number <64 is sure valid"
+    },
+    {
+      "path": "requests/packages/chardet/jisfreq.py",
+      "symbols": [
+        "JIS_TABLE_SIZE",
+        "JISCharToFreqOrder",
+        "JIS_TYPICAL_DISTRIBUTION_RATIO"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "47: JIS_TABLE_SIZE = 4368"
+    },
+    {
+      "path": "requests/packages/chardet/compat.py",
+      "symbols": [
+        "wrap_ord"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "27:     base_str = (bytes, str)"
+    }
+  ],
+  "distances": {
+    "requests/packages/urllib3/response.py": 0,
+    "requests/models.py": 0,
+    "requests/packages/urllib3/connectionpool.py": 0,
+    "requests/packages/urllib3/connection.py": 0,
+    "requests/exceptions.py": 0,
+    "requests/packages/urllib3/util/retry.py": 0,
+    "requests/packages/urllib3/util/connection.py": 0,
+    "requests/packages/urllib3/util/timeout.py": 0,
+    "requests/adapters.py": 0,
+    "requests/packages/urllib3/exceptions.py": 0,
+    "requests/packages/urllib3/__init__.py": 1,
+    "requests/packages/urllib3/_collections.py": 1,
+    "requests/packages/urllib3/packages/six.py": 1,
+    "requests/packages/urllib3/util/response.py": 1,
+    "requests/__init__.py": 1,
+    "requests/auth.py": 1,
+    "requests/compat.py": 1,
+    "requests/cookies.py": 1,
+    "requests/hooks.py": 1,
+    "requests/packages/urllib3/fields.py": 1,
+    "requests/packages/urllib3/filepost.py": 1,
+    "requests/packages/urllib3/util/__init__.py": 1,
+    "requests/sessions.py": 1,
+    "requests/status_codes.py": 1,
+    "requests/structures.py": 1,
+    "requests/utils.py": 1,
+    "requests/packages/urllib3/packages/__init__.py": 1,
+    "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py": 1,
+    "requests/packages/urllib3/poolmanager.py": 1,
+    "requests/packages/urllib3/request.py": 1,
+    "requests/packages/urllib3/util/url.py": 1,
+    "requests/packages/urllib3/contrib/pyopenssl.py": 1,
+    "requests/packages/urllib3/util/ssl_.py": 1,
+    "requests/packages/__init__.py": 2,
+    "requests/packages/urllib3/util/request.py": 2,
+    "requests/packages/urllib3/packages/ordered_dict.py": 2,
+    "docs/conf.py": 2,
+    "requests/api.py": 2,
+    "requests/packages/urllib3/contrib/__init__.py": 2,
+    "setup.py": 2,
+    "requests/packages/chardet/__init__.py": 2,
+    "requests/certs.py": 2,
+    "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py": 2
+  },
+  "parent": {
+    "requests/packages/urllib3/__init__.py": "requests/packages/urllib3/response.py",
+    "requests/packages/urllib3/_collections.py": "requests/packages/urllib3/response.py",
+    "requests/packages/urllib3/packages/six.py": "requests/packages/urllib3/response.py",
+    "requests/packages/urllib3/util/response.py": "requests/packages/urllib3/response.py",
+    "requests/__init__.py": "requests/models.py",
+    "requests/auth.py": "requests/models.py",
+    "requests/compat.py": "requests/models.py",
+    "requests/cookies.py": "requests/models.py",
+    "requests/hooks.py": "requests/models.py",
+    "requests/packages/urllib3/fields.py": "requests/models.py",
+    "requests/packages/urllib3/filepost.py": "requests/models.py",
+    "requests/packages/urllib3/util/__init__.py": "requests/models.py",
+    "requests/sessions.py": "requests/models.py",
+    "requests/status_codes.py": "requests/models.py",
+    "requests/structures.py": "requests/models.py",
+    "requests/utils.py": "requests/models.py",
+    "requests/packages/urllib3/packages/__init__.py": "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py": "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/poolmanager.py": "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/request.py": "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/util/url.py": "requests/packages/urllib3/connectionpool.py",
+    "requests/packages/urllib3/contrib/pyopenssl.py": "requests/packages/urllib3/connection.py",
+    "requests/packages/urllib3/util/ssl_.py": "requests/packages/urllib3/connection.py",
+    "requests/packages/__init__.py": "requests/packages/urllib3/__init__.py",
+    "requests/packages/urllib3/util/request.py": "requests/packages/urllib3/__init__.py",
+    "requests/packages/urllib3/packages/ordered_dict.py": "requests/packages/urllib3/_collections.py",
+    "docs/conf.py": "requests/__init__.py",
+    "requests/api.py": "requests/__init__.py",
+    "requests/packages/urllib3/contrib/__init__.py": "requests/__init__.py",
+    "setup.py": "requests/__init__.py",
+    "requests/packages/chardet/__init__.py": "requests/compat.py",
+    "requests/certs.py": "requests/utils.py",
+    "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py": "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py"
+  },
+  "function_keys_top400": [
+    [
+      "requests/models.py",
+      "iter_content.generate"
+    ],
+    [
+      "requests/models.py",
+      "Response.iter_content"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.read"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._make_request"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.stream"
+    ],
+    [
+      "requests/models.py",
+      "Response.iter_lines"
+    ],
+    [
+      "requests/models.py",
+      "Response.content"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.recv"
+    ],
+    [
+      "requests/models.py",
+      "Response.text"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.read_timeout"
+    ],
+    [
+      "requests/models.py",
+      "RequestEncodingMixin._encode_files"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.__init__"
+    ],
+    [
+      "requests/models.py",
+      "Response.json"
+    ],
+    [
+      "requests/utils.py",
+      "stream_decode_response_unicode"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPConnection.__init__"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.fileno"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.send"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry._is_connection_error"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool.urlopen"
+    ],
+    [
+      "requests/models.py",
+      "Response.__init__"
+    ],
+    [
+      "requests/packages/urllib3/util/connection.py",
+      "is_connection_dropped"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.data"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "VerifiedHTTPSConnection.connect"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "guess_content_type"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_body"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.increment"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.from_float"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "get_subj_alt_name"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.build_response"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.getpeercert"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField.from_tuples"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "ssl_wrap_socket"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.tell"
+    ],
+    [
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "NTLMConnectionPool._new_conn"
+    ],
+    [
+      "requests/utils.py",
+      "parse_list_header"
+    ],
+    [
+      "requests/packages/urllib3/util/connection.py",
+      "create_connection"
+    ],
+    [
+      "requests/packages/urllib3/util/ssl_.py",
+      "ssl_wrap_socket"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.sendall"
+    ],
+    [
+      "requests/utils.py",
+      "default_user_agent"
+    ],
+    [
+      "requests/packages/urllib3/filepost.py",
+      "encode_multipart_formdata"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPSConnectionPool._prepare_conn"
+    ],
+    [
+      "requests/utils.py",
+      "get_netrc_auth"
+    ],
+    [
+      "requests/packages/urllib3/util/response.py",
+      "is_fp_closed"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._get_conn"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPDigestAuth.handle_401"
+    ],
+    [
+      "requests/certs.py",
+      "where"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.start_connect"
+    ],
+    [
+      "requests/utils.py",
+      "parse_dict_header"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPSConnection.connect"
+    ],
+    [
+      "requests/packages/chardet/jpcntx.py",
+      "JapaneseContextAnalysis.get_confidence"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "print_"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.__init__"
+    ],
+    [
+      "requests/models.py",
+      "Response.__getstate__"
+    ],
+    [
+      "requests/packages/urllib3/request.py",
+      "RequestMethods.request_encode_body"
+    ],
+    [
+      "requests/utils.py",
+      "get_unicode_from_response"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "ConnectionPool.__init__"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "inject_into_urllib3"
+    ],
+    [
+      "requests/utils.py",
+      "unquote_header_value"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.__init__"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.send"
+    ],
+    [
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "match_hostname"
+    ],
+    [
+      "requests/models.py",
+      "Response.__setstate__"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.close"
+    ],
+    [
+      "requests/exceptions.py",
+      "RequestException.__init__"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.from_httplib"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.get_connect_duration"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.closed"
+    ],
+    [
+      "requests/sessions.py",
+      "SessionRedirectMixin.resolve_redirects"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField.render_headers"
+    ],
+    [
+      "requests/models.py",
+      "RequestEncodingMixin._encode_params"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar._find"
+    ],
+    [
+      "requests/api.py",
+      "patch"
+    ],
+    [
+      "requests/api.py",
+      "post"
+    ],
+    [
+      "requests/api.py",
+      "put"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.__init__"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "format_header_param"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.get_backoff_time"
+    ],
+    [
+      "requests/api.py",
+      "request"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.patch"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.post"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.put"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.__setitem__"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.__iter__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.get"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPConnection._prepare_conn"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry._is_read_error"
+    ],
+    [
+      "requests/cookies.py",
+      "extract_cookies_to_jar"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.set"
+    ],
+    [
+      "requests/utils.py",
+      "parse_header_links"
+    ],
+    [
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "_dnsname_match"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "extract_from_urllib3"
+    ],
+    [
+      "requests/models.py",
+      "Response.__iter__"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.popitem"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.request"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.clone"
+    ],
+    [
+      "requests/packages/chardet/__init__.py",
+      "detect"
+    ],
+    [
+      "requests/utils.py",
+      "should_bypass_proxies"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.fileno"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPSConnection.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardetect.py",
+      "description_of"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.iteritems"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.settimeout"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.feed"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "PoolManager.connection_from_url"
+    ],
+    [
+      "requests/packages/chardet/universaldetector.py",
+      "UniversalDetector.reset"
+    ],
+    [
+      "requests/utils.py",
+      "get_encoding_from_headers"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.itervalues"
+    ],
+    [
+      "requests/packages/urllib3/util/connection.py",
+      "_set_socket_options"
+    ],
+    [
+      "requests/cookies.py",
+      "MockResponse.__init__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.items"
+    ],
+    [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "WrappedSocket.makefile"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField._render_parts"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.update"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_url"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPSConnectionPool._validate_conn"
+    ],
+    [
+      "requests/models.py",
+      "Response.close"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar._find_no_duplicates"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "PoolManager.connection_from_host"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__getitem__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.__getitem__"
+    ],
+    [
+      "requests/packages/chardet/eucjpprober.py",
+      "EUCJPProber.feed"
+    ],
+    [
+      "requests/packages/chardet/codingstatemachine.py",
+      "CodingStateMachine.reset"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.__setitem__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.get_dict"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPSConnectionPool._new_conn"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.clear"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPConnection._new_conn"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.set_cookie"
+    ],
+    [
+      "requests/packages/urllib3/util/ssl_.py",
+      "ssl_wrap_socket"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.flush"
+    ],
+    [
+      "requests/models.py",
+      "RequestHooksMixin.register_hook"
+    ],
+    [
+      "requests/utils.py",
+      "to_native_string"
+    ],
+    [
+      "requests/utils.py",
+      "unquote_unreserved"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.__init__"
+    ],
+    [
+      "requests/packages/chardet/utf8prober.py",
+      "UTF8Prober.feed"
+    ],
+    [
+      "requests/packages/chardet/charsetgroupprober.py",
+      "CharSetGroupProber.reset"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.pop"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.connect_timeout"
+    ],
+    [
+      "requests/packages/urllib3/util/ssl_.py",
+      "assert_fingerprint"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "LocationParseError.__init__"
+    ],
+    [
+      "requests/models.py",
+      "RequestEncodingMixin.path_url"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.__init__"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.new"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "CharDistributionAnalysis.get_confidence"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.list_domains"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.list_paths"
+    ],
+    [
+      "requests/packages/chardet/mbcharsetprober.py",
+      "MultiByteCharSetProber.feed"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "CharDistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "PoolManager.urlopen"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "ProxyManager.urlopen"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout._validate_timeout"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "print_.write"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField.make_multipart"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.cert_verify"
+    ],
+    [
+      "requests/models.py",
+      "Response.is_permanent_redirect"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.iterkeys"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.multiple_domains"
+    ],
+    [
+      "requests/models.py",
+      "Response.ok"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.is_exhausted"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.add"
+    ],
+    [
+      "requests/packages/urllib3/util/request.py",
+      "make_headers"
+    ],
+    [
+      "requests/packages/urllib3/filepost.py",
+      "iter_fields"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.add_headers"
+    ],
+    [
+      "requests/utils.py",
+      "is_valid_cidr"
+    ],
+    [
+      "requests/packages/urllib3/__init__.py",
+      "add_stderr_logger"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.close"
+    ],
+    [
+      "requests/packages/chardet/sjisprober.py",
+      "SJISProber.feed"
+    ],
+    [
+      "requests/packages/urllib3/__init__.py",
+      "disable_warnings"
+    ],
+    [
+      "requests/packages/chardet/charsetgroupprober.py",
+      "CharSetGroupProber.feed"
+    ],
+    [
+      "requests/models.py",
+      "Response.is_redirect"
+    ],
+    [
+      "requests/utils.py",
+      "to_key_val_list"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "connection_from_url"
+    ],
+    [
+      "requests/packages/urllib3/util/url.py",
+      "split_first"
+    ],
+    [
+      "requests/packages/chardet/escprober.py",
+      "EscCharSetProber.feed"
+    ],
+    [
+      "requests/utils.py",
+      "from_key_val_list"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.get_connection"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__iter__"
+    ],
+    [
+      "requests/packages/chardet/charsetgroupprober.py",
+      "CharSetGroupProber.get_confidence"
+    ],
+    [
+      "requests/packages/chardet/codingstatemachine.py",
+      "CodingStateMachine.next_state"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.__reversed__"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "VerifiedHTTPSConnection.set_cert"
+    ],
+    [
+      "requests/packages/urllib3/filepost.py",
+      "iter_field_objects"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RecentlyUsedContainer.__iter__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__iter__"
+    ],
+    [
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "NTLMConnectionPool.__init__"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPSConnectionPool.__init__"
+    ],
+    [
+      "requests/utils.py",
+      "super_len"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.release_conn"
+    ],
+    [
+      "requests/utils.py",
+      "is_ipv4_address"
+    ],
+    [
+      "requests/packages/urllib3/util/url.py",
+      "parse_url"
+    ],
+    [
+      "requests/models.py",
+      "Response.links"
+    ],
+    [
+      "requests/utils.py",
+      "guess_filename"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.reset"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._validate_conn"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_full_url"
+    ],
+    [
+      "requests/packages/chardet/jpcntx.py",
+      "JapaneseContextAnalysis.reset"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "iteritems"
+    ],
+    [
+      "requests/utils.py",
+      "guess_json_utf"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "CharDistributionAnalysis.feed"
+    ],
+    [
+      "requests/packages/chardet/charsetgroupprober.py",
+      "CharSetGroupProber.get_charset_name"
+    ],
+    [
+      "requests/models.py",
+      "Response.raise_for_status"
+    ],
+    [
+      "requests/utils.py",
+      "default_headers"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.is_non_final"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.get_redirect_location"
+    ],
+    [
+      "requests/packages/chardet/sbcharsetprober.py",
+      "SingleByteCharSetProber.feed"
+    ],
+    [
+      "requests/packages/chardet/jpcntx.py",
+      "JapaneseContextAnalysis.feed"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RecentlyUsedContainer.clear"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.get_state"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.copy"
+    ],
+    [
+      "requests/packages/urllib3/request.py",
+      "RequestMethods.request_encode_url"
+    ],
+    [
+      "requests/models.py",
+      "Response.apparent_encoding"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.get_charset_name"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "DeflateDecoder.decompress"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool.__init__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__init__"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._get_timeout"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__setitem__"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "ProxyManager.__init__"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RecentlyUsedContainer.__getitem__"
+    ],
+    [
+      "requests/packages/urllib3/util/url.py",
+      "get_host"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.lower_items"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.keys"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.values"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.close"
+    ],
+    [
+      "requests/packages/chardet/eucjpprober.py",
+      "EUCJPProber.reset"
+    ],
+    [
+      "requests/packages/chardet/sjisprober.py",
+      "SJISProber.reset"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_auth"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.init_poolmanager"
+    ],
+    [
+      "requests/packages/chardet/utf8prober.py",
+      "UTF8Prober.reset"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__setitem__"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool.is_same_host"
+    ],
+    [
+      "requests/packages/chardet/mbcharsetprober.py",
+      "MultiByteCharSetProber.reset"
+    ],
+    [
+      "requests/utils.py",
+      "requote_uri"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "Big5DistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "EUCJPDistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "EUCKRDistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "EUCTWDistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "GB2312DistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "SJISDistributionAnalysis.__init__"
+    ],
+    [
+      "requests/packages/chardet/latin1prober.py",
+      "Latin1Prober.reset"
+    ],
+    [
+      "requests/packages/chardet/charsetprober.py",
+      "CharSetProber.reset"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._put_conn"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.update"
+    ],
+    [
+      "requests/packages/chardet/escprober.py",
+      "EscCharSetProber.reset"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "CharDistributionAnalysis.reset"
+    ],
+    [
+      "requests/packages/chardet/sbcharsetprober.py",
+      "SingleByteCharSetProber.reset"
+    ],
+    [
+      "requests/utils.py",
+      "iter_slices"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_headers"
+    ],
+    [
+      "requests/packages/urllib3/util/ssl_.py",
+      "resolve_cert_reqs"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.__exit__"
+    ],
+    [
+      "requests/packages/chardet/charsetgroupprober.py",
+      "CharSetGroupProber.__init__"
+    ],
+    [
+      "requests/packages/urllib3/util/timeout.py",
+      "Timeout.__str__"
+    ],
+    [
+      "requests/utils.py",
+      "get_encodings_from_content"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.__repr__"
+    ],
+    [
+      "requests/models.py",
+      "RequestHooksMixin.deregister_hook"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "int2byte"
+    ],
+    [
+      "requests/sessions.py",
+      "SessionRedirectMixin.rebuild_auth"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.sleep"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPDigestAuth.__call__"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_content_length"
+    ],
+    [
+      "requests/packages/chardet/jpcntx.py",
+      "JapaneseContextAnalysis.__init__"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "iterkeys"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "itervalues"
+    ],
+    [
+      "requests/sessions.py",
+      "merge_hooks"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.proxy_manager_for"
+    ],
+    [
+      "requests/packages/chardet/latin1prober.py",
+      "Latin1Prober.__init__"
+    ],
+    [
+      "requests/sessions.py",
+      "SessionRedirectMixin.rebuild_proxies"
+    ],
+    [
+      "requests/cookies.py",
+      "create_cookie"
+    ],
+    [
+      "requests/packages/chardet/latin1prober.py",
+      "Latin1Prober.feed"
+    ],
+    [
+      "requests/utils.py",
+      "address_in_network"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "ProxyManager.connection_from_host"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "MovedModule.__init__"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.iterkeys"
+    ],
+    [
+      "requests/packages/chardet/latin1prober.py",
+      "Latin1Prober.get_confidence"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool._new_conn"
+    ],
+    [
+      "requests/packages/chardet/chardistribution.py",
+      "CharDistributionAnalysis.got_enough_data"
+    ],
+    [
+      "requests/hooks.py",
+      "dispatch_hook"
+    ],
+    [
+      "requests/packages/chardet/hebrewprober.py",
+      "HebrewProber.__init__"
+    ],
+    [
+      "requests/packages/urllib3/util/url.py",
+      "Url.hostname"
+    ],
+    [
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "NTLMConnectionPool.urlopen"
+    ],
+    [
+      "requests/cookies.py",
+      "merge_cookies"
+    ],
+    [
+      "requests/packages/urllib3/connection.py",
+      "HTTPConnection.connect"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "ConnectionPool.__str__"
+    ],
+    [
+      "requests/packages/chardet/codingstatemachine.py",
+      "CodingStateMachine.__init__"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "reraise"
+    ],
+    [
+      "requests/packages/chardet/utf8prober.py",
+      "UTF8Prober.__init__"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RecentlyUsedContainer.__setitem__"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "PoolManager.__init__"
+    ],
+    [
+      "requests/packages/chardet/jpcntx.py",
+      "JapaneseContextAnalysis.got_enough_data"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "PoolManager._new_pool"
+    ],
+    [
+      "requests/models.py",
+      "Response.__repr__"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField.__init__"
+    ],
+    [
+      "requests/models.py",
+      "Request.__init__"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.viewitems"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.viewkeys"
+    ],
+    [
+      "requests/packages/urllib3/poolmanager.py",
+      "ProxyManager._set_proxy_headers"
+    ],
+    [
+      "requests/packages/chardet/universaldetector.py",
+      "UniversalDetector.__init__"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.prepare_request"
+    ],
+    [
+      "requests/packages/chardet/euckrprober.py",
+      "EUCKRProber.__init__"
+    ],
+    [
+      "requests/packages/chardet/euctwprober.py",
+      "EUCTWProber.__init__"
+    ],
+    [
+      "requests/packages/chardet/big5prober.py",
+      "Big5Prober.__init__"
+    ],
+    [
+      "requests/packages/chardet/gb2312prober.py",
+      "GB2312Prober.__init__"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.readable"
+    ],
+    [
+      "requests/cookies.py",
+      "MockResponse.info"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.getheaders"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "PoolError.__init__"
+    ],
+    [
+      "requests/packages/urllib3/fields.py",
+      "RequestField._render_part"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "RequestError.__init__"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.__setstate__"
+    ],
+    [
+      "requests/cookies.py",
+      "MockResponse.getheaders"
+    ],
+    [
+      "requests/models.py",
+      "Response.__bool__"
+    ],
+    [
+      "requests/models.py",
+      "Response.__nonzero__"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "PoolError.__reduce__"
+    ],
+    [
+      "requests/packages/urllib3/connectionpool.py",
+      "HTTPConnectionPool.close"
+    ],
+    [
+      "requests/packages/chardet/eucjpprober.py",
+      "EUCJPProber.__init__"
+    ],
+    [
+      "requests/packages/chardet/sjisprober.py",
+      "SJISProber.__init__"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "RequestError.__reduce__"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "HTTPResponse.getheader"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.proxy_headers"
+    ],
+    [
+      "requests/packages/chardet/mbcsgroupprober.py",
+      "MBCSGroupProber.__init__"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__eq__"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "remove_move"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "HostChangedError.__init__"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.add_unredirected_header"
+    ],
+    [
+      "requests/packages/chardet/cp949prober.py",
+      "CP949Prober.__init__"
+    ],
+    [
+      "requests/utils.py",
+      "dotted_netmask"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RecentlyUsedContainer.__delitem__"
+    ],
+    [
+      "requests/packages/urllib3/exceptions.py",
+      "MaxRetryError.__init__"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.fromkeys"
+    ],
+    [
+      "requests/cookies.py",
+      "remove_cookie_by_name"
+    ],
+    [
+      "requests/packages/urllib3/util/ssl_.py",
+      "resolve_ssl_version"
+    ],
+    [
+      "requests/models.py",
+      "Request.prepare"
+    ],
+    [
+      "requests/packages/chardet/escprober.py",
+      "EscCharSetProber.__init__"
+    ],
+    [
+      "requests/packages/chardet/sbcharsetprober.py",
+      "SingleByteCharSetProber.__init__"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__len__"
+    ],
+    [
+      "requests/packages/urllib3/packages/six.py",
+      "MovedAttribute.__init__"
+    ],
+    [
+      "requests/utils.py",
+      "dict_from_cookiejar"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__delitem__"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "RLock.__exit__"
+    ],
+    [
+      "requests/packages/urllib3/response.py",
+      "DeflateDecoder.__init__"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.__setstate__"
+    ],
+    [
+      "requests/adapters.py",
+      "BaseAdapter.close"
+    ],
+    [
+      "requests/adapters.py",
+      "BaseAdapter.send"
+    ],
+    [
+      "requests/packages/urllib3/_collections.py",
+      "HTTPHeaderDict.__init__"
+    ],
+    [
+      "requests/utils.py",
+      "get_auth_from_url"
+    ],
+    [
+      "requests/cookies.py",
+      "cookiejar_from_dict"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.iteritems"
+    ],
+    [
+      "requests/packages/urllib3/request.py",
+      "RequestMethods.request"
+    ],
+    [
+      "requests/auth.py",
+      "AuthBase.__call__"
+    ],
+    [
+      "requests/sessions.py",
+      "merge_setting"
+    ],
+    [
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "OrderedDict.items"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.copy"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.copy"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.get_adapter"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.mount"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__len__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__repr__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__delitem__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__getitem__"
+    ],
+    [
+      "requests/structures.py",
+      "CaseInsensitiveDict.__eq__"
+    ],
+    [
+      "requests/api.py",
+      "delete"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.delete"
+    ],
+    [
+      "requests/cookies.py",
+      "morsel_to_cookie"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.is_forced_retry"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.add_header"
+    ],
+    [
+      "requests/api.py",
+      "get"
+    ],
+    [
+      "requests/api.py",
+      "head"
+    ],
+    [
+      "requests/api.py",
+      "options"
+    ],
+    [
+      "requests/models.py",
+      "PreparedRequest.prepare_cookies"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.__delitem__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.__setstate__"
+    ],
+    [
+      "requests/cookies.py",
+      "RequestsCookieJar.__getstate__"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.get"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.head"
+    ],
+    [
+      "requests/sessions.py",
+      "Session.options"
+    ],
+    [
+      "requests/packages/chardet/universaldetector.py",
+      "UniversalDetector.close"
+    ],
+    [
+      "requests/packages/urllib3/util/retry.py",
+      "Retry.from_int"
+    ],
+    [
+      "requests/utils.py",
+      "add_dict_to_cookiejar"
+    ],
+    [
+      "requests/packages/chardet/universaldetector.py",
+      "UniversalDetector.feed"
+    ],
+    [
+      "requests/packages/chardet/sbcsgroupprober.py",
+      "SBCSGroupProber.__init__"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.request_url"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPDigestAuth.build_digest_header"
+    ],
+    [
+      "requests/__init__.py",
+      "NullHandler.emit"
+    ],
+    [
+      "requests/adapters.py",
+      "BaseAdapter.__init__"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.__getstate__"
+    ],
+    [
+      "requests/adapters.py",
+      "HTTPAdapter.__init__"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPBasicAuth.__call__"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPBasicAuth.__init__"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPDigestAuth.__init__"
+    ],
+    [
+      "requests/auth.py",
+      "HTTPProxyAuth.__call__"
+    ],
+    [
+      "requests/auth.py",
+      "_basic_auth_str"
+    ],
+    [
+      "requests/auth.py",
+      "build_digest_header.md5_utf8"
+    ],
+    [
+      "requests/auth.py",
+      "build_digest_header.sha_utf8"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.__init__"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_header"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_host"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_new_headers"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_origin_req_host"
+    ],
+    [
+      "requests/cookies.py",
+      "MockRequest.get_type"
+    ]
+  ],
+  "retrieval_routes": {
+    "tail": [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "requests/packages/urllib3/util/ssl_.py",
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "requests/utils.py",
+      "requests/packages/urllib3/fields.py",
+      "requests/packages/urllib3/_collections.py",
+      "requests/packages/urllib3/poolmanager.py",
+      "requests/cookies.py",
+      "requests/packages/urllib3/filepost.py",
+      "requests/packages/chardet/hebrewprober.py",
+      "requests/compat.py",
+      "requests/packages/urllib3/packages/six.py",
+      "requests/packages/urllib3/__init__.py",
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "requests/packages/chardet/chardistribution.py",
+      "requests/packages/urllib3/request.py",
+      "requests/packages/urllib3/util/response.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "requests/structures.py",
+      "requests/sessions.py",
+      "docs/conf.py",
+      "requests/packages/chardet/jpcntx.py",
+      "requests/auth.py",
+      "requests/packages/urllib3/util/url.py",
+      "requests/packages/chardet/charsetgroupprober.py",
+      "requests/__init__.py",
+      "requests/packages/chardet/constants.py",
+      "requests/packages/urllib3/util/__init__.py",
+      "requests/packages/chardet/codingstatemachine.py",
+      "requests/packages/chardet/eucjpprober.py",
+      "setup.py",
+      "requests/packages/urllib3/util/request.py",
+      "requests/api.py",
+      "requests/packages/chardet/escprober.py",
+      "requests/packages/chardet/sbcharsetprober.py",
+      "requests/packages/chardet/mbcharsetprober.py",
+      "requests/certs.py",
+      "requests/packages/chardet/chardetect.py",
+      "requests/packages/chardet/euckrfreq.py",
+      "requests/packages/chardet/__init__.py"
+    ],
+    "content": [
+      "requests/utils.py",
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "requests/sessions.py",
+      "docs/conf.py",
+      "requests/packages/urllib3/fields.py",
+      "requests/cookies.py",
+      "requests/compat.py",
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "requests/packages/chardet/hebrewprober.py",
+      "requests/packages/urllib3/_collections.py",
+      "requests/packages/urllib3/packages/six.py",
+      "requests/__init__.py",
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "setup.py",
+      "requests/packages/urllib3/request.py",
+      "requests/packages/urllib3/poolmanager.py",
+      "requests/packages/urllib3/util/ssl_.py",
+      "requests/structures.py",
+      "requests/packages/urllib3/filepost.py",
+      "requests/certs.py",
+      "requests/packages/urllib3/__init__.py",
+      "requests/auth.py",
+      "requests/api.py",
+      "requests/packages/chardet/jpcntx.py",
+      "requests/packages/urllib3/util/url.py",
+      "requests/packages/chardet/chardistribution.py",
+      "requests/packages/urllib3/util/__init__.py",
+      "requests/packages/chardet/mbcssm.py",
+      "requests/packages/urllib3/util/request.py",
+      "requests/packages/urllib3/util/response.py",
+      "requests/packages/chardet/eucjpprober.py",
+      "requests/packages/chardet/charsetgroupprober.py",
+      "requests/packages/chardet/codingstatemachine.py",
+      "requests/packages/chardet/mbcharsetprober.py",
+      "requests/packages/chardet/sjisprober.py",
+      "requests/packages/chardet/escsm.py",
+      "requests/packages/chardet/utf8prober.py",
+      "docs/_themes/flask_theme_support.py",
+      "requests/packages/chardet/escprober.py",
+      "requests/status_codes.py",
+      "requests/packages/chardet/__init__.py",
+      "requests/packages/chardet/sbcharsetprober.py",
+      "requests/packages/chardet/constants.py",
+      "requests/packages/chardet/chardetect.py",
+      "requests/packages/chardet/langbulgarianmodel.py",
+      "requests/hooks.py",
+      "requests/packages/chardet/universaldetector.py",
+      "requests/packages/chardet/euckrfreq.py",
+      "requests/packages/chardet/jisfreq.py",
+      "requests/packages/chardet/latin1prober.py",
+      "requests/packages/chardet/compat.py",
+      "requests/packages/chardet/gb2312freq.py",
+      "requests/packages/chardet/big5freq.py",
+      "requests/packages/chardet/euctwfreq.py",
+      "requests/packages/chardet/langthaimodel.py",
+      "requests/packages/chardet/langhebrewmodel.py",
+      "requests/packages/chardet/langgreekmodel.py",
+      "requests/packages/chardet/langhungarianmodel.py",
+      "requests/packages/chardet/euckrprober.py",
+      "requests/packages/chardet/euctwprober.py",
+      "requests/packages/chardet/gb2312prober.py",
+      "requests/packages/chardet/big5prober.py",
+      "requests/packages/chardet/charsetprober.py",
+      "requests/packages/chardet/cp949prober.py",
+      "requests/packages/chardet/mbcsgroupprober.py",
+      "requests/packages/chardet/sbcsgroupprober.py",
+      "requests/packages/__init__.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py",
+      "requests/packages/chardet/langcyrillicmodel.py",
+      "requests/packages/urllib3/contrib/__init__.py",
+      "requests/packages/urllib3/packages/__init__.py"
+    ],
+    "graph": [
+      "requests/utils.py",
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "requests/sessions.py",
+      "docs/conf.py",
+      "requests/packages/urllib3/fields.py",
+      "requests/cookies.py",
+      "requests/compat.py",
+      "requests/packages/urllib3/_collections.py",
+      "requests/packages/urllib3/packages/six.py",
+      "requests/__init__.py",
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "setup.py",
+      "requests/packages/urllib3/request.py",
+      "requests/packages/urllib3/poolmanager.py",
+      "requests/packages/urllib3/util/ssl_.py",
+      "requests/structures.py",
+      "requests/packages/urllib3/filepost.py",
+      "requests/certs.py",
+      "requests/packages/urllib3/__init__.py",
+      "requests/auth.py",
+      "requests/api.py",
+      "requests/packages/urllib3/util/url.py",
+      "requests/packages/urllib3/util/__init__.py",
+      "requests/packages/urllib3/util/request.py",
+      "requests/packages/urllib3/util/response.py",
+      "requests/status_codes.py",
+      "requests/packages/chardet/__init__.py",
+      "requests/hooks.py",
+      "requests/packages/__init__.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/__init__.py",
+      "requests/packages/urllib3/contrib/__init__.py",
+      "requests/packages/urllib3/packages/__init__.py"
+    ],
+    "functions": [
+      "requests/packages/urllib3/contrib/pyopenssl.py",
+      "requests/utils.py",
+      "requests/packages/urllib3/fields.py",
+      "requests/packages/urllib3/contrib/ntlmpool.py",
+      "requests/packages/urllib3/util/ssl_.py",
+      "requests/packages/urllib3/filepost.py",
+      "requests/packages/urllib3/util/response.py",
+      "requests/auth.py",
+      "requests/certs.py",
+      "requests/packages/chardet/jpcntx.py",
+      "requests/packages/urllib3/packages/six.py",
+      "requests/packages/urllib3/packages/ordered_dict.py",
+      "requests/packages/urllib3/request.py",
+      "requests/sessions.py",
+      "requests/packages/urllib3/packages/ssl_match_hostname/_implementation.py",
+      "requests/cookies.py",
+      "requests/api.py",
+      "requests/packages/chardet/__init__.py",
+      "requests/packages/chardet/chardetect.py",
+      "requests/packages/chardet/hebrewprober.py",
+      "requests/packages/urllib3/poolmanager.py",
+      "requests/packages/chardet/universaldetector.py",
+      "requests/packages/urllib3/_collections.py",
+      "requests/packages/chardet/eucjpprober.py",
+      "requests/packages/chardet/codingstatemachine.py",
+      "requests/packages/chardet/utf8prober.py",
+      "requests/packages/chardet/charsetgroupprober.py",
+      "requests/packages/chardet/chardistribution.py",
+      "requests/packages/chardet/mbcharsetprober.py",
+      "requests/packages/urllib3/util/request.py",
+      "requests/packages/urllib3/__init__.py",
+      "requests/packages/chardet/sjisprober.py",
+      "requests/packages/urllib3/util/url.py",
+      "requests/packages/chardet/escprober.py",
+      "requests/structures.py",
+      "requests/packages/chardet/sbcharsetprober.py",
+      "requests/packages/chardet/latin1prober.py",
+      "requests/packages/chardet/charsetprober.py",
+      "requests/hooks.py",
+      "requests/packages/chardet/euckrprober.py",
+      "requests/packages/chardet/euctwprober.py",
+      "requests/packages/chardet/big5prober.py",
+      "requests/packages/chardet/gb2312prober.py",
+      "requests/packages/chardet/mbcsgroupprober.py",
+      "requests/packages/chardet/cp949prober.py",
+      "requests/packages/chardet/sbcsgroupprober.py",
+      "requests/__init__.py"
+    ]
+  }
+}

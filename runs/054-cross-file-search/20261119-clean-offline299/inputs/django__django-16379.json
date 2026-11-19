@@ -1,0 +1,3712 @@
+{
+  "issue": "FileBasedCache has_key is susceptible to race conditions\nDescription\n\t \n\t\t(last modified by Marti Raudsepp)\n\t \nI received the exception from Django's cache framework:\nFileNotFoundError: [Errno 2] No such file or directory: '/app/var/cache/d729e4cf4ba88cba5a0f48e0396ec48a.djcache'\n[...]\n File \"django/core/cache/backends/base.py\", line 229, in get_or_set\n\tself.add(key, default, timeout=timeout, version=version)\n File \"django/core/cache/backends/filebased.py\", line 26, in add\n\tif self.has_key(key, version):\n File \"django/core/cache/backends/filebased.py\", line 94, in has_key\n\twith open(fname, \"rb\") as f:\nThe code is:\n\tdef has_key(self, key, version=None):\n\t\tfname = self._key_to_file(key, version)\n\t\tif os.path.exists(fname):\n\t\t\twith open(fname, \"rb\") as f:\n\t\t\t\treturn not self._is_expired(f)\n\t\treturn False\nBetween the exists() check and open(), it's possible for the file to be deleted. In fact, the _is_expired() method itself deletes the file if it finds it to be expired. So if many threads race to read an expired cache at once, it's not that unlikely to hit this window.\n",
+  "seeds": [
+    "django/core/cache/backends/base.py",
+    "django/core/cache/backends/filebased.py",
+    "django/contrib/sessions/backends/base.py",
+    "django/contrib/sessions/backends/file.py",
+    "django/core/cache/backends/db.py",
+    "django/core/cache/backends/memcached.py",
+    "django/core/cache/backends/redis.py",
+    "django/core/management/base.py",
+    "django/contrib/sessions/backends/cache.py",
+    "django/core/cache/backends/locmem.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "django/core/cache/backends/base.py",
+      "symbols": [
+        "BaseCache.get_backend_timeout",
+        "BaseCache.get_many",
+        "BaseCache.get_or_set",
+        "BaseCache.set_many"
+      ],
+      "source": "213:                 d[k] = val\n214:         return d\n215: \n216:     def get_or_set(self, key, default, timeout=DEFAULT_TIMEOUT, version=None):\n217:         \"\"\"\n218:         Fetch a given key from the cache. If the key does not exist,\n219:         add the key and set it to the default value. The default value can\n298:         # if a subclass overrides it.\n299:         return self.has_key(key)\n300: \n301:     def set_many(self, data, timeout=DEFAULT_TIMEOUT, version=None):\n302:         \"\"\"\n303:         Set a bunch of values in the cache at once from a dict of key/value\n304:         pairs.  For certain backends (memcached), this is much more efficient"
+    },
+    {
+      "path": "django/core/cache/backends/filebased.py",
+      "symbols": [
+        "FileBasedCache._is_expired",
+        "FileBasedCache._key_to_file",
+        "FileBasedCache.add",
+        "FileBasedCache.get"
+      ],
+      "source": "31:     def get(self, key, default=None, version=None):\n32:         fname = self._key_to_file(key, version)\n33:         try:\n34:             with open(fname, \"rb\") as f:\n35:                 if not self._is_expired(f):\n36:                     return pickle.loads(zlib.decompress(f.read()))\n37:         except FileNotFoundError:\n91:     def has_key(self, key, version=None):\n92:         fname = self._key_to_file(key, version)\n93:         if os.path.exists(fname):\n94:             with open(fname, \"rb\") as f:\n95:                 return not self._is_expired(f)\n96:         return False\n97: "
+    },
+    {
+      "path": "django/contrib/sessions/backends/base.py",
+      "symbols": [
+        "SessionBase._get_new_session_key",
+        "SessionBase._get_or_create_session_key",
+        "SessionBase._get_session_key",
+        "SessionBase._set_session_key"
+      ],
+      "source": "313:         Return True if the given session_key already exists.\n314:         \"\"\"\n315:         raise NotImplementedError(\n316:             \"subclasses of SessionBase must provide an exists() method\"\n317:         )\n318: \n319:     def create(self):\n362:         NotImplementedError. If it isn't necessary, because the backend has\n363:         a built-in expiration mechanism, it should be a no-op.\n364:         \"\"\"\n365:         raise NotImplementedError(\"This backend does not support clear_expired().\")"
+    },
+    {
+      "path": "django/contrib/sessions/backends/file.py",
+      "symbols": [
+        "SessionStore._get_storage_path",
+        "SessionStore._key_to_file",
+        "SessionStore._last_modification",
+        "SessionStore.clear_expired"
+      ],
+      "source": "57:         if not set(session_key).issubset(VALID_KEY_CHARS):\n58:             raise InvalidSessionKey(\"Invalid characters in session key\")\n59: \n60:         return os.path.join(self.storage_path, self.file_prefix + session_key)\n61: \n62:     def _last_modification(self):\n63:         \"\"\"\n178:             pass\n179: \n180:     def exists(self, session_key):\n181:         return os.path.exists(self._key_to_file(session_key))\n182: \n183:     def delete(self, session_key=None):\n184:         if session_key is None:"
+    },
+    {
+      "path": "django/core/cache/backends/db.py",
+      "symbols": [
+        "DatabaseCache._base_delete_many",
+        "DatabaseCache._base_set",
+        "DatabaseCache.get_many",
+        "BaseDatabaseCache"
+      ],
+      "source": "4: from datetime import datetime, timezone\n5: \n6: from django.conf import settings\n7: from django.core.cache.backends.base import DEFAULT_TIMEOUT, BaseCache\n8: from django.db import DatabaseError, connections, models, router, transaction\n9: from django.utils.timezone import now as tz_now\n10: \n102:         key = self.make_and_validate_key(key, version=version)\n103:         self._base_set(\"set\", key, value, timeout)\n104: \n105:     def add(self, key, value, timeout=DEFAULT_TIMEOUT, version=None):\n106:         key = self.make_and_validate_key(key, version=version)\n107:         return self._base_set(\"add\", key, value, timeout)\n108: "
+    },
+    {
+      "path": "django/core/cache/backends/memcached.py",
+      "symbols": [
+        "BaseMemcachedCache.get_backend_timeout",
+        "BaseMemcachedCache.get_many",
+        "BaseMemcachedCache.set_many",
+        "BaseMemcachedCache.add"
+      ],
+      "source": "66:             timeout += int(time.time())\n67:         return int(timeout)\n68: \n69:     def add(self, key, value, timeout=DEFAULT_TIMEOUT, version=None):\n70:         key = self.make_and_validate_key(key, version=version)\n71:         return self._cache.add(key, value, self.get_backend_timeout(timeout))\n72: \n117:             raise ValueError(\"Key '%s' not found\" % key)\n118:         return val\n119: \n120:     def set_many(self, data, timeout=DEFAULT_TIMEOUT, version=None):\n121:         safe_data = {}\n122:         original_keys = {}\n123:         for key, value in data.items():"
+    },
+    {
+      "path": "django/core/cache/backends/redis.py",
+      "symbols": [
+        "RedisCache.get_backend_timeout",
+        "RedisCache.get_many",
+        "RedisCache.set_many",
+        "RedisCacheClient.get_many"
+      ],
+      "source": "4: import random\n5: import re\n6: \n7: from django.core.cache.backends.base import DEFAULT_TIMEOUT, BaseCache\n8: from django.utils.functional import cached_property\n9: from django.utils.module_loading import import_string\n10: \n213:         key = self.make_and_validate_key(key, version=version)\n214:         return self._cache.incr(key, delta)\n215: \n216:     def set_many(self, data, timeout=DEFAULT_TIMEOUT, version=None):\n217:         if not data:\n218:             return []\n219:         safe_data = {}"
+    },
+    {
+      "path": "django/core/management/base.py",
+      "symbols": [
+        "BaseCommand.get_version",
+        "AppCommand.add_arguments",
+        "BaseCommand.add_arguments",
+        "BaseCommand.add_base_argument"
+      ],
+      "source": "326:             parser,\n327:             \"--pythonpath\",\n328:             help=(\n329:                 \"A directory to add to the Python path, e.g. \"\n330:                 '\"/home/djangoprojects/myproject\".'\n331:             ),\n332:         )\n467:         databases=None,\n468:     ):\n469:         \"\"\"\n470:         Use the system check framework to validate entire Django project.\n471:         Raise CommandError for any serious message (error or critical errors).\n472:         If there are only light messages (like warnings), print them to stderr\n473:         and don't raise an exception."
+    },
+    {
+      "path": "django/contrib/sessions/backends/cache.py",
+      "symbols": [
+        "SessionStore.cache_key",
+        "KEY_PREFIX",
+        "SessionStore.clear_expired",
+        "SessionStore.exists"
+      ],
+      "source": "7: \n8: class SessionStore(SessionBase):\n9:     \"\"\"\n10:     A cache-based session store.\n11:     \"\"\"\n12: \n13:     cache_key_prefix = KEY_PREFIX\n18: \n19:     @property\n20:     def cache_key(self):\n21:         return self.cache_key_prefix + self._get_or_create_session_key()\n22: \n23:     def load(self):\n24:         try:"
+    },
+    {
+      "path": "django/core/cache/backends/locmem.py",
+      "symbols": [
+        "LocMemCache._has_expired",
+        "LocMemCache._set",
+        "LocMemCache.add",
+        "LocMemCache.get"
+      ],
+      "source": "4: from collections import OrderedDict\n5: from threading import Lock\n6: \n7: from django.core.cache.backends.base import DEFAULT_TIMEOUT, BaseCache\n8: \n9: # Global in-memory store of cache data. Keyed by name, to provide\n10: # multiple named local memory caches.\n22:         self._expire_info = _expire_info.setdefault(name, {})\n23:         self._lock = _locks.setdefault(name, Lock())\n24: \n25:     def add(self, key, value, timeout=DEFAULT_TIMEOUT, version=None):\n26:         key = self.make_and_validate_key(key, version=version)\n27:         pickled = pickle.dumps(value, self.pickle_protocol)\n28:         with self._lock:"
+    }
+  ],
+  "cards": [
+    {
+      "path": "django/core/files/storage/filesystem.py",
+      "symbols": [
+        "FileSystemStorage.get_modified_time",
+        "FileSystemStorage._open",
+        "FileSystemStorage.base_location",
+        "FileSystemStorage.base_url"
+      ],
+      "distance": 2,
+      "via": "django/core/files/__init__.py",
+      "line": "91:         # There's a potential race condition between get_available_name and"
+    },
+    {
+      "path": "django/core/management/commands/makemessages.py",
+      "symbols": [
+        "BuildFile.path",
+        "BuildFile.work_path",
+        "TranslatableFile.path",
+        "BuildFile"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "696:                     \"file %s. Make sure the 'locale' directory exists in an \""
+    },
+    {
+      "path": "django/middleware/cache.py",
+      "symbols": [
+        "CacheMiddleware",
+        "CacheMiddleware.__init__",
+        "FetchFromCacheMiddleware",
+        "FetchFromCacheMiddleware.__init__"
+      ],
+      "distance": 2,
+      "via": "django/core/cache/__init__.py",
+      "line": "123:                     lambda r: self.cache.set(cache_key, r, timeout)"
+    },
+    {
+      "path": "django/utils/autoreload.py",
+      "symbols": [
+        "BaseReloader.check_availability",
+        "BaseReloader.notify_file_changed",
+        "is_django_path",
+        "raise_last_exception"
+      ],
+      "distance": 2,
+      "via": "django/utils/functional.py",
+      "line": "435:         self.client_timeout = int(os.environ.get(\"DJANGO_WATCHMAN_TIMEOUT\", 5))"
+    },
+    {
+      "path": "django/core/mail/backends/filebased.py",
+      "symbols": [
+        "EmailBackend._get_filename",
+        "EmailBackend.open",
+        "EmailBackend",
+        "EmailBackend.__init__"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "52:             self._fname = os.path.join(self.file_path, fname)"
+    },
+    {
+      "path": "django/core/management/templates.py",
+      "symbols": [
+        "TemplateCommand.add_arguments",
+        "TemplateCommand",
+        "TemplateCommand.apply_umask",
+        "TemplateCommand.download"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "106:                 self.validate_name(os.path.basename(top_dir), \"directory\")"
+    },
+    {
+      "path": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command.copy_file",
+        "Command.delete_file",
+        "Command.link_file"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "276:         Check if the target file should be deleted if it already exists."
+    },
+    {
+      "path": "django/core/management/__init__.py",
+      "symbols": [
+        "call_command.get_actions",
+        "execute_from_command_line",
+        "get_commands",
+        "ManagementUtility"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "325:                     # Get the last part of the dotted path as the app name."
+    },
+    {
+      "path": "django/utils/cache.py",
+      "symbols": [
+        "get_cache_key",
+        "_generate_cache_header_key",
+        "_generate_cache_key",
+        "_i18n_cache_key_suffix"
+      ],
+      "distance": 2,
+      "via": "django/core/cache/__init__.py",
+      "line": "430:         cache.set(cache_key, headerlist, cache_timeout)"
+    },
+    {
+      "path": "django/utils/translation/trans_real.py",
+      "symbols": [
+        "DjangoTranslation._add_fallback",
+        "DjangoTranslation._add_installed_apps_translations",
+        "DjangoTranslation._add_local_translations",
+        "get_language_from_path"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "219:             if os.path.exists(localedir):"
+    },
+    {
+      "path": "django/views/debug.py",
+      "symbols": [
+        "ExceptionReporter._get_lines_from_file",
+        "get_default_exception_reporter_filter",
+        "ExceptionReporter._get_explicit_or_implicit_cause",
+        "ExceptionReporter._get_raw_insecure_uri"
+      ],
+      "distance": 2,
+      "via": "django/utils/module_loading.py",
+      "line": "431:                 with open(filename, \"rb\") as fp:"
+    },
+    {
+      "path": "django/core/management/commands/loaddata.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command.get_fixture_name_and_dirs",
+        "Command.get_targets",
+        "READ_STDIN"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "117:             None: (open, \"rb\"),"
+    },
+    {
+      "path": "django/core/files/storage/base.py",
+      "symbols": [
+        "Storage.get_modified_time",
+        "Storage.exists",
+        "Storage.get_accessed_time",
+        "Storage.get_alternative_name"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "185:         Return the last modified time (as a datetime) of the file specified by"
+    },
+    {
+      "path": "django/core/management/commands/compilemessages.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command",
+        "Command.compile_messages",
+        "Command.handle"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "12:     with fn.open(\"rb\") as f:"
+    },
+    {
+      "path": "django/core/servers/basehttp.py",
+      "symbols": [
+        "WSGIRequestHandler.get_environ",
+        "WSGIServer.handle_error",
+        "get_internal_wsgi_application",
+        "is_broken_pipe_error"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "88:     daemon_threads = True"
+    },
+    {
+      "path": "django/contrib/sessions/backends/signed_cookies.py",
+      "symbols": [
+        "SessionStore._get_session_key",
+        "SessionStore.clear_expired",
+        "SessionStore.cycle_key",
+        "SessionStore.exists"
+      ],
+      "distance": 1,
+      "via": "django/contrib/sessions/backends/base.py",
+      "line": "28:         To create a new key, set the modified flag so that the cookie is set"
+    },
+    {
+      "path": "django/core/checks/caches.py",
+      "symbols": [
+        "check_file_based_cache_is_absolute",
+        "check_default_cache_is_configured",
+        "check_cache_location_not_exposed",
+        "E001"
+      ],
+      "distance": 1,
+      "via": "django/core/cache/backends/filebased.py",
+      "line": "5: from django.core.cache.backends.filebased import FileBasedCache"
+    },
+    {
+      "path": "django/apps/config.py",
+      "symbols": [
+        "AppConfig._is_default_auto_field_overridden",
+        "AppConfig._path_from_module",
+        "AppConfig.default_auto_field",
+        "AppConfig.get_model"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "44:         # Filesystem path to the application directory e.g."
+    },
+    {
+      "path": "django/core/cache/backends/dummy.py",
+      "symbols": [
+        "DummyCache.add",
+        "DummyCache.get",
+        "DummyCache.has_key",
+        "DummyCache.set"
+      ],
+      "distance": 1,
+      "via": "django/core/cache/backends/base.py",
+      "line": "3: from django.core.cache.backends.base import DEFAULT_TIMEOUT, BaseCache"
+    },
+    {
+      "path": "django/db/models/options.py",
+      "symbols": [
+        "Options._get_default_pk_class",
+        "Options.get_base_chain",
+        "Options.get_path_from_parent",
+        "Options.get_path_to_parent"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "931:             # Tree is computed once and cached until the app cache is expired."
+    },
+    {
+      "path": "django/conf/global_settings.py",
+      "symbols": [
+        "CACHE_MIDDLEWARE_KEY_PREFIX",
+        "DEFAULT_EXCEPTION_REPORTER",
+        "DEFAULT_EXCEPTION_REPORTER_FILTER",
+        "DEFAULT_FILE_STORAGE"
+      ],
+      "distance": 2,
+      "via": "django/conf/__init__.py",
+      "line": "509:         \"BACKEND\": \"django.core.cache.backends.locmem.LocMemCache\","
+    },
+    {
+      "path": "django/utils/version.py",
+      "symbols": [
+        "get_complete_version",
+        "get_docs_version",
+        "get_main_version",
+        "get_version"
+      ],
+      "distance": 2,
+      "via": "django/__init__.py",
+      "line": "79:     This value isn't guaranteed to be unique, but collisions are very unlikely,"
+    },
+    {
+      "path": "django/db/backends/base/base.py",
+      "symbols": [
+        "BaseDatabaseWrapper.check_database_version_supported",
+        "BaseDatabaseWrapper.get_database_version",
+        "BaseDatabaseWrapper._set_autocommit",
+        "BaseDatabaseWrapper.check_constraints"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "651:         authorized to be shared between threads (via the `inc_thread_sharing()`"
+    },
+    {
+      "path": "django/contrib/contenttypes/models.py",
+      "symbols": [
+        "ContentTypeManager._add_to_cache",
+        "ContentTypeManager._get_from_cache",
+        "ContentTypeManager.get_by_natural_key",
+        "ContentType.app_labeled_name"
+      ],
+      "distance": 2,
+      "via": "django/db/__init__.py",
+      "line": "55:             # use get_or_create to take care of any race conditions."
+    },
+    {
+      "path": "django/core/management/commands/makemigrations.py",
+      "symbols": [
+        "Command.get_relative_path",
+        "Command.add_arguments",
+        "Command.write_to_last_migration_files",
+        "Command"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "358:                         init_path = os.path.join(migrations_directory, \"__init__.py\")"
+    },
+    {
+      "path": "django/contrib/staticfiles/storage.py",
+      "symbols": [
+        "HashedFilesMixin._post_process.path_level",
+        "HashedFilesMixin.file_hash",
+        "HashedFilesMixin.hash_key",
+        "ManifestFilesMixin.read_manifest"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "335:             with storage.open(path) as original_file:"
+    },
+    {
+      "path": "django/db/models/query.py",
+      "symbols": [
+        "QuerySet._check_ordering_first_last_queryset_aggregation",
+        "QuerySet._add_hints",
+        "QuerySet._check_bulk_create_options",
+        "QuerySet._check_operator_queryset"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "1272:         # This method can only be called once the result cache has been filled."
+    },
+    {
+      "path": "docs/conf.py",
+      "symbols": [
+        "django_next_version",
+        "add_function_parentheses",
+        "add_module_names",
+        "default_role"
+      ],
+      "distance": 2,
+      "via": "django/__init__.py",
+      "line": "253: # If true, an OpenSearch description file will be output, and all pages will"
+    },
+    {
+      "path": "django/db/backends/base/introspection.py",
+      "symbols": [
+        "BaseDatabaseIntrospection.get_primary_key_column",
+        "BaseDatabaseIntrospection.get_primary_key_columns",
+        "BaseDatabaseIntrospection.get_table_description",
+        "BaseDatabaseIntrospection.django_table_names"
+      ],
+      "distance": 2,
+      "via": "django/db/__init__.py",
+      "line": "77:             \"get_table_description() method.\""
+    },
+    {
+      "path": "django/core/files/move.py",
+      "symbols": [
+        "file_move_safe",
+        "__all__",
+        "_samefile"
+      ],
+      "distance": 1,
+      "via": "django/core/cache/backends/filebased.py",
+      "line": "61:     with open(old_file_name, \"rb\") as old_file:"
+    },
+    {
+      "path": "django/db/models/fields/files.py",
+      "symbols": [
+        "FileField._check_primary_key",
+        "FieldFile._get_file",
+        "FieldFile._set_file",
+        "FieldFile.open"
+      ],
+      "distance": 2,
+      "via": "django/core/__init__.py",
+      "line": "48:             self._file = self.storage.open(self.name, \"rb\")"
+    },
+    {
+      "path": "django/http/response.py",
+      "symbols": [
+        "FileResponse._set_streaming_content",
+        "FileResponse.set_headers",
+        "HttpResponseBase.get",
+        "HttpResponseBase.set_cookie"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "545:             elif os.path.exists(filename):"
+    },
+    {
+      "path": "django/core/management/commands/shell.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command",
+        "Command.bpython",
+        "Command.handle"
+      ],
+      "distance": 2,
+      "via": "django/core/management/__init__.py",
+      "line": "67:                 [os.environ.get(\"PYTHONSTARTUP\"), os.path.expanduser(\"~/.pythonrc.py\")]"
+    },
+    {
+      "path": "django/db/models/base.py",
+      "symbols": [
+        "Model._check_default_pk",
+        "Model._check_single_primary_key",
+        "ModelBase._default_manager",
+        "ModelBase.add_to_class"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "1909:         \"\"\"Check fields, names, and conditions of indexes.\"\"\""
+    },
+    {
+      "path": "django/contrib/admin/tests.py",
+      "symbols": [
+        "AdminSeleniumTestCase",
+        "AdminSeleniumTestCase._assertOptionsValues",
+        "AdminSeleniumTestCase.admin_login",
+        "AdminSeleniumTestCase.assertCountSeleniumElements"
+      ],
+      "distance": 2,
+      "via": "django/utils/translation/__init__.py",
+      "line": "55:         from selenium.webdriver.support import expected_conditions as ec"
+    },
+    {
+      "path": "django/views/static.py",
+      "symbols": [
+        "DEFAULT_DIRECTORY_INDEX_TEMPLATE",
+        "directory_index",
+        "was_modified_since",
+        "serve"
+      ],
+      "distance": 2,
+      "via": "django/utils/translation/__init__.py",
+      "line": "49:     response = FileResponse(fullpath.open(\"rb\"), content_type=content_type)"
+    },
+    {
+      "path": "django/db/migrations/writer.py",
+      "symbols": [
+        "MigrationWriter.path",
+        "MIGRATION_HEADER_TEMPLATE",
+        "MIGRATION_TEMPLATE",
+        "MigrationWriter"
+      ],
+      "distance": 2,
+      "via": "django/utils/module_loading.py",
+      "line": "267:             with open(os.path.join(base_dir, \"__init__.py\"), \"w\"):"
+    },
+    {
+      "path": "django/contrib/admin/options.py",
+      "symbols": [
+        "BaseModelAdmin.check",
+        "BaseModelAdmin.get_autocomplete_fields",
+        "BaseModelAdmin.get_empty_value_display",
+        "BaseModelAdmin.get_exclude"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "950:         Log that an object will be deleted. Note that this method must be"
+    },
+    {
+      "path": "django/core/management/utils.py",
+      "symbols": [
+        "get_command_line_option",
+        "get_random_secret_key",
+        "is_ignored_path",
+        "is_ignored_path.ignore"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "147:     Check if the given path should be ignored or not based on matching"
+    },
+    {
+      "path": "django/core/management/commands/runserver.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command.get_handler",
+        "Command",
+        "Command.execute"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "181:                 error_text = ERRORS[e.errno]"
+    },
+    {
+      "path": "django/contrib/staticfiles/finders.py",
+      "symbols": [
+        "BaseFinder.check",
+        "FileSystemFinder.check",
+        "AppDirectoriesFinder",
+        "AppDirectoriesFinder.__init__"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "142:         if os.path.exists(path):"
+    },
+    {
+      "path": "django/db/migrations/questioner.py",
+      "symbols": [
+        "InteractiveMigrationQuestioner._ask_default",
+        "InteractiveMigrationQuestioner.ask_auto_now_add_addition",
+        "InteractiveMigrationQuestioner.ask_unique_callable_default_addition",
+        "MigrationQuestioner.ask_auto_now_add_addition"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "50:                 filenames = os.listdir(os.path.dirname(migrations_module.__file__))"
+    },
+    {
+      "path": "django/db/models/fields/related.py",
+      "symbols": [
+        "ForeignKey.get_default",
+        "ManyToManyField._get_path_info",
+        "ManyToManyField.get_path_info",
+        "ManyToManyField.get_reverse_path_info"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "1774:         # Get join infos between the last model of join 1 and the first model"
+    },
+    {
+      "path": "django/core/management/commands/dumpdata.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command.handle.get_objects",
+        "Command",
+        "Command.handle"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "251:                     open_method, kwargs, file_path = compression_formats[file_ext]"
+    },
+    {
+      "path": "django/contrib/admindocs/views.py",
+      "symbols": [
+        "BaseAdminDocsView.get_context_data",
+        "BaseAdminDocsView",
+        "BaseAdminDocsView.dispatch",
+        "ModelDetailView.get_context_data"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "409:                 template_file = Path(safe_join(directory, template))"
+    },
+    {
+      "path": "django/db/backends/base/operations.py",
+      "symbols": [
+        "BaseDatabaseOperations.cache_key_culling_sql",
+        "BaseDatabaseOperations._get_limit_offset_params",
+        "BaseDatabaseOperations.check_expression_support",
+        "BaseDatabaseOperations.get_db_converters"
+      ],
+      "distance": 2,
+      "via": "django/conf/__init__.py",
+      "line": "734:             raise NotSupportedError(\"This backend does not support window expressions.\")"
+    },
+    {
+      "path": "django/core/files/images.py",
+      "symbols": [
+        "ImageFile._get_image_dimensions",
+        "ImageFile",
+        "ImageFile.height",
+        "ImageFile.width"
+      ],
+      "distance": 2,
+      "via": "django/core/files/__init__.py",
+      "line": "49:             file = open(file_or_path, \"rb\")"
+    },
+    {
+      "path": "django/core/mail/message.py",
+      "symbols": [
+        "BadHeaderError",
+        "DEFAULT_ATTACHMENT_MIME_TYPE",
+        "EmailMessage._set_list_header_if_not_empty",
+        "EmailMessage.attach_file"
+      ],
+      "distance": 2,
+      "via": "django/conf/__init__.py",
+      "line": "352:         with path.open(\"rb\") as file:"
+    },
+    {
+      "path": "django/contrib/gis/geoip2/base.py",
+      "symbols": [
+        "GeoIP2._check_query",
+        "GeoIP2.country_code",
+        "GeoIP2.open",
+        "GeoIP2Exception"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "118:             raise GeoIP2Exception(\"GeoIP path must be a valid file or directory.\")"
+    },
+    {
+      "path": "django/db/utils.py",
+      "symbols": [
+        "DJANGO_VERSION_PICKLE_KEY",
+        "ConnectionRouter.get_migratable_models",
+        "DEFAULT_DB_ALIAS",
+        "DataError"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "14: DJANGO_VERSION_PICKLE_KEY = \"_django_version\""
+    },
+    {
+      "path": "django/db/migrations/loader.py",
+      "symbols": [
+        "MigrationLoader.check_key",
+        "MigrationLoader.add_external_dependencies",
+        "MigrationLoader.add_internal_dependencies",
+        "MigrationLoader.check_consistent_history"
+      ],
+      "distance": 2,
+      "via": "django/conf/__init__.py",
+      "line": "169:     def check_key(self, key, current_app):"
+    },
+    {
+      "path": "django/contrib/gis/gdal/raster/source.py",
+      "symbols": [
+        "GDALRaster.is_vsi_based",
+        "GDALRaster",
+        "GDALRaster.__del__",
+        "GDALRaster.__init__"
+      ],
+      "distance": 2,
+      "via": "django/utils/functional.py",
+      "line": "89:             if not ds_input.startswith(VSI_FILESYSTEM_PREFIX) and not os.path.exists("
+    },
+    {
+      "path": "django/db/models/fields/__init__.py",
+      "symbols": [
+        "FilePathField._check_allowing_files_or_folders",
+        "FilePathField.check",
+        "FilePathField.get_internal_type",
+        "FilePathField.get_prep_value"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "1833:     description = _(\"File path\")"
+    },
+    {
+      "path": "django/views/decorators/http.py",
+      "symbols": [
+        "condition.decorator.inner.get_last_modified",
+        "last_modified",
+        "require_GET",
+        "condition"
+      ],
+      "distance": 2,
+      "via": "django/utils/__init__.py",
+      "line": "126: # Shortcut decorators for common cases based on ETag or Last-Modified only"
+    },
+    {
+      "path": "django/utils/archive.py",
+      "symbols": [
+        "ArchiveException",
+        "BaseArchive",
+        "BaseArchive._copy_permissions",
+        "BaseArchive.extract"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "47:     Unpack the tar or zip file at the specified path to the directory"
+    },
+    {
+      "path": "django/conf/__init__.py",
+      "symbols": [
+        "LazySettings._add_script_prefix",
+        "CSRF_COOKIE_MASKED_DEPRECATED_MSG",
+        "ENVIRONMENT_VARIABLE",
+        "LazySettings"
+      ],
+      "distance": 1,
+      "via": "django/contrib/sessions/backends/base.py",
+      "line": "164:         if not filename.startswith(os.path.dirname(django.__file__)):"
+    },
+    {
+      "path": "django/utils/module_loading.py",
+      "symbols": [
+        "autodiscover_modules",
+        "cached_import",
+        "import_string",
+        "module_dir"
+      ],
+      "distance": 1,
+      "via": "django/core/cache/backends/base.py",
+      "line": "94:     Find the name of the directory that contains a module, if possible."
+    },
+    {
+      "path": "django/template/loaders/filesystem.py",
+      "symbols": [
+        "Loader.get_contents",
+        "Loader.get_dirs",
+        "Loader.get_template_sources",
+        "Loader"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "29:         Return an Origin object pointing to an absolute path in each directory"
+    },
+    {
+      "path": "django/http/request.py",
+      "symbols": [
+        "HttpRequest._get_full_path",
+        "HttpRequest.get_full_path",
+        "HttpRequest.get_full_path_info",
+        "HttpRequest._get_raw_host"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "193:         cookie has expired, raise an exception, unless the `default` argument"
+    },
+    {
+      "path": "django/db/migrations/autodetector.py",
+      "symbols": [
+        "MigrationAutodetector._get_dependencies_for_foreign_key",
+        "MigrationAutodetector._get_altered_foo_together_operations",
+        "MigrationAutodetector.add_operation",
+        "MigrationAutodetector.check_dependency"
+      ],
+      "distance": 2,
+      "via": "django/conf/__init__.py",
+      "line": "1700:         a modified set of changes which trims out as many migrations that are"
+    },
+    {
+      "path": "django/core/files/base.py",
+      "symbols": [
+        "ContentFile.open",
+        "File.open",
+        "ContentFile",
+        "ContentFile.__bool__"
+      ],
+      "distance": 2,
+      "via": "django/core/files/__init__.py",
+      "line": "111:         elif self.name and os.path.exists(self.name):"
+    },
+    {
+      "path": "django/contrib/auth/backends.py",
+      "symbols": [
+        "BaseBackend.get_all_permissions",
+        "BaseBackend.get_group_permissions",
+        "BaseBackend.get_user",
+        "BaseBackend.get_user_permissions"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "204:         # built-in safeguards for multiple threads."
+    },
+    {
+      "path": "django/apps/registry.py",
+      "symbols": [
+        "Apps.get_app_config",
+        "Apps.get_app_configs",
+        "Apps.get_containing_app_config",
+        "Apps.check_apps_ready"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "272:         Similar to get_model(), but doesn't require that an app exists with"
+    },
+    {
+      "path": "django/core/management/commands/squashmigrations.py",
+      "symbols": [
+        "Command.add_arguments",
+        "Command",
+        "Command.find_migration",
+        "Command.handle"
+      ],
+      "distance": 1,
+      "via": "django/core/management/base.py",
+      "line": "219:         if os.path.exists(writer.path):"
+    }
+  ],
+  "distances": {
+    "django/core/cache/backends/base.py": 0,
+    "django/core/cache/backends/filebased.py": 0,
+    "django/contrib/sessions/backends/base.py": 0,
+    "django/contrib/sessions/backends/file.py": 0,
+    "django/core/cache/backends/db.py": 0,
+    "django/core/cache/backends/memcached.py": 0,
+    "django/core/cache/backends/redis.py": 0,
+    "django/core/management/base.py": 0,
+    "django/contrib/sessions/backends/cache.py": 0,
+    "django/core/cache/backends/locmem.py": 0,
+    "django/core/cache/__init__.py": 1,
+    "django/core/cache/backends/dummy.py": 1,
+    "django/core/exceptions.py": 1,
+    "django/utils/module_loading.py": 1,
+    "django/core/checks/caches.py": 1,
+    "django/core/files/__init__.py": 1,
+    "django/core/files/locks.py": 1,
+    "django/core/files/move.py": 1,
+    "django/utils/crypto.py": 1,
+    "django/conf/__init__.py": 1,
+    "django/contrib/sessions/backends/db.py": 1,
+    "django/contrib/sessions/backends/signed_cookies.py": 1,
+    "django/contrib/sessions/middleware.py": 1,
+    "django/core/__init__.py": 1,
+    "django/core/signing.py": 1,
+    "django/utils/__init__.py": 1,
+    "django/utils/timezone.py": 1,
+    "django/contrib/sessions/exceptions.py": 1,
+    "django/core/management/commands/createcachetable.py": 1,
+    "django/db/__init__.py": 1,
+    "django/db/models/__init__.py": 1,
+    "django/db/transaction.py": 1,
+    "django/utils/functional.py": 1,
+    "django/__init__.py": 1,
+    "django/apps/__init__.py": 1,
+    "django/contrib/auth/management/commands/changepassword.py": 1,
+    "django/contrib/auth/management/commands/createsuperuser.py": 1,
+    "django/contrib/gis/management/commands/ogrinspect.py": 1,
+    "django/contrib/sessions/management/commands/clearsessions.py": 1,
+    "django/contrib/sitemaps/management/commands/ping_google.py": 1,
+    "django/contrib/staticfiles/management/commands/collectstatic.py": 1,
+    "django/contrib/staticfiles/management/commands/findstatic.py": 1,
+    "django/core/checks/__init__.py": 1,
+    "django/core/management/__init__.py": 1,
+    "django/core/management/color.py": 1,
+    "django/core/management/commands/check.py": 1,
+    "django/core/management/commands/compilemessages.py": 1,
+    "django/core/management/commands/dbshell.py": 1,
+    "django/core/management/commands/diffsettings.py": 1,
+    "django/core/management/commands/dumpdata.py": 1,
+    "django/core/management/commands/flush.py": 1,
+    "django/core/management/commands/inspectdb.py": 1,
+    "django/core/management/commands/loaddata.py": 1,
+    "django/core/management/commands/makemessages.py": 1,
+    "django/core/management/commands/makemigrations.py": 1,
+    "django/core/management/commands/migrate.py": 1,
+    "django/core/management/commands/optimizemigration.py": 1,
+    "django/core/management/commands/runserver.py": 1,
+    "django/core/management/commands/sendtestemail.py": 1,
+    "django/core/management/commands/showmigrations.py": 1,
+    "django/core/management/commands/sqlflush.py": 1,
+    "django/core/management/commands/sqlmigrate.py": 1,
+    "django/core/management/commands/sqlsequencereset.py": 1,
+    "django/core/management/commands/squashmigrations.py": 1,
+    "django/core/management/commands/testserver.py": 1,
+    "django/core/management/templates.py": 1,
+    "django/core/management/utils.py": 1,
+    "django/db/migrations/executor.py": 1,
+    "django/db/migrations/questioner.py": 1,
+    "django/utils/translation/__init__.py": 1,
+    "django/contrib/sessions/backends/cached_db.py": 2,
+    "django/core/signals.py": 2,
+    "django/middleware/cache.py": 2,
+    "django/templatetags/cache.py": 2,
+    "django/utils/cache.py": 2,
+    "django/utils/connection.py": 2,
+    "django/apps/config.py": 2,
+    "django/apps/registry.py": 2,
+    "django/conf/urls/static.py": 2,
+    "django/contrib/admin/actions.py": 2,
+    "django/contrib/admin/checks.py": 2,
+    "django/contrib/admin/exceptions.py": 2,
+    "django/contrib/admin/filters.py": 2,
+    "django/contrib/admin/forms.py": 2,
+    "django/contrib/admin/helpers.py": 2,
+    "django/contrib/admin/options.py": 2,
+    "django/contrib/admin/sites.py": 2,
+    "django/contrib/admin/templatetags/admin_list.py": 2,
+    "django/contrib/admin/utils.py": 2,
+    "django/contrib/admin/views/autocomplete.py": 2,
+    "django/contrib/admin/views/main.py": 2,
+    "django/contrib/admin/widgets.py": 2,
+    "django/contrib/admindocs/middleware.py": 2,
+    "django/contrib/admindocs/views.py": 2,
+    "django/contrib/auth/__init__.py": 2,
+    "django/contrib/auth/admin.py": 2,
+    "django/contrib/auth/decorators.py": 2,
+    "django/contrib/auth/forms.py": 2,
+    "django/contrib/auth/hashers.py": 2,
+    "django/contrib/auth/management/__init__.py": 2,
+    "django/contrib/auth/middleware.py": 2,
+    "django/contrib/auth/mixins.py": 2,
+    "django/contrib/auth/models.py": 2,
+    "django/contrib/auth/password_validation.py": 2,
+    "django/contrib/auth/views.py": 2,
+    "django/contrib/contenttypes/admin.py": 2,
+    "django/contrib/contenttypes/fields.py": 2,
+    "django/contrib/contenttypes/views.py": 2,
+    "django/contrib/flatpages/forms.py": 2,
+    "django/contrib/flatpages/sitemaps.py": 2,
+    "django/contrib/gis/db/backends/postgis/operations.py": 2,
+    "django/contrib/gis/db/backends/postgis/pgraster.py": 2,
+    "django/contrib/gis/db/backends/spatialite/base.py": 2,
+    "django/contrib/gis/db/backends/spatialite/operations.py": 2,
+    "django/contrib/gis/db/models/fields.py": 2,
+    "django/contrib/gis/db/models/functions.py": 2,
+    "django/contrib/gis/forms/fields.py": 2,
+    "django/contrib/gis/gdal/libgdal.py": 2,
+    "django/contrib/gis/geoip2/base.py": 2,
+    "django/contrib/gis/geos/libgeos.py": 2,
+    "django/contrib/gis/sitemaps/views.py": 2,
+    "django/contrib/gis/utils/__init__.py": 2,
+    "django/contrib/gis/utils/layermapping.py": 2,
+    "django/contrib/messages/storage/session.py": 2,
+    "django/contrib/postgres/constraints.py": 2,
+    "django/contrib/postgres/fields/array.py": 2,
+    "django/contrib/postgres/fields/hstore.py": 2,
+    "django/contrib/postgres/forms/array.py": 2,
+    "django/contrib/postgres/forms/hstore.py": 2,
+    "django/contrib/postgres/forms/ranges.py": 2,
+    "django/contrib/postgres/utils.py": 2,
+    "django/contrib/postgres/validators.py": 2,
+    "django/contrib/redirects/middleware.py": 2,
+    "django/contrib/sitemaps/__init__.py": 2,
+    "django/contrib/sites/managers.py": 2,
+    "django/contrib/sites/models.py": 2,
+    "django/contrib/staticfiles/finders.py": 2,
+    "django/contrib/staticfiles/storage.py": 2,
+    "django/contrib/staticfiles/utils.py": 2,
+    "django/contrib/syndication/views.py": 2,
+    "django/core/checks/security/base.py": 2,
+    "django/core/files/storage/base.py": 2,
+    "django/core/files/utils.py": 2,
+    "django/core/handlers/asgi.py": 2,
+    "django/core/handlers/base.py": 2,
+    "django/core/handlers/exception.py": 2,
+    "django/core/mail/backends/filebased.py": 2,
+    "django/core/serializers/base.py": 2,
+    "django/core/serializers/xml_serializer.py": 2,
+    "django/core/servers/basehttp.py": 2,
+    "django/core/validators.py": 2,
+    "django/db/backends/base/base.py": 2,
+    "django/db/backends/dummy/base.py": 2,
+    "django/db/backends/mysql/base.py": 2,
+    "django/db/backends/mysql/compiler.py": 2,
+    "django/db/backends/oracle/base.py": 2,
+    "django/db/backends/postgresql/base.py": 2,
+    "django/db/backends/postgresql/creation.py": 2,
+    "django/db/backends/sqlite3/base.py": 2,
+    "django/db/backends/sqlite3/operations.py": 2,
+    "django/db/migrations/state.py": 2,
+    "django/db/models/aggregates.py": 2,
+    "django/db/models/base.py": 2,
+    "django/db/models/constraints.py": 2,
+    "django/db/models/expressions.py": 2,
+    "django/db/models/fields/__init__.py": 2,
+    "django/db/models/fields/json.py": 2,
+    "django/db/models/fields/related.py": 2,
+    "django/db/models/fields/related_descriptors.py": 2,
+    "django/db/models/fields/reverse_related.py": 2,
+    "django/db/models/lookups.py": 2,
+    "django/db/models/options.py": 2,
+    "django/db/models/query.py": 2,
+    "django/db/models/query_utils.py": 2,
+    "django/db/models/sql/compiler.py": 2,
+    "django/db/models/sql/datastructures.py": 2,
+    "django/db/models/sql/query.py": 2,
+    "django/db/models/sql/subqueries.py": 2,
+    "django/db/models/sql/where.py": 2,
+    "django/db/utils.py": 2,
+    "django/forms/__init__.py": 2,
+    "django/forms/boundfield.py": 2,
+    "django/forms/fields.py": 2,
+    "django/forms/forms.py": 2,
+    "django/forms/formsets.py": 2,
+    "django/forms/models.py": 2,
+    "django/forms/utils.py": 2,
+    "django/http/multipartparser.py": 2,
+    "django/http/request.py": 2,
+    "django/http/response.py": 2,
+    "django/middleware/common.py": 2,
+    "django/middleware/csrf.py": 2,
+    "django/template/backends/base.py": 2,
+    "django/template/backends/dummy.py": 2,
+    "django/template/engine.py": 2,
+    "django/template/loaders/filesystem.py": 2,
+    "django/template/utils.py": 2,
+    "django/urls/conf.py": 2,
+    "django/urls/resolvers.py": 2,
+    "django/urls/utils.py": 2,
+    "django/utils/_os.py": 2,
+    "django/utils/archive.py": 2,
+    "django/utils/asyncio.py": 2,
+    "django/utils/hashable.py": 2,
+    "django/utils/ipv6.py": 2,
+    "django/utils/text.py": 2,
+    "django/utils/translation/trans_real.py": 2,
+    "django/views/generic/base.py": 2,
+    "django/views/generic/dates.py": 2,
+    "django/views/generic/detail.py": 2,
+    "django/views/generic/edit.py": 2,
+    "django/views/generic/list.py": 2,
+    "django/contrib/admin/__init__.py": 2,
+    "django/contrib/messages/storage/__init__.py": 2,
+    "django/core/files/storage/__init__.py": 2,
+    "django/core/files/uploadhandler.py": 2,
+    "django/core/mail/__init__.py": 2,
+    "django/db/backends/base/creation.py": 2,
+    "django/db/migrations/writer.py": 2,
+    "django/forms/renderers.py": 2,
+    "django/template/backends/jinja2.py": 2,
+    "django/utils/log.py": 2,
+    "django/views/debug.py": 2,
+    "django/core/files/base.py": 2,
+    "django/core/files/images.py": 2,
+    "django/core/files/storage/filesystem.py": 2,
+    "django/core/files/uploadedfile.py": 2,
+    "django/contrib/auth/base_user.py": 2,
+    "django/contrib/auth/tokens.py": 2,
+    "django/core/cache/utils.py": 2,
+    "django/db/backends/oracle/creation.py": 2,
+    "django/db/backends/sqlite3/_functions.py": 2,
+    "django/db/backends/utils.py": 2,
+    "django/utils/encoding.py": 2,
+    "django/utils/inspect.py": 2,
+    "django/conf/global_settings.py": 2,
+    "django/conf/urls/i18n.py": 2,
+    "django/contrib/admin/migrations/0001_initial.py": 2,
+    "django/contrib/admin/models.py": 2,
+    "django/contrib/auth/checks.py": 2,
+    "django/contrib/flatpages/middleware.py": 2,
+    "django/contrib/flatpages/templatetags/flatpages.py": 2,
+    "django/contrib/flatpages/views.py": 2,
+    "django/contrib/gis/forms/widgets.py": 2,
+    "django/contrib/gis/shortcuts.py": 2,
+    "django/contrib/messages/middleware.py": 2,
+    "django/contrib/messages/storage/base.py": 2,
+    "django/contrib/messages/storage/cookie.py": 2,
+    "django/contrib/messages/utils.py": 2,
+    "django/contrib/sites/checks.py": 2,
+    "django/contrib/sites/management.py": 2,
+    "django/contrib/staticfiles/handlers.py": 2,
+    "django/contrib/staticfiles/management/commands/runserver.py": 2,
+    "django/contrib/staticfiles/urls.py": 2,
+    "django/contrib/staticfiles/views.py": 2,
+    "django/core/checks/compatibility/django_4_0.py": 2,
+    "django/core/checks/files.py": 2,
+    "django/core/checks/messages.py": 2,
+    "django/core/checks/model_checks.py": 2,
+    "django/core/checks/security/csrf.py": 2,
+    "django/core/checks/security/sessions.py": 2,
+    "django/core/checks/templates.py": 2,
+    "django/core/checks/translation.py": 2,
+    "django/core/checks/urls.py": 2,
+    "django/core/handlers/wsgi.py": 2,
+    "django/core/mail/backends/smtp.py": 2,
+    "django/core/mail/message.py": 2,
+    "django/core/serializers/__init__.py": 2,
+    "django/db/backends/base/operations.py": 2,
+    "django/db/backends/base/schema.py": 2,
+    "django/db/backends/mysql/operations.py": 2,
+    "django/db/backends/oracle/operations.py": 2,
+    "django/db/backends/postgresql/operations.py": 2,
+    "django/db/migrations/autodetector.py": 2,
+    "django/db/migrations/loader.py": 2,
+    "django/db/migrations/serializer.py": 2,
+    "django/db/models/functions/datetime.py": 2,
+    "django/dispatch/dispatcher.py": 2,
+    "django/middleware/clickjacking.py": 2,
+    "django/middleware/locale.py": 2,
+    "django/middleware/security.py": 2,
+    "django/template/backends/django.py": 2,
+    "django/template/context_processors.py": 2,
+    "django/template/defaulttags.py": 2,
+    "django/templatetags/i18n.py": 2,
+    "django/templatetags/static.py": 2,
+    "django/templatetags/tz.py": 2,
+    "django/urls/__init__.py": 2,
+    "django/utils/deprecation.py": 2,
+    "django/utils/formats.py": 2,
+    "django/utils/numberformat.py": 2,
+    "django/utils/translation/reloader.py": 2,
+    "django/utils/translation/trans_null.py": 2,
+    "django/views/csrf.py": 2,
+    "django/views/i18n.py": 2,
+    "scripts/manage_translations.py": 2,
+    "django/contrib/sessions/models.py": 2,
+    "django/utils/http.py": 2,
+    "django/__main__.py": 2,
+    "django/contrib/admin/apps.py": 2,
+    "django/contrib/auth/apps.py": 2,
+    "django/contrib/auth/validators.py": 2,
+    "django/contrib/contenttypes/apps.py": 2,
+    "django/contrib/gis/apps.py": 2,
+    "django/contrib/sites/apps.py": 2,
+    "django/contrib/staticfiles/apps.py": 2,
+    "django/core/mail/backends/locmem.py": 2,
+    "django/db/backends/mysql/validation.py": 2,
+    "django/db/backends/oracle/validation.py": 2,
+    "django/db/models/fields/files.py": 2,
+    "django/db/models/fields/mixins.py": 2,
+    "django/contrib/sessions/serializers.py": 2,
+    "django/utils/regex_helper.py": 2,
+    "django/contrib/admin/migrations/0002_logentry_remove_auto_add.py": 2,
+    "django/contrib/auth/migrations/0001_initial.py": 2,
+    "django/contrib/gis/admin/widgets.py": 2,
+    "django/contrib/sitemaps/views.py": 2,
+    "django/forms/widgets.py": 2,
+    "django/template/defaultfilters.py": 2,
+    "django/templatetags/l10n.py": 2,
+    "django/views/decorators/http.py": 2,
+    "django/contrib/humanize/templatetags/humanize.py": 2,
+    "django/core/serializers/json.py": 2,
+    "django/db/migrations/recorder.py": 2,
+    "django/template/base.py": 2,
+    "django/utils/dateformat.py": 2,
+    "django/utils/dateparse.py": 2,
+    "django/utils/timesince.py": 2,
+    "django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py": 2,
+    "django/contrib/auth/handlers/modwsgi.py": 2,
+    "django/contrib/auth/migrations/0002_alter_permission_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0003_alter_user_email_max_length.py": 2,
+    "django/contrib/auth/migrations/0004_alter_user_username_opts.py": 2,
+    "django/contrib/auth/migrations/0005_alter_user_last_login_null.py": 2,
+    "django/contrib/auth/migrations/0006_require_contenttypes_0002.py": 2,
+    "django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py": 2,
+    "django/contrib/auth/migrations/0008_alter_user_username_max_length.py": 2,
+    "django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0010_alter_group_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0011_update_proxy_permissions.py": 2,
+    "django/contrib/auth/migrations/0012_alter_user_first_name_max_length.py": 2,
+    "django/contrib/contenttypes/forms.py": 2,
+    "django/contrib/contenttypes/management/__init__.py": 2,
+    "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py": 2,
+    "django/contrib/contenttypes/migrations/0001_initial.py": 2,
+    "django/contrib/contenttypes/migrations/0002_remove_content_type_name.py": 2,
+    "django/contrib/contenttypes/models.py": 2,
+    "django/contrib/flatpages/migrations/0001_initial.py": 2,
+    "django/contrib/flatpages/models.py": 2,
+    "django/contrib/gis/db/backends/base/operations.py": 2,
+    "django/contrib/gis/db/backends/mysql/schema.py": 2,
+    "django/contrib/gis/db/backends/postgis/models.py": 2,
+    "django/contrib/gis/db/backends/spatialite/models.py": 2,
+    "django/contrib/gis/db/backends/spatialite/schema.py": 2,
+    "django/contrib/gis/db/models/lookups.py": 2,
+    "django/contrib/gis/db/models/sql/conversion.py": 2,
+    "django/contrib/gis/sitemaps/kml.py": 2,
+    "django/contrib/gis/utils/srs.py": 2,
+    "django/contrib/postgres/apps.py": 2,
+    "django/contrib/postgres/fields/ranges.py": 2,
+    "django/contrib/postgres/indexes.py": 2,
+    "django/contrib/postgres/operations.py": 2,
+    "django/contrib/postgres/signals.py": 2,
+    "django/contrib/redirects/migrations/0001_initial.py": 2,
+    "django/contrib/redirects/migrations/0002_alter_redirect_new_path_help_text.py": 2,
+    "django/contrib/redirects/models.py": 2,
+    "django/contrib/sessions/base_session.py": 2,
+    "django/contrib/sessions/migrations/0001_initial.py": 2,
+    "django/contrib/sites/migrations/0001_initial.py": 2,
+    "django/contrib/sites/migrations/0002_alter_domain_unique.py": 2,
+    "django/core/checks/database.py": 2,
+    "django/core/management/sql.py": 2,
+    "django/core/serializers/python.py": 2,
+    "django/core/serializers/pyyaml.py": 2,
+    "django/db/backends/base/features.py": 2,
+    "django/db/backends/base/introspection.py": 2,
+    "django/db/backends/oracle/features.py": 2,
+    "django/db/backends/oracle/introspection.py": 2,
+    "django/db/backends/oracle/schema.py": 2,
+    "django/db/backends/postgresql/features.py": 2,
+    "django/db/backends/sqlite3/creation.py": 2,
+    "django/db/backends/sqlite3/features.py": 2,
+    "django/db/backends/sqlite3/introspection.py": 2,
+    "django/db/backends/sqlite3/schema.py": 2,
+    "django/db/migrations/exceptions.py": 2,
+    "django/db/migrations/operations/base.py": 2,
+    "django/db/migrations/operations/models.py": 2,
+    "django/db/migrations/operations/special.py": 2,
+    "django/db/models/deletion.py": 2,
+    "django/db/models/functions/comparison.py": 2,
+    "django/db/models/functions/text.py": 2,
+    "django/db/models/manager.py": 2,
+    "django/contrib/auth/backends.py": 2,
+    "django/contrib/gis/db/models/__init__.py": 2,
+    "django/contrib/gis/db/models/aggregates.py": 2,
+    "django/contrib/postgres/aggregates/general.py": 2,
+    "django/contrib/postgres/aggregates/statistics.py": 2,
+    "django/contrib/postgres/expressions.py": 2,
+    "django/contrib/postgres/fields/citext.py": 2,
+    "django/contrib/postgres/fields/jsonb.py": 2,
+    "django/contrib/postgres/functions.py": 2,
+    "django/contrib/postgres/lookups.py": 2,
+    "django/contrib/postgres/search.py": 2,
+    "django/db/backends/mysql/introspection.py": 2,
+    "django/db/backends/mysql/schema.py": 2,
+    "django/db/backends/oracle/functions.py": 2,
+    "django/db/backends/postgresql/introspection.py": 2,
+    "django/db/migrations/operations/fields.py": 2,
+    "django/db/models/enums.py": 2,
+    "django/db/models/fields/proxy.py": 2,
+    "django/db/models/fields/related_lookups.py": 2,
+    "django/db/models/indexes.py": 2,
+    "django/db/models/signals.py": 2,
+    "django/db/migrations/migration.py": 2,
+    "django/contrib/gis/db/backends/mysql/features.py": 2,
+    "django/contrib/gis/db/backends/mysql/operations.py": 2,
+    "django/contrib/gis/db/backends/oracle/features.py": 2,
+    "django/contrib/gis/db/backends/oracle/introspection.py": 2,
+    "django/contrib/gis/db/backends/spatialite/features.py": 2,
+    "django/contrib/gis/gdal/raster/source.py": 2,
+    "django/core/paginator.py": 2,
+    "django/db/backends/mysql/features.py": 2,
+    "django/shortcuts.py": 2,
+    "django/template/backends/utils.py": 2,
+    "django/urls/base.py": 2,
+    "django/utils/autoreload.py": 2,
+    "django/utils/html.py": 2,
+    "django/utils/safestring.py": 2,
+    "django/contrib/admin/templatetags/admin_modify.py": 2,
+    "django/contrib/admin/templatetags/admin_urls.py": 2,
+    "django/contrib/admin/templatetags/log.py": 2,
+    "django/core/asgi.py": 2,
+    "django/core/wsgi.py": 2,
+    "django/utils/version.py": 2,
+    "docs/conf.py": 2,
+    "django/contrib/admindocs/apps.py": 2,
+    "django/contrib/contenttypes/checks.py": 2,
+    "django/contrib/flatpages/apps.py": 2,
+    "django/contrib/humanize/apps.py": 2,
+    "django/contrib/messages/apps.py": 2,
+    "django/contrib/redirects/apps.py": 2,
+    "django/contrib/sessions/apps.py": 2,
+    "django/contrib/sitemaps/apps.py": 2,
+    "django/contrib/sites/shortcuts.py": 2,
+    "django/contrib/syndication/apps.py": 2,
+    "django/contrib/gis/__init__.py": 2,
+    "django/contrib/gis/gdal/__init__.py": 2,
+    "django/contrib/gis/utils/ogrinspect.py": 2,
+    "django/contrib/staticfiles/__init__.py": 2,
+    "django/core/checks/async_checks.py": 2,
+    "django/core/checks/registry.py": 2,
+    "django/core/management/commands/shell.py": 2,
+    "django/utils/termcolors.py": 2,
+    "django/contrib/gis/management/commands/inspectdb.py": 2,
+    "django/db/models/constants.py": 2,
+    "django/core/files/temp.py": 2,
+    "django/utils/jslex.py": 2,
+    "django/db/migrations/__init__.py": 2,
+    "django/db/migrations/optimizer.py": 2,
+    "django/db/migrations/utils.py": 2,
+    "django/core/management/commands/startapp.py": 2,
+    "django/core/management/commands/startproject.py": 2,
+    "django/template/__init__.py": 2,
+    "django/conf/locale/__init__.py": 2,
+    "django/contrib/admin/tests.py": 2,
+    "django/contrib/flatpages/admin.py": 2,
+    "django/contrib/gis/views.py": 2,
+    "django/utils/dates.py": 2,
+    "django/utils/translation/template.py": 2,
+    "django/views/static.py": 2
+  },
+  "parent": {
+    "django/core/cache/__init__.py": "django/core/cache/backends/base.py",
+    "django/core/cache/backends/dummy.py": "django/core/cache/backends/base.py",
+    "django/core/exceptions.py": "django/core/cache/backends/base.py",
+    "django/utils/module_loading.py": "django/core/cache/backends/base.py",
+    "django/core/checks/caches.py": "django/core/cache/backends/filebased.py",
+    "django/core/files/__init__.py": "django/core/cache/backends/filebased.py",
+    "django/core/files/locks.py": "django/core/cache/backends/filebased.py",
+    "django/core/files/move.py": "django/core/cache/backends/filebased.py",
+    "django/utils/crypto.py": "django/core/cache/backends/filebased.py",
+    "django/conf/__init__.py": "django/contrib/sessions/backends/base.py",
+    "django/contrib/sessions/backends/db.py": "django/contrib/sessions/backends/base.py",
+    "django/contrib/sessions/backends/signed_cookies.py": "django/contrib/sessions/backends/base.py",
+    "django/contrib/sessions/middleware.py": "django/contrib/sessions/backends/base.py",
+    "django/core/__init__.py": "django/contrib/sessions/backends/base.py",
+    "django/core/signing.py": "django/contrib/sessions/backends/base.py",
+    "django/utils/__init__.py": "django/contrib/sessions/backends/base.py",
+    "django/utils/timezone.py": "django/contrib/sessions/backends/base.py",
+    "django/contrib/sessions/exceptions.py": "django/contrib/sessions/backends/file.py",
+    "django/core/management/commands/createcachetable.py": "django/core/cache/backends/db.py",
+    "django/db/__init__.py": "django/core/cache/backends/db.py",
+    "django/db/models/__init__.py": "django/core/cache/backends/db.py",
+    "django/db/transaction.py": "django/core/cache/backends/db.py",
+    "django/utils/functional.py": "django/core/cache/backends/memcached.py",
+    "django/__init__.py": "django/core/management/base.py",
+    "django/apps/__init__.py": "django/core/management/base.py",
+    "django/contrib/auth/management/commands/changepassword.py": "django/core/management/base.py",
+    "django/contrib/auth/management/commands/createsuperuser.py": "django/core/management/base.py",
+    "django/contrib/gis/management/commands/ogrinspect.py": "django/core/management/base.py",
+    "django/contrib/sessions/management/commands/clearsessions.py": "django/core/management/base.py",
+    "django/contrib/sitemaps/management/commands/ping_google.py": "django/core/management/base.py",
+    "django/contrib/staticfiles/management/commands/collectstatic.py": "django/core/management/base.py",
+    "django/contrib/staticfiles/management/commands/findstatic.py": "django/core/management/base.py",
+    "django/core/checks/__init__.py": "django/core/management/base.py",
+    "django/core/management/__init__.py": "django/core/management/base.py",
+    "django/core/management/color.py": "django/core/management/base.py",
+    "django/core/management/commands/check.py": "django/core/management/base.py",
+    "django/core/management/commands/compilemessages.py": "django/core/management/base.py",
+    "django/core/management/commands/dbshell.py": "django/core/management/base.py",
+    "django/core/management/commands/diffsettings.py": "django/core/management/base.py",
+    "django/core/management/commands/dumpdata.py": "django/core/management/base.py",
+    "django/core/management/commands/flush.py": "django/core/management/base.py",
+    "django/core/management/commands/inspectdb.py": "django/core/management/base.py",
+    "django/core/management/commands/loaddata.py": "django/core/management/base.py",
+    "django/core/management/commands/makemessages.py": "django/core/management/base.py",
+    "django/core/management/commands/makemigrations.py": "django/core/management/base.py",
+    "django/core/management/commands/migrate.py": "django/core/management/base.py",
+    "django/core/management/commands/optimizemigration.py": "django/core/management/base.py",
+    "django/core/management/commands/runserver.py": "django/core/management/base.py",
+    "django/core/management/commands/sendtestemail.py": "django/core/management/base.py",
+    "django/core/management/commands/showmigrations.py": "django/core/management/base.py",
+    "django/core/management/commands/sqlflush.py": "django/core/management/base.py",
+    "django/core/management/commands/sqlmigrate.py": "django/core/management/base.py",
+    "django/core/management/commands/sqlsequencereset.py": "django/core/management/base.py",
+    "django/core/management/commands/squashmigrations.py": "django/core/management/base.py",
+    "django/core/management/commands/testserver.py": "django/core/management/base.py",
+    "django/core/management/templates.py": "django/core/management/base.py",
+    "django/core/management/utils.py": "django/core/management/base.py",
+    "django/db/migrations/executor.py": "django/core/management/base.py",
+    "django/db/migrations/questioner.py": "django/core/management/base.py",
+    "django/utils/translation/__init__.py": "django/core/management/base.py",
+    "django/contrib/sessions/backends/cached_db.py": "django/core/cache/__init__.py",
+    "django/core/signals.py": "django/core/cache/__init__.py",
+    "django/middleware/cache.py": "django/core/cache/__init__.py",
+    "django/templatetags/cache.py": "django/core/cache/__init__.py",
+    "django/utils/cache.py": "django/core/cache/__init__.py",
+    "django/utils/connection.py": "django/core/cache/__init__.py",
+    "django/apps/config.py": "django/core/exceptions.py",
+    "django/apps/registry.py": "django/core/exceptions.py",
+    "django/conf/urls/static.py": "django/core/exceptions.py",
+    "django/contrib/admin/actions.py": "django/core/exceptions.py",
+    "django/contrib/admin/checks.py": "django/core/exceptions.py",
+    "django/contrib/admin/exceptions.py": "django/core/exceptions.py",
+    "django/contrib/admin/filters.py": "django/core/exceptions.py",
+    "django/contrib/admin/forms.py": "django/core/exceptions.py",
+    "django/contrib/admin/helpers.py": "django/core/exceptions.py",
+    "django/contrib/admin/options.py": "django/core/exceptions.py",
+    "django/contrib/admin/sites.py": "django/core/exceptions.py",
+    "django/contrib/admin/templatetags/admin_list.py": "django/core/exceptions.py",
+    "django/contrib/admin/utils.py": "django/core/exceptions.py",
+    "django/contrib/admin/views/autocomplete.py": "django/core/exceptions.py",
+    "django/contrib/admin/views/main.py": "django/core/exceptions.py",
+    "django/contrib/admin/widgets.py": "django/core/exceptions.py",
+    "django/contrib/admindocs/middleware.py": "django/core/exceptions.py",
+    "django/contrib/admindocs/views.py": "django/core/exceptions.py",
+    "django/contrib/auth/__init__.py": "django/core/exceptions.py",
+    "django/contrib/auth/admin.py": "django/core/exceptions.py",
+    "django/contrib/auth/decorators.py": "django/core/exceptions.py",
+    "django/contrib/auth/forms.py": "django/core/exceptions.py",
+    "django/contrib/auth/hashers.py": "django/core/exceptions.py",
+    "django/contrib/auth/management/__init__.py": "django/core/exceptions.py",
+    "django/contrib/auth/middleware.py": "django/core/exceptions.py",
+    "django/contrib/auth/mixins.py": "django/core/exceptions.py",
+    "django/contrib/auth/models.py": "django/core/exceptions.py",
+    "django/contrib/auth/password_validation.py": "django/core/exceptions.py",
+    "django/contrib/auth/views.py": "django/core/exceptions.py",
+    "django/contrib/contenttypes/admin.py": "django/core/exceptions.py",
+    "django/contrib/contenttypes/fields.py": "django/core/exceptions.py",
+    "django/contrib/contenttypes/views.py": "django/core/exceptions.py",
+    "django/contrib/flatpages/forms.py": "django/core/exceptions.py",
+    "django/contrib/flatpages/sitemaps.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/postgis/operations.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/postgis/pgraster.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/spatialite/base.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/spatialite/operations.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/models/fields.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/models/functions.py": "django/core/exceptions.py",
+    "django/contrib/gis/forms/fields.py": "django/core/exceptions.py",
+    "django/contrib/gis/gdal/libgdal.py": "django/core/exceptions.py",
+    "django/contrib/gis/geoip2/base.py": "django/core/exceptions.py",
+    "django/contrib/gis/geos/libgeos.py": "django/core/exceptions.py",
+    "django/contrib/gis/sitemaps/views.py": "django/core/exceptions.py",
+    "django/contrib/gis/utils/__init__.py": "django/core/exceptions.py",
+    "django/contrib/gis/utils/layermapping.py": "django/core/exceptions.py",
+    "django/contrib/messages/storage/session.py": "django/core/exceptions.py",
+    "django/contrib/postgres/constraints.py": "django/core/exceptions.py",
+    "django/contrib/postgres/fields/array.py": "django/core/exceptions.py",
+    "django/contrib/postgres/fields/hstore.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/array.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/hstore.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/ranges.py": "django/core/exceptions.py",
+    "django/contrib/postgres/utils.py": "django/core/exceptions.py",
+    "django/contrib/postgres/validators.py": "django/core/exceptions.py",
+    "django/contrib/redirects/middleware.py": "django/core/exceptions.py",
+    "django/contrib/sitemaps/__init__.py": "django/core/exceptions.py",
+    "django/contrib/sites/managers.py": "django/core/exceptions.py",
+    "django/contrib/sites/models.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/finders.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/storage.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/utils.py": "django/core/exceptions.py",
+    "django/contrib/syndication/views.py": "django/core/exceptions.py",
+    "django/core/checks/security/base.py": "django/core/exceptions.py",
+    "django/core/files/storage/base.py": "django/core/exceptions.py",
+    "django/core/files/utils.py": "django/core/exceptions.py",
+    "django/core/handlers/asgi.py": "django/core/exceptions.py",
+    "django/core/handlers/base.py": "django/core/exceptions.py",
+    "django/core/handlers/exception.py": "django/core/exceptions.py",
+    "django/core/mail/backends/filebased.py": "django/core/exceptions.py",
+    "django/core/serializers/base.py": "django/core/exceptions.py",
+    "django/core/serializers/xml_serializer.py": "django/core/exceptions.py",
+    "django/core/servers/basehttp.py": "django/core/exceptions.py",
+    "django/core/validators.py": "django/core/exceptions.py",
+    "django/db/backends/base/base.py": "django/core/exceptions.py",
+    "django/db/backends/dummy/base.py": "django/core/exceptions.py",
+    "django/db/backends/mysql/base.py": "django/core/exceptions.py",
+    "django/db/backends/mysql/compiler.py": "django/core/exceptions.py",
+    "django/db/backends/oracle/base.py": "django/core/exceptions.py",
+    "django/db/backends/postgresql/base.py": "django/core/exceptions.py",
+    "django/db/backends/postgresql/creation.py": "django/core/exceptions.py",
+    "django/db/backends/sqlite3/base.py": "django/core/exceptions.py",
+    "django/db/backends/sqlite3/operations.py": "django/core/exceptions.py",
+    "django/db/migrations/state.py": "django/core/exceptions.py",
+    "django/db/models/aggregates.py": "django/core/exceptions.py",
+    "django/db/models/base.py": "django/core/exceptions.py",
+    "django/db/models/constraints.py": "django/core/exceptions.py",
+    "django/db/models/expressions.py": "django/core/exceptions.py",
+    "django/db/models/fields/__init__.py": "django/core/exceptions.py",
+    "django/db/models/fields/json.py": "django/core/exceptions.py",
+    "django/db/models/fields/related.py": "django/core/exceptions.py",
+    "django/db/models/fields/related_descriptors.py": "django/core/exceptions.py",
+    "django/db/models/fields/reverse_related.py": "django/core/exceptions.py",
+    "django/db/models/lookups.py": "django/core/exceptions.py",
+    "django/db/models/options.py": "django/core/exceptions.py",
+    "django/db/models/query.py": "django/core/exceptions.py",
+    "django/db/models/query_utils.py": "django/core/exceptions.py",
+    "django/db/models/sql/compiler.py": "django/core/exceptions.py",
+    "django/db/models/sql/datastructures.py": "django/core/exceptions.py",
+    "django/db/models/sql/query.py": "django/core/exceptions.py",
+    "django/db/models/sql/subqueries.py": "django/core/exceptions.py",
+    "django/db/models/sql/where.py": "django/core/exceptions.py",
+    "django/db/utils.py": "django/core/exceptions.py",
+    "django/forms/__init__.py": "django/core/exceptions.py",
+    "django/forms/boundfield.py": "django/core/exceptions.py",
+    "django/forms/fields.py": "django/core/exceptions.py",
+    "django/forms/forms.py": "django/core/exceptions.py",
+    "django/forms/formsets.py": "django/core/exceptions.py",
+    "django/forms/models.py": "django/core/exceptions.py",
+    "django/forms/utils.py": "django/core/exceptions.py",
+    "django/http/multipartparser.py": "django/core/exceptions.py",
+    "django/http/request.py": "django/core/exceptions.py",
+    "django/http/response.py": "django/core/exceptions.py",
+    "django/middleware/common.py": "django/core/exceptions.py",
+    "django/middleware/csrf.py": "django/core/exceptions.py",
+    "django/template/backends/base.py": "django/core/exceptions.py",
+    "django/template/backends/dummy.py": "django/core/exceptions.py",
+    "django/template/engine.py": "django/core/exceptions.py",
+    "django/template/loaders/filesystem.py": "django/core/exceptions.py",
+    "django/template/utils.py": "django/core/exceptions.py",
+    "django/urls/conf.py": "django/core/exceptions.py",
+    "django/urls/resolvers.py": "django/core/exceptions.py",
+    "django/urls/utils.py": "django/core/exceptions.py",
+    "django/utils/_os.py": "django/core/exceptions.py",
+    "django/utils/archive.py": "django/core/exceptions.py",
+    "django/utils/asyncio.py": "django/core/exceptions.py",
+    "django/utils/hashable.py": "django/core/exceptions.py",
+    "django/utils/ipv6.py": "django/core/exceptions.py",
+    "django/utils/text.py": "django/core/exceptions.py",
+    "django/utils/translation/trans_real.py": "django/core/exceptions.py",
+    "django/views/generic/base.py": "django/core/exceptions.py",
+    "django/views/generic/dates.py": "django/core/exceptions.py",
+    "django/views/generic/detail.py": "django/core/exceptions.py",
+    "django/views/generic/edit.py": "django/core/exceptions.py",
+    "django/views/generic/list.py": "django/core/exceptions.py",
+    "django/contrib/admin/__init__.py": "django/utils/module_loading.py",
+    "django/contrib/messages/storage/__init__.py": "django/utils/module_loading.py",
+    "django/core/files/storage/__init__.py": "django/utils/module_loading.py",
+    "django/core/files/uploadhandler.py": "django/utils/module_loading.py",
+    "django/core/mail/__init__.py": "django/utils/module_loading.py",
+    "django/db/backends/base/creation.py": "django/utils/module_loading.py",
+    "django/db/migrations/writer.py": "django/utils/module_loading.py",
+    "django/forms/renderers.py": "django/utils/module_loading.py",
+    "django/template/backends/jinja2.py": "django/utils/module_loading.py",
+    "django/utils/log.py": "django/utils/module_loading.py",
+    "django/views/debug.py": "django/utils/module_loading.py",
+    "django/core/files/base.py": "django/core/files/__init__.py",
+    "django/core/files/images.py": "django/core/files/__init__.py",
+    "django/core/files/storage/filesystem.py": "django/core/files/__init__.py",
+    "django/core/files/uploadedfile.py": "django/core/files/__init__.py",
+    "django/contrib/auth/base_user.py": "django/utils/crypto.py",
+    "django/contrib/auth/tokens.py": "django/utils/crypto.py",
+    "django/core/cache/utils.py": "django/utils/crypto.py",
+    "django/db/backends/oracle/creation.py": "django/utils/crypto.py",
+    "django/db/backends/sqlite3/_functions.py": "django/utils/crypto.py",
+    "django/db/backends/utils.py": "django/utils/crypto.py",
+    "django/utils/encoding.py": "django/utils/crypto.py",
+    "django/utils/inspect.py": "django/utils/crypto.py",
+    "django/conf/global_settings.py": "django/conf/__init__.py",
+    "django/conf/urls/i18n.py": "django/conf/__init__.py",
+    "django/contrib/admin/migrations/0001_initial.py": "django/conf/__init__.py",
+    "django/contrib/admin/models.py": "django/conf/__init__.py",
+    "django/contrib/auth/checks.py": "django/conf/__init__.py",
+    "django/contrib/flatpages/middleware.py": "django/conf/__init__.py",
+    "django/contrib/flatpages/templatetags/flatpages.py": "django/conf/__init__.py",
+    "django/contrib/flatpages/views.py": "django/conf/__init__.py",
+    "django/contrib/gis/forms/widgets.py": "django/conf/__init__.py",
+    "django/contrib/gis/shortcuts.py": "django/conf/__init__.py",
+    "django/contrib/messages/middleware.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/base.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/cookie.py": "django/conf/__init__.py",
+    "django/contrib/messages/utils.py": "django/conf/__init__.py",
+    "django/contrib/sites/checks.py": "django/conf/__init__.py",
+    "django/contrib/sites/management.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/handlers.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/management/commands/runserver.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/urls.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/views.py": "django/conf/__init__.py",
+    "django/core/checks/compatibility/django_4_0.py": "django/conf/__init__.py",
+    "django/core/checks/files.py": "django/conf/__init__.py",
+    "django/core/checks/messages.py": "django/conf/__init__.py",
+    "django/core/checks/model_checks.py": "django/conf/__init__.py",
+    "django/core/checks/security/csrf.py": "django/conf/__init__.py",
+    "django/core/checks/security/sessions.py": "django/conf/__init__.py",
+    "django/core/checks/templates.py": "django/conf/__init__.py",
+    "django/core/checks/translation.py": "django/conf/__init__.py",
+    "django/core/checks/urls.py": "django/conf/__init__.py",
+    "django/core/handlers/wsgi.py": "django/conf/__init__.py",
+    "django/core/mail/backends/smtp.py": "django/conf/__init__.py",
+    "django/core/mail/message.py": "django/conf/__init__.py",
+    "django/core/serializers/__init__.py": "django/conf/__init__.py",
+    "django/db/backends/base/operations.py": "django/conf/__init__.py",
+    "django/db/backends/base/schema.py": "django/conf/__init__.py",
+    "django/db/backends/mysql/operations.py": "django/conf/__init__.py",
+    "django/db/backends/oracle/operations.py": "django/conf/__init__.py",
+    "django/db/backends/postgresql/operations.py": "django/conf/__init__.py",
+    "django/db/migrations/autodetector.py": "django/conf/__init__.py",
+    "django/db/migrations/loader.py": "django/conf/__init__.py",
+    "django/db/migrations/serializer.py": "django/conf/__init__.py",
+    "django/db/models/functions/datetime.py": "django/conf/__init__.py",
+    "django/dispatch/dispatcher.py": "django/conf/__init__.py",
+    "django/middleware/clickjacking.py": "django/conf/__init__.py",
+    "django/middleware/locale.py": "django/conf/__init__.py",
+    "django/middleware/security.py": "django/conf/__init__.py",
+    "django/template/backends/django.py": "django/conf/__init__.py",
+    "django/template/context_processors.py": "django/conf/__init__.py",
+    "django/template/defaulttags.py": "django/conf/__init__.py",
+    "django/templatetags/i18n.py": "django/conf/__init__.py",
+    "django/templatetags/static.py": "django/conf/__init__.py",
+    "django/templatetags/tz.py": "django/conf/__init__.py",
+    "django/urls/__init__.py": "django/conf/__init__.py",
+    "django/utils/deprecation.py": "django/conf/__init__.py",
+    "django/utils/formats.py": "django/conf/__init__.py",
+    "django/utils/numberformat.py": "django/conf/__init__.py",
+    "django/utils/translation/reloader.py": "django/conf/__init__.py",
+    "django/utils/translation/trans_null.py": "django/conf/__init__.py",
+    "django/views/csrf.py": "django/conf/__init__.py",
+    "django/views/i18n.py": "django/conf/__init__.py",
+    "scripts/manage_translations.py": "django/conf/__init__.py",
+    "django/contrib/sessions/models.py": "django/contrib/sessions/backends/db.py",
+    "django/utils/http.py": "django/contrib/sessions/middleware.py",
+    "django/__main__.py": "django/core/__init__.py",
+    "django/contrib/admin/apps.py": "django/core/__init__.py",
+    "django/contrib/auth/apps.py": "django/core/__init__.py",
+    "django/contrib/auth/validators.py": "django/core/__init__.py",
+    "django/contrib/contenttypes/apps.py": "django/core/__init__.py",
+    "django/contrib/gis/apps.py": "django/core/__init__.py",
+    "django/contrib/sites/apps.py": "django/core/__init__.py",
+    "django/contrib/staticfiles/apps.py": "django/core/__init__.py",
+    "django/core/mail/backends/locmem.py": "django/core/__init__.py",
+    "django/db/backends/mysql/validation.py": "django/core/__init__.py",
+    "django/db/backends/oracle/validation.py": "django/core/__init__.py",
+    "django/db/models/fields/files.py": "django/core/__init__.py",
+    "django/db/models/fields/mixins.py": "django/core/__init__.py",
+    "django/contrib/sessions/serializers.py": "django/core/signing.py",
+    "django/utils/regex_helper.py": "django/core/signing.py",
+    "django/contrib/admin/migrations/0002_logentry_remove_auto_add.py": "django/utils/__init__.py",
+    "django/contrib/auth/migrations/0001_initial.py": "django/utils/__init__.py",
+    "django/contrib/gis/admin/widgets.py": "django/utils/__init__.py",
+    "django/contrib/sitemaps/views.py": "django/utils/__init__.py",
+    "django/forms/widgets.py": "django/utils/__init__.py",
+    "django/template/defaultfilters.py": "django/utils/__init__.py",
+    "django/templatetags/l10n.py": "django/utils/__init__.py",
+    "django/views/decorators/http.py": "django/utils/__init__.py",
+    "django/contrib/humanize/templatetags/humanize.py": "django/utils/timezone.py",
+    "django/core/serializers/json.py": "django/utils/timezone.py",
+    "django/db/migrations/recorder.py": "django/utils/timezone.py",
+    "django/template/base.py": "django/utils/timezone.py",
+    "django/utils/dateformat.py": "django/utils/timezone.py",
+    "django/utils/dateparse.py": "django/utils/timezone.py",
+    "django/utils/timesince.py": "django/utils/timezone.py",
+    "django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py": "django/db/__init__.py",
+    "django/contrib/auth/handlers/modwsgi.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0002_alter_permission_name_max_length.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0003_alter_user_email_max_length.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0004_alter_user_username_opts.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0005_alter_user_last_login_null.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0006_require_contenttypes_0002.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0008_alter_user_username_max_length.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0010_alter_group_name_max_length.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0011_update_proxy_permissions.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0012_alter_user_first_name_max_length.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/forms.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/management/__init__.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/migrations/0001_initial.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/migrations/0002_remove_content_type_name.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/models.py": "django/db/__init__.py",
+    "django/contrib/flatpages/migrations/0001_initial.py": "django/db/__init__.py",
+    "django/contrib/flatpages/models.py": "django/db/__init__.py",
+    "django/contrib/gis/db/backends/base/operations.py": "django/db/__init__.py",
+    "django/contrib/gis/db/backends/mysql/schema.py": "django/db/__init__.py",
+    "django/contrib/gis/db/backends/postgis/models.py": "django/db/__init__.py",
+    "django/contrib/gis/db/backends/spatialite/models.py": "django/db/__init__.py",
+    "django/contrib/gis/db/backends/spatialite/schema.py": "django/db/__init__.py",
+    "django/contrib/gis/db/models/lookups.py": "django/db/__init__.py",
+    "django/contrib/gis/db/models/sql/conversion.py": "django/db/__init__.py",
+    "django/contrib/gis/sitemaps/kml.py": "django/db/__init__.py",
+    "django/contrib/gis/utils/srs.py": "django/db/__init__.py",
+    "django/contrib/postgres/apps.py": "django/db/__init__.py",
+    "django/contrib/postgres/fields/ranges.py": "django/db/__init__.py",
+    "django/contrib/postgres/indexes.py": "django/db/__init__.py",
+    "django/contrib/postgres/operations.py": "django/db/__init__.py",
+    "django/contrib/postgres/signals.py": "django/db/__init__.py",
+    "django/contrib/redirects/migrations/0001_initial.py": "django/db/__init__.py",
+    "django/contrib/redirects/migrations/0002_alter_redirect_new_path_help_text.py": "django/db/__init__.py",
+    "django/contrib/redirects/models.py": "django/db/__init__.py",
+    "django/contrib/sessions/base_session.py": "django/db/__init__.py",
+    "django/contrib/sessions/migrations/0001_initial.py": "django/db/__init__.py",
+    "django/contrib/sites/migrations/0001_initial.py": "django/db/__init__.py",
+    "django/contrib/sites/migrations/0002_alter_domain_unique.py": "django/db/__init__.py",
+    "django/core/checks/database.py": "django/db/__init__.py",
+    "django/core/management/sql.py": "django/db/__init__.py",
+    "django/core/serializers/python.py": "django/db/__init__.py",
+    "django/core/serializers/pyyaml.py": "django/db/__init__.py",
+    "django/db/backends/base/features.py": "django/db/__init__.py",
+    "django/db/backends/base/introspection.py": "django/db/__init__.py",
+    "django/db/backends/oracle/features.py": "django/db/__init__.py",
+    "django/db/backends/oracle/introspection.py": "django/db/__init__.py",
+    "django/db/backends/oracle/schema.py": "django/db/__init__.py",
+    "django/db/backends/postgresql/features.py": "django/db/__init__.py",
+    "django/db/backends/sqlite3/creation.py": "django/db/__init__.py",
+    "django/db/backends/sqlite3/features.py": "django/db/__init__.py",
+    "django/db/backends/sqlite3/introspection.py": "django/db/__init__.py",
+    "django/db/backends/sqlite3/schema.py": "django/db/__init__.py",
+    "django/db/migrations/exceptions.py": "django/db/__init__.py",
+    "django/db/migrations/operations/base.py": "django/db/__init__.py",
+    "django/db/migrations/operations/models.py": "django/db/__init__.py",
+    "django/db/migrations/operations/special.py": "django/db/__init__.py",
+    "django/db/models/deletion.py": "django/db/__init__.py",
+    "django/db/models/functions/comparison.py": "django/db/__init__.py",
+    "django/db/models/functions/text.py": "django/db/__init__.py",
+    "django/db/models/manager.py": "django/db/__init__.py",
+    "django/contrib/auth/backends.py": "django/db/models/__init__.py",
+    "django/contrib/gis/db/models/__init__.py": "django/db/models/__init__.py",
+    "django/contrib/gis/db/models/aggregates.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/aggregates/general.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/aggregates/statistics.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/expressions.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/fields/citext.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/fields/jsonb.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/functions.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/lookups.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/search.py": "django/db/models/__init__.py",
+    "django/db/backends/mysql/introspection.py": "django/db/models/__init__.py",
+    "django/db/backends/mysql/schema.py": "django/db/models/__init__.py",
+    "django/db/backends/oracle/functions.py": "django/db/models/__init__.py",
+    "django/db/backends/postgresql/introspection.py": "django/db/models/__init__.py",
+    "django/db/migrations/operations/fields.py": "django/db/models/__init__.py",
+    "django/db/models/enums.py": "django/db/models/__init__.py",
+    "django/db/models/fields/proxy.py": "django/db/models/__init__.py",
+    "django/db/models/fields/related_lookups.py": "django/db/models/__init__.py",
+    "django/db/models/indexes.py": "django/db/models/__init__.py",
+    "django/db/models/signals.py": "django/db/models/__init__.py",
+    "django/db/migrations/migration.py": "django/db/transaction.py",
+    "django/contrib/gis/db/backends/mysql/features.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/mysql/operations.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/oracle/features.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/oracle/introspection.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/spatialite/features.py": "django/utils/functional.py",
+    "django/contrib/gis/gdal/raster/source.py": "django/utils/functional.py",
+    "django/core/paginator.py": "django/utils/functional.py",
+    "django/db/backends/mysql/features.py": "django/utils/functional.py",
+    "django/shortcuts.py": "django/utils/functional.py",
+    "django/template/backends/utils.py": "django/utils/functional.py",
+    "django/urls/base.py": "django/utils/functional.py",
+    "django/utils/autoreload.py": "django/utils/functional.py",
+    "django/utils/html.py": "django/utils/functional.py",
+    "django/utils/safestring.py": "django/utils/functional.py",
+    "django/contrib/admin/templatetags/admin_modify.py": "django/__init__.py",
+    "django/contrib/admin/templatetags/admin_urls.py": "django/__init__.py",
+    "django/contrib/admin/templatetags/log.py": "django/__init__.py",
+    "django/core/asgi.py": "django/__init__.py",
+    "django/core/wsgi.py": "django/__init__.py",
+    "django/utils/version.py": "django/__init__.py",
+    "docs/conf.py": "django/__init__.py",
+    "django/contrib/admindocs/apps.py": "django/apps/__init__.py",
+    "django/contrib/contenttypes/checks.py": "django/apps/__init__.py",
+    "django/contrib/flatpages/apps.py": "django/apps/__init__.py",
+    "django/contrib/humanize/apps.py": "django/apps/__init__.py",
+    "django/contrib/messages/apps.py": "django/apps/__init__.py",
+    "django/contrib/redirects/apps.py": "django/apps/__init__.py",
+    "django/contrib/sessions/apps.py": "django/apps/__init__.py",
+    "django/contrib/sitemaps/apps.py": "django/apps/__init__.py",
+    "django/contrib/sites/shortcuts.py": "django/apps/__init__.py",
+    "django/contrib/syndication/apps.py": "django/apps/__init__.py",
+    "django/contrib/gis/__init__.py": "django/contrib/gis/management/commands/ogrinspect.py",
+    "django/contrib/gis/gdal/__init__.py": "django/contrib/gis/management/commands/ogrinspect.py",
+    "django/contrib/gis/utils/ogrinspect.py": "django/contrib/gis/management/commands/ogrinspect.py",
+    "django/contrib/staticfiles/__init__.py": "django/contrib/staticfiles/management/commands/findstatic.py",
+    "django/core/checks/async_checks.py": "django/core/checks/__init__.py",
+    "django/core/checks/registry.py": "django/core/checks/__init__.py",
+    "django/core/management/commands/shell.py": "django/core/management/__init__.py",
+    "django/utils/termcolors.py": "django/core/management/color.py",
+    "django/contrib/gis/management/commands/inspectdb.py": "django/core/management/commands/inspectdb.py",
+    "django/db/models/constants.py": "django/core/management/commands/inspectdb.py",
+    "django/core/files/temp.py": "django/core/management/commands/makemessages.py",
+    "django/utils/jslex.py": "django/core/management/commands/makemessages.py",
+    "django/db/migrations/__init__.py": "django/core/management/commands/makemigrations.py",
+    "django/db/migrations/optimizer.py": "django/core/management/commands/makemigrations.py",
+    "django/db/migrations/utils.py": "django/core/management/commands/makemigrations.py",
+    "django/core/management/commands/startapp.py": "django/core/management/templates.py",
+    "django/core/management/commands/startproject.py": "django/core/management/templates.py",
+    "django/template/__init__.py": "django/core/management/templates.py",
+    "django/conf/locale/__init__.py": "django/utils/translation/__init__.py",
+    "django/contrib/admin/tests.py": "django/utils/translation/__init__.py",
+    "django/contrib/flatpages/admin.py": "django/utils/translation/__init__.py",
+    "django/contrib/gis/views.py": "django/utils/translation/__init__.py",
+    "django/utils/dates.py": "django/utils/translation/__init__.py",
+    "django/utils/translation/template.py": "django/utils/translation/__init__.py",
+    "django/views/static.py": "django/utils/translation/__init__.py"
+  },
+  "function_keys_top400": [
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.get"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.has_key"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.set"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.touch"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._delete"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.get_or_set"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.set_many"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.add"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aget_or_set"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage._save"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.add"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.add"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.set"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.delete_file"
+    ],
+    [
+      "django/core/mail/backends/filebased.py",
+      "EmailBackend.__init__"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.add"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.set_many"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.add"
+    ],
+    [
+      "django/core/management/templates.py",
+      "TemplateCommand.handle"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.set_many"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.get"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aset_many"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.touch"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "PyLibMCCache.touch"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._key_to_file"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._list_cache_files"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.touch"
+    ],
+    [
+      "django/contrib/contenttypes/models.py",
+      "ContentTypeManager.get_for_model"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.copy_plural_forms"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.delete_many"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.incr"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.set"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._is_expired"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.add"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.set"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aadd"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.touch"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.touch"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.set"
+    ],
+    [
+      "django/core/management/commands/shell.py",
+      "Command.python"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.get"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aset"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage.delete"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.add"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "write_pot_file"
+    ],
+    [
+      "django/core/management/commands/makemigrations.py",
+      "Command.write_migration_files"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.incr_version"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.set"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.atouch"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "ManagementUtility.fetch_command"
+    ],
+    [
+      "django/views/static.py",
+      "serve"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.has_key"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache._set"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.incr"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.touch"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.set"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.get_many"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.get_many"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.clear"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.__init__"
+    ],
+    [
+      "django/core/servers/basehttp.py",
+      "get_internal_wsgi_application"
+    ],
+    [
+      "django/middleware/cache.py",
+      "CacheMiddleware.__init__"
+    ],
+    [
+      "django/core/management/base.py",
+      "BaseCommand.create_parser"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.incr"
+    ],
+    [
+      "django/core/management/templates.py",
+      "TemplateCommand.handle_template"
+    ],
+    [
+      "django/core/files/move.py",
+      "file_move_safe"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.get_backend_timeout"
+    ],
+    [
+      "django/core/management/commands/runserver.py",
+      "Command.inner_run"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.delete"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore.clear_expired"
+    ],
+    [
+      "django/db/migrations/questioner.py",
+      "MigrationQuestioner.ask_initial"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.get_backend_timeout"
+    ],
+    [
+      "django/core/checks/caches.py",
+      "check_file_based_cache_is_absolute"
+    ],
+    [
+      "django/core/mail/message.py",
+      "EmailMessage.attach_file"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.touch"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_for"
+    ],
+    [
+      "django/middleware/cache.py",
+      "UpdateCacheMiddleware.process_response"
+    ],
+    [
+      "django/core/management/commands/compilemessages.py",
+      "is_writable"
+    ],
+    [
+      "django/middleware/cache.py",
+      "FetchFromCacheMiddleware.process_request"
+    ],
+    [
+      "django/views/debug.py",
+      "ExceptionReporter._get_source"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.get_backend_timeout"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "BaseFinder.find"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.collect"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.get_many"
+    ],
+    [
+      "django/core/files/base.py",
+      "File.open"
+    ],
+    [
+      "django/core/files/images.py",
+      "get_image_dimensions"
+    ],
+    [
+      "django/core/mail/backends/filebased.py",
+      "EmailBackend._get_filename"
+    ],
+    [
+      "django/utils/version.py",
+      "get_git_changeset"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_for_text"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "DjangoTranslation.__init__"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore.save"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_for_value"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.get"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore.load"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCacheClient.set_many"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "BaseReloader.watch_dir"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.get"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "BuildFile.is_templatized"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache._base_set"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aget_many"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._write_content"
+    ],
+    [
+      "django/core/management/templates.py",
+      "TemplateCommand.extract"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "BuildFile.work_path"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "get_commands"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.decr"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.write_po_file"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.adelete_many"
+    ],
+    [
+      "django/core/management/commands/dumpdata.py",
+      "Command.handle"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.delete_many"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "DjangoTranslation._add_installed_apps_translations"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache.__init__"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "PyMemcacheCache.__init__"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aincr_version"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "condition"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aincr"
+    ],
+    [
+      "django/views/debug.py",
+      "technical_404_response"
+    ],
+    [
+      "django/contrib/staticfiles/storage.py",
+      "HashedFilesMixin.hashed_name"
+    ],
+    [
+      "django/views/debug.py",
+      "default_urlconf"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore._key_to_file"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.__contains__"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.delete_many"
+    ],
+    [
+      "django/utils/cache.py",
+      "learn_cache_key"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCacheClient.add"
+    ],
+    [
+      "django/db/migrations/writer.py",
+      "MigrationWriter.basedir"
+    ],
+    [
+      "django/contrib/admindocs/views.py",
+      "TemplateDetailView.get_context_data"
+    ],
+    [
+      "django/middleware/http.py",
+      "ConditionalGetMiddleware.process_response"
+    ],
+    [
+      "django/db/utils.py",
+      "load_backend"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.aget"
+    ],
+    [
+      "django/views/debug.py",
+      "ExceptionReporter.get_traceback_html"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "get_supported_language_variant"
+    ],
+    [
+      "django/templatetags/cache.py",
+      "CacheNode.render"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._createdir"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.delete"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.get_many"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage._open"
+    ],
+    [
+      "django/views/debug.py",
+      "ExceptionReporter.get_traceback_text"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache.has_key"
+    ],
+    [
+      "django/core/management/commands/loaddata.py",
+      "Command.fixture_dirs"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.delete"
+    ],
+    [
+      "django/core/management/color.py",
+      "supports_color"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "WatchmanReloader._check_subscription"
+    ],
+    [
+      "django/template/backends/dummy.py",
+      "TemplateStrings.get_template"
+    ],
+    [
+      "django/core/management/templates.py",
+      "TemplateCommand.add_arguments"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage.get_modified_time"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.get_modified_time"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.handle"
+    ],
+    [
+      "docs/_ext/djangodocs.py",
+      "setup"
+    ],
+    [
+      "django/utils/module_loading.py",
+      "module_dir"
+    ],
+    [
+      "django/core/cache/backends/filebased.py",
+      "FileBasedCache._cull"
+    ],
+    [
+      "django/template/loaders/filesystem.py",
+      "Loader.get_contents"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig.__init__"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.make_key"
+    ],
+    [
+      "django/db/migrations/loader.py",
+      "MigrationLoader.load_disk"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_page_loaded"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.check_database_version_supported"
+    ],
+    [
+      "django/contrib/messages/storage/base.py",
+      "BaseStorage._get"
+    ],
+    [
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "SessionStore.load"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore.exists"
+    ],
+    [
+      "django/contrib/staticfiles/storage.py",
+      "HashedFilesMixin._post_process"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.get"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.check_constraints"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "DjangoTranslation._add_fallback"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore._get_storage_path"
+    ],
+    [
+      "django/contrib/staticfiles/storage.py",
+      "ManifestFilesMixin.read_manifest"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references"
+    ],
+    [
+      "django/utils/translation/reloader.py",
+      "translation_file_changed"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_until_invisible"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase.wait_until_visible"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.get"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "all_locale_paths"
+    ],
+    [
+      "django/core/checks/caches.py",
+      "check_cache_location_not_exposed"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.clear"
+    ],
+    [
+      "django/core/management/templates.py",
+      "TemplateCommand.download"
+    ],
+    [
+      "django/core/management/color.py",
+      "supports_color.vt_codes_enabled_in_windows_registry"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.__init__"
+    ],
+    [
+      "django/forms/fields.py",
+      "ImageField.to_python"
+    ],
+    [
+      "django/contrib/gis/geoip2/base.py",
+      "GeoIP2.__init__"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.delete_many"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCacheClient.set"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "FileSystemFinder.find_location"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.clear_expired"
+    ],
+    [
+      "scripts/manage_translations.py",
+      "_get_locale_dirs"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references.signal_connect_error"
+    ],
+    [
+      "scripts/manage_translations.py",
+      "update_catalogs"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCacheClient.incr"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "PyLibMCCache.__init__"
+    ],
+    [
+      "django/views/defaults.py",
+      "page_not_found"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/source.py",
+      "GDALRaster.__init__"
+    ],
+    [
+      "django/utils/cache.py",
+      "get_cache_key"
+    ],
+    [
+      "django/contrib/sessions/backends/cached_db.py",
+      "SessionStore.load"
+    ],
+    [
+      "django/core/management/base.py",
+      "BaseCommand.get_version"
+    ],
+    [
+      "django/core/cache/backends/locmem.py",
+      "LocMemCache._has_expired"
+    ],
+    [
+      "django/template/autoreload.py",
+      "get_template_directories"
+    ],
+    [
+      "django/core/files/uploadedfile.py",
+      "TemporaryUploadedFile.close"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.last"
+    ],
+    [
+      "django/views/debug.py",
+      "ExceptionReporter._get_lines_from_file"
+    ],
+    [
+      "django/template/backends/jinja2.py",
+      "get_exception_info"
+    ],
+    [
+      "django/contrib/gis/geos/factory.py",
+      "fromfile"
+    ],
+    [
+      "django/core/checks/files.py",
+      "check_setting_file_upload_temp_dir"
+    ],
+    [
+      "django/contrib/contenttypes/models.py",
+      "ContentTypeManager._add_to_cache"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "get_language_from_path"
+    ],
+    [
+      "django/utils/cache.py",
+      "patch_response_headers"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.process_locale_dir"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.find_files"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.__getstate__"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.validate_thread_sharing"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.decr_version"
+    ],
+    [
+      "django/db/models/options.py",
+      "Options.__init__"
+    ],
+    [
+      "django/db/models/fields/files.py",
+      "FieldFile.open"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet._check_ordering_first_last_queryset_aggregation"
+    ],
+    [
+      "django/core/cache/backends/memcached.py",
+      "BaseMemcachedCache.delete"
+    ],
+    [
+      "docs/_ext/djangodocs.py",
+      "ConsoleDirective.run"
+    ],
+    [
+      "django/db/models/fields/files.py",
+      "FieldFile._get_file"
+    ],
+    [
+      "django/http/request.py",
+      "HttpRequest.get_signed_cookie"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "BuildFile.cleanup"
+    ],
+    [
+      "django/utils/cache.py",
+      "_i18n_cache_key_suffix"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "decorator.inner"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig.create"
+    ],
+    [
+      "django/contrib/staticfiles/views.py",
+      "serve"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.adecr_version"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.exists"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.ahas_key"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "BuildFile.preprocess"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage.exists"
+    ],
+    [
+      "django/core/mail/backends/smtp.py",
+      "EmailBackend.open"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "condition.decorator"
+    ],
+    [
+      "django/utils/_os.py",
+      "safe_join"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "common_roots"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "AppDirectoriesFinder.find_in_app"
+    ],
+    [
+      "django/contrib/contenttypes/models.py",
+      "ContentTypeManager.get_by_natural_key"
+    ],
+    [
+      "django/db/backends/sqlite3/creation.py",
+      "DatabaseCreation.setup_worker_connection"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.adecr"
+    ],
+    [
+      "django/db/migrations/autodetector.py",
+      "MigrationAutodetector.generate_created_proxies"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "ManagementUtility.execute"
+    ],
+    [
+      "django/contrib/sessions/backends/cache.py",
+      "SessionStore.load"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.path"
+    ],
+    [
+      "django/views/decorators/cache.py",
+      "cache_page"
+    ],
+    [
+      "django/db/backends/base/introspection.py",
+      "BaseDatabaseIntrospection.get_table_description"
+    ],
+    [
+      "django/contrib/auth/backends.py",
+      "ModelBackend.authenticate"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.pop"
+    ],
+    [
+      "django/utils/log.py",
+      "log_response"
+    ],
+    [
+      "django/forms/forms.py",
+      "BaseForm.__getitem__"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.make_and_validate_key"
+    ],
+    [
+      "django/db/backends/base/schema.py",
+      "BaseDatabaseSchemaEditor.prepare_default"
+    ],
+    [
+      "django/views/static.py",
+      "directory_index"
+    ],
+    [
+      "django/contrib/auth/management/__init__.py",
+      "get_default_username"
+    ],
+    [
+      "django/contrib/sessions/backends/cache.py",
+      "SessionStore.create"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.open"
+    ],
+    [
+      "django/contrib/auth/password_validation.py",
+      "CommonPasswordValidator.__init__"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.add_arguments"
+    ],
+    [
+      "django/utils/archive.py",
+      "Archive._archive_cls"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "FileSystemFinder.check"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "check_for_language"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "ManagementUtility.__init__"
+    ],
+    [
+      "django/db/backends/sqlite3/base.py",
+      "DatabaseWrapper.get_connection_params"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCacheClient.touch"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.adelete"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "WatchmanReloader.__init__"
+    ],
+    [
+      "django/core/management/commands/optimizemigration.py",
+      "Command.handle"
+    ],
+    [
+      "django/core/management/commands/loaddata.py",
+      "Command.load_label"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "ManagementUtility.main_help_text"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "BaseStorageFinder.find"
+    ],
+    [
+      "django/core/files/uploadhandler.py",
+      "TemporaryFileUploadHandler.upload_interrupted"
+    ],
+    [
+      "django/apps/registry.py",
+      "Apps.set_installed_apps"
+    ],
+    [
+      "django/db/models/options.py",
+      "Options._get_fields"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache._cull"
+    ],
+    [
+      "django/db/backends/base/introspection.py",
+      "BaseDatabaseIntrospection.get_field_type"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/source.py",
+      "GDALRaster.vsi_buffer"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "WatchmanReloader.check_availability"
+    ],
+    [
+      "django/utils/archive.py",
+      "ZipArchive.extract"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet._update"
+    ],
+    [
+      "django/db/migrations/autodetector.py",
+      "MigrationAutodetector.generate_altered_fields"
+    ],
+    [
+      "django/http/multipartparser.py",
+      "MultiPartParser.parse"
+    ],
+    [
+      "django/db/migrations/autodetector.py",
+      "MigrationAutodetector.generate_deleted_models"
+    ],
+    [
+      "django/db/backends/base/schema.py",
+      "BaseDatabaseSchemaEditor.quote_value"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field._check_null_allowed_for_primary_keys"
+    ],
+    [
+      "django/contrib/gis/geos/libgeos.py",
+      "load_geos"
+    ],
+    [
+      "django/db/migrations/writer.py",
+      "MigrationWriter.as_string"
+    ],
+    [
+      "django/db/models/fields/related.py",
+      "ManyToManyField._get_m2m_reverse_attr"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.get_database_version"
+    ],
+    [
+      "django/db/backends/postgresql/introspection.py",
+      "DatabaseIntrospection.get_table_description"
+    ],
+    [
+      "django/forms/models.py",
+      "ModelMultipleChoiceField._check_values"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.last_executed_query"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.first"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "WatchmanReloader._watch_glob"
+    ],
+    [
+      "django/core/cache/backends/db.py",
+      "DatabaseCache.has_key"
+    ],
+    [
+      "django/middleware/cache.py",
+      "UpdateCacheMiddleware.__init__"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "Command.build_potfiles"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "DjangoTranslation._init_translation_catalog"
+    ],
+    [
+      "django/core/management/base.py",
+      "BaseCommand.run_from_argv"
+    ],
+    [
+      "django/conf/__init__.py",
+      "Settings.__init__"
+    ],
+    [
+      "django/db/migrations/autodetector.py",
+      "MigrationAutodetector._trim_to_apps"
+    ],
+    [
+      "django/db/backends/oracle/base.py",
+      "wrap_oracle_errors"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.create"
+    ],
+    [
+      "django/template/loaders/cached.py",
+      "Loader.get_template"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.set_options"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field.deconstruct"
+    ],
+    [
+      "django/db/models/options.py",
+      "Options._get_default_pk_class"
+    ],
+    [
+      "django/db/backends/sqlite3/introspection.py",
+      "DatabaseIntrospection.get_table_description"
+    ],
+    [
+      "django/conf/__init__.py",
+      "UserSettingsHolder.__init__"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin._get_base_actions"
+    ],
+    [
+      "django/core/checks/caches.py",
+      "check_default_cache_is_configured"
+    ],
+    [
+      "django/contrib/sessions/middleware.py",
+      "SessionMiddleware.process_response"
+    ],
+    [
+      "django/contrib/sessions/backends/cache.py",
+      "SessionStore.save"
+    ],
+    [
+      "django/db/models/fields/related.py",
+      "RelatedField._check_clashes"
+    ],
+    [
+      "django/db/backends/mysql/introspection.py",
+      "DatabaseIntrospection.get_table_description"
+    ],
+    [
+      "django/core/management/commands/squashmigrations.py",
+      "Command.handle"
+    ],
+    [
+      "django/db/backends/base/creation.py",
+      "BaseDatabaseCreation.setup_worker_connection"
+    ],
+    [
+      "django/db/models/base.py",
+      "ModelBase.__new__"
+    ],
+    [
+      "django/db/migrations/executor.py",
+      "MigrationExecutor.detect_soft_applied"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.generate_filename"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "iter_modules_and_files"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "sys_path_directories"
+    ],
+    [
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "SessionStore.delete"
+    ],
+    [
+      "django/core/mail/backends/base.py",
+      "BaseEmailBackend.open"
+    ],
+    [
+      "django/conf/__init__.py",
+      "LazySettings.USE_L10N"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig._path_from_module"
+    ],
+    [
+      "django/urls/resolvers.py",
+      "URLResolver._check_custom_error_handlers"
+    ],
+    [
+      "django/contrib/admin/sites.py",
+      "AdminSite.admin_view"
+    ],
+    [
+      "django/core/management/__init__.py",
+      "ManagementUtility.autocomplete"
+    ],
+    [
+      "django/middleware/common.py",
+      "CommonMiddleware.get_full_path_with_slash"
+    ],
+    [
+      "django/core/management/commands/compilemessages.py",
+      "has_bom"
+    ],
+    [
+      "django/contrib/gis/utils/ogrinspect.py",
+      "ogrinspect"
+    ],
+    [
+      "django/utils/cache.py",
+      "get_conditional_response"
+    ],
+    [
+      "django/core/files/storage/mixins.py",
+      "StorageSettingsMixin._clear_cached_properties"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.__setstate__"
+    ],
+    [
+      "django/contrib/staticfiles/finders.py",
+      "AppDirectoriesFinder.list"
+    ],
+    [
+      "django/middleware/common.py",
+      "CommonMiddleware.process_response"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "BaseReloader.run"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.link_file"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig.get_model"
+    ],
+    [
+      "django/urls/resolvers.py",
+      "URLResolver.__init__"
+    ],
+    [
+      "django/db/migrations/autodetector.py",
+      "MigrationAutodetector.generate_created_models"
+    ],
+    [
+      "django/core/checks/async_checks.py",
+      "check_async_unsafe"
+    ],
+    [
+      "django/utils/_os.py",
+      "symlinks_supported"
+    ],
+    [
+      "django/core/files/uploadhandler.py",
+      "load_handler"
+    ],
+    [
+      "django/template/loader_tags.py",
+      "IncludeNode.render"
+    ],
+    [
+      "django/db/models/deletion.py",
+      "Collector.__init__"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.get_available_name"
+    ],
+    [
+      "django/contrib/admin/checks.py",
+      "BaseModelAdminChecks._check_raw_id_fields_item"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.setup_joins"
+    ],
+    [
+      "django/core/management/commands/compilemessages.py",
+      "Command.handle"
+    ],
+    [
+      "docs/_ext/djangodocs.py",
+      "DjangoStandaloneHTMLBuilder.finish"
+    ],
+    [
+      "django/utils/cache.py",
+      "_not_modified"
+    ],
+    [
+      "django/core/serializers/python.py",
+      "Deserializer"
+    ],
+    [
+      "django/core/management/commands/dumpdata.py",
+      "Command.add_arguments"
+    ],
+    [
+      "django/contrib/sites/models.py",
+      "clear_site_cache"
+    ],
+    [
+      "django/apps/registry.py",
+      "Apps.get_app_config"
+    ],
+    [
+      "django/http/response.py",
+      "FileResponse.set_headers"
+    ],
+    [
+      "django/contrib/gis/geoip2/base.py",
+      "GeoIP2.open"
+    ],
+    [
+      "django/db/models/fields/related_descriptors.py",
+      "ManyRelatedManager.get_queryset"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.has_key"
+    ],
+    [
+      "django/apps/registry.py",
+      "Apps.populate"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "inner.get_last_modified"
+    ],
+    [
+      "django/contrib/admin/checks.py",
+      "check_dependencies"
+    ],
+    [
+      "django/db/migrations/loader.py",
+      "MigrationLoader.build_graph"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/source.py",
+      "GDALRaster.name"
+    ],
+    [
+      "django/utils/autoreload.py",
+      "get_child_arguments"
+    ],
+    [
+      "django/db/models/options.py",
+      "Options.many_to_many"
+    ],
+    [
+      "django/db/backends/base/introspection.py",
+      "BaseDatabaseIntrospection.get_constraints"
+    ],
+    [
+      "django/db/models/constraints.py",
+      "BaseConstraint.deconstruct"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.delete"
+    ],
+    [
+      "django/db/models/fields/files.py",
+      "FileField._check_primary_key"
+    ],
+    [
+      "django/utils/archive.py",
+      "TarArchive.extract"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin.get_action"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.has_key"
+    ],
+    [
+      "django/contrib/admin/checks.py",
+      "BaseModelAdminChecks._check_prepopulated_fields_key"
+    ],
+    [
+      "django/forms/models.py",
+      "BaseInlineFormSet.add_fields"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.init_connection_state"
+    ],
+    [
+      "django/views/debug.py",
+      "ExceptionReporter.get_exception_traceback_frames"
+    ],
+    [
+      "django/core/management/commands/compilemessages.py",
+      "Command.compile_messages"
+    ],
+    [
+      "django/contrib/sessions/backends/file.py",
+      "SessionStore._last_modification"
+    ],
+    [
+      "django/core/cache/backends/redis.py",
+      "RedisCache.incr"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet._prefetch_related_objects"
+    ],
+    [
+      "django/core/files/images.py",
+      "ImageFile._get_image_dimensions"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict.get"
+    ],
+    [
+      "django/core/cache/backends/base.py",
+      "BaseCache.validate_key"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "PostGISOperations.spatial_version"
+    ],
+    [
+      "django/urls/base.py",
+      "reverse"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "BaseModelAdmin.to_field_allowed"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.names_to_path"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references.app_model_error"
+    ],
+    [
+      "django/core/serializers/xml_serializer.py",
+      "Deserializer._handle_m2m_field_node"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig.ready"
+    ],
+    [
+      "django/db/migrations/graph.py",
+      "MigrationGraph.leaf_nodes"
+    ],
+    [
+      "django/db/models/fields/related_descriptors.py",
+      "ManyRelatedManager.__init__"
+    ],
+    [
+      "django/core/files/storage/filesystem.py",
+      "FileSystemStorage.location"
+    ],
+    [
+      "django/core/management/commands/loaddata.py",
+      "Command.compression_formats"
+    ],
+    [
+      "django/contrib/gis/gdal/libgdal.py",
+      "gdal_version_info"
+    ],
+    [
+      "django/contrib/admin/widgets.py",
+      "ForeignKeyRawIdWidget.url_parameters"
+    ],
+    [
+      "django/db/models/options.py",
+      "Options.fields"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references.default_error"
+    ],
+    [
+      "django/core/cache/backends/dummy.py",
+      "DummyCache.delete"
+    ],
+    [
+      "django/db/models/deletion.py",
+      "Collector.collect"
+    ],
+    [
+      "django/contrib/admindocs/utils.py",
+      "parse_rst"
+    ],
+    [
+      "django/db/models/fields/mixins.py",
+      "FieldCacheMixin.get_cached_value"
+    ],
+    [
+      "django/core/handlers/base.py",
+      "BaseHandler.get_response_async"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "last_modified"
+    ],
+    [
+      "django/db/migrations/operations/base.py",
+      "Operation.database_backwards"
+    ],
+    [
+      "django/core/files/storage/base.py",
+      "Storage.exists"
+    ]
+  ],
+  "retrieval_routes": {
+    "tail": [
+      "django/core/cache/__init__.py",
+      "django/utils/autoreload.py",
+      "django/core/management/commands/makemessages.py",
+      "django/middleware/cache.py",
+      "django/core/files/storage/filesystem.py",
+      "django/utils/cache.py",
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "django/core/mail/backends/filebased.py",
+      "django/db/backends/base/base.py",
+      "django/core/files/storage/base.py",
+      "django/conf/global_settings.py",
+      "django/views/debug.py",
+      "django/db/backends/base/operations.py",
+      "django/utils/translation/trans_real.py",
+      "django/db/models/base.py",
+      "django/contrib/admin/options.py",
+      "django/http/response.py",
+      "django/core/management/templates.py",
+      "django/core/cache/utils.py",
+      "django/db/backends/base/introspection.py",
+      "django/core/management/commands/loaddata.py",
+      "django/core/cache/backends/dummy.py",
+      "django/core/management/__init__.py",
+      "django/utils/version.py",
+      "django/db/models/query.py",
+      "django/db/backends/base/schema.py",
+      "django/core/management/commands/compilemessages.py",
+      "django/db/models/fields/related.py",
+      "django/core/files/base.py",
+      "django/core/management/utils.py",
+      "django/db/backends/base/creation.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/db/models/fields/__init__.py",
+      "django/core/checks/caches.py",
+      "docs/conf.py",
+      "django/core/servers/basehttp.py",
+      "django/db/models/fields/files.py",
+      "django/apps/config.py",
+      "django/db/models/options.py",
+      "django/contrib/sessions/backends/db.py"
+    ],
+    "content": [
+      "django/utils/autoreload.py",
+      "django/core/files/storage/filesystem.py",
+      "django/core/management/commands/makemessages.py",
+      "django/middleware/cache.py",
+      "django/core/management/templates.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/core/management/commands/loaddata.py",
+      "django/core/mail/backends/filebased.py",
+      "django/core/management/__init__.py",
+      "django/utils/translation/trans_real.py",
+      "django/contrib/staticfiles/storage.py",
+      "django/utils/cache.py",
+      "django/conf/global_settings.py",
+      "docs/conf.py",
+      "django/views/debug.py",
+      "django/core/files/storage/base.py",
+      "django/conf/__init__.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/core/management/commands/compilemessages.py",
+      "django/contrib/contenttypes/models.py",
+      "django/core/servers/basehttp.py",
+      "django/apps/config.py",
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "django/db/migrations/writer.py",
+      "django/db/models/options.py",
+      "django/core/files/move.py",
+      "django/core/management/utils.py",
+      "django/http/response.py",
+      "django/contrib/admin/tests.py",
+      "django/apps/registry.py",
+      "docs/_ext/djangodocs.py",
+      "django/db/models/base.py",
+      "django/core/checks/caches.py",
+      "django/contrib/admin/options.py",
+      "django/core/management/commands/squashmigrations.py",
+      "django/views/static.py",
+      "django/contrib/staticfiles/finders.py",
+      "django/core/management/commands/shell.py",
+      "django/template/defaulttags.py",
+      "django/core/management/commands/runserver.py",
+      "django/db/models/fields/related.py",
+      "django/contrib/admindocs/views.py",
+      "django/db/migrations/questioner.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/contrib/gis/geoip2/base.py",
+      "django/utils/archive.py",
+      "django/contrib/gis/gdal/raster/source.py",
+      "django/db/models/query.py",
+      "django/urls/resolvers.py",
+      "django/http/multipartparser.py",
+      "django/db/migrations/loader.py",
+      "django/contrib/auth/models.py",
+      "django/db/models/fields/files.py",
+      "django/db/models/deletion.py",
+      "django/db/models/sql/query.py",
+      "django/utils/version.py",
+      "django/db/utils.py",
+      "django/db/backends/base/base.py",
+      "django/template/base.py",
+      "django/db/backends/base/introspection.py",
+      "django/db/models/fields/__init__.py",
+      "django/core/files/images.py",
+      "django/contrib/gis/db/models/fields.py",
+      "django/template/loader_tags.py",
+      "django/db/migrations/autodetector.py",
+      "django/db/backends/oracle/base.py",
+      "django/http/request.py",
+      "django/core/cache/backends/dummy.py",
+      "django/views/decorators/http.py",
+      "django/utils/module_loading.py",
+      "django/core/mail/message.py",
+      "django/template/backends/base.py",
+      "django/db/backends/base/operations.py",
+      "django/core/handlers/wsgi.py",
+      "django/core/handlers/asgi.py",
+      "django/contrib/auth/backends.py",
+      "django/core/signing.py",
+      "django/db/models/fields/related_descriptors.py",
+      "django/core/serializers/__init__.py",
+      "django/template/loaders/filesystem.py"
+    ],
+    "graph": [
+      "django/utils/autoreload.py",
+      "django/core/files/storage/filesystem.py",
+      "django/core/management/commands/makemessages.py",
+      "django/middleware/cache.py",
+      "django/core/management/templates.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/core/management/commands/loaddata.py",
+      "django/core/mail/backends/filebased.py",
+      "django/core/management/__init__.py",
+      "django/utils/translation/trans_real.py",
+      "django/contrib/staticfiles/storage.py",
+      "django/utils/cache.py",
+      "django/conf/global_settings.py",
+      "docs/conf.py",
+      "django/views/debug.py",
+      "django/core/files/storage/base.py",
+      "django/conf/__init__.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/core/management/commands/compilemessages.py",
+      "django/contrib/contenttypes/models.py",
+      "django/core/servers/basehttp.py",
+      "django/apps/config.py",
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "django/db/migrations/writer.py",
+      "django/db/models/options.py",
+      "django/core/files/move.py",
+      "django/core/management/utils.py",
+      "django/http/response.py",
+      "django/contrib/admin/tests.py",
+      "django/apps/registry.py",
+      "django/db/models/base.py",
+      "django/core/checks/caches.py",
+      "django/contrib/admin/options.py",
+      "django/core/management/commands/squashmigrations.py",
+      "django/views/static.py",
+      "django/contrib/staticfiles/finders.py",
+      "django/core/management/commands/shell.py",
+      "django/template/defaulttags.py",
+      "django/core/management/commands/runserver.py",
+      "django/db/models/fields/related.py",
+      "django/contrib/admindocs/views.py",
+      "django/db/migrations/questioner.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/contrib/gis/geoip2/base.py",
+      "django/utils/archive.py",
+      "django/contrib/gis/gdal/raster/source.py",
+      "django/db/models/query.py",
+      "django/urls/resolvers.py",
+      "django/http/multipartparser.py",
+      "django/db/migrations/loader.py",
+      "django/contrib/auth/models.py",
+      "django/db/models/fields/files.py",
+      "django/db/models/deletion.py",
+      "django/db/models/sql/query.py",
+      "django/utils/version.py",
+      "django/db/utils.py",
+      "django/db/backends/base/base.py",
+      "django/template/base.py",
+      "django/db/backends/base/introspection.py",
+      "django/db/models/fields/__init__.py",
+      "django/core/files/images.py",
+      "django/contrib/gis/db/models/fields.py",
+      "django/db/migrations/autodetector.py",
+      "django/db/backends/oracle/base.py",
+      "django/http/request.py",
+      "django/core/cache/backends/dummy.py",
+      "django/views/decorators/http.py",
+      "django/utils/module_loading.py",
+      "django/core/mail/message.py",
+      "django/template/backends/base.py",
+      "django/db/backends/base/operations.py",
+      "django/core/handlers/wsgi.py",
+      "django/core/handlers/asgi.py",
+      "django/contrib/auth/backends.py",
+      "django/core/signing.py",
+      "django/db/models/fields/related_descriptors.py",
+      "django/core/serializers/__init__.py",
+      "django/template/loaders/filesystem.py",
+      "django/core/management/commands/optimizemigration.py",
+      "django/core/management/commands/migrate.py"
+    ],
+    "functions": [
+      "django/core/files/storage/filesystem.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/core/mail/backends/filebased.py",
+      "django/core/management/templates.py",
+      "django/contrib/contenttypes/models.py",
+      "django/core/management/commands/makemessages.py",
+      "django/core/management/commands/shell.py",
+      "django/core/cache/backends/dummy.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/core/management/__init__.py",
+      "django/views/static.py",
+      "django/core/servers/basehttp.py",
+      "django/middleware/cache.py",
+      "django/core/files/move.py",
+      "django/core/management/commands/runserver.py",
+      "django/db/migrations/questioner.py",
+      "django/core/checks/caches.py",
+      "django/core/mail/message.py",
+      "django/contrib/admin/tests.py",
+      "django/core/management/commands/compilemessages.py",
+      "django/views/debug.py",
+      "django/contrib/staticfiles/finders.py",
+      "django/core/files/base.py",
+      "django/core/files/images.py",
+      "django/utils/version.py",
+      "django/utils/translation/trans_real.py",
+      "django/utils/autoreload.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/views/decorators/http.py",
+      "django/contrib/staticfiles/storage.py",
+      "django/utils/cache.py",
+      "django/db/migrations/writer.py",
+      "django/contrib/admindocs/views.py",
+      "django/middleware/http.py",
+      "django/db/utils.py",
+      "django/templatetags/cache.py",
+      "django/core/management/commands/loaddata.py",
+      "django/core/management/color.py",
+      "django/template/backends/dummy.py",
+      "django/core/files/storage/base.py",
+      "docs/_ext/djangodocs.py",
+      "django/utils/module_loading.py",
+      "django/template/loaders/filesystem.py",
+      "django/apps/config.py",
+      "django/db/migrations/loader.py",
+      "django/db/backends/base/base.py",
+      "django/contrib/messages/storage/base.py",
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "django/core/checks/model_checks.py",
+      "django/utils/translation/reloader.py",
+      "django/forms/fields.py",
+      "django/contrib/gis/geoip2/base.py",
+      "scripts/manage_translations.py",
+      "django/views/defaults.py",
+      "django/contrib/gis/gdal/raster/source.py",
+      "django/contrib/sessions/backends/cached_db.py",
+      "django/template/autoreload.py",
+      "django/core/files/uploadedfile.py",
+      "django/db/models/query.py",
+      "django/template/backends/jinja2.py",
+      "django/contrib/gis/geos/factory.py",
+      "django/core/checks/files.py",
+      "django/db/models/options.py",
+      "django/db/models/fields/files.py",
+      "django/http/request.py",
+      "django/contrib/staticfiles/views.py",
+      "django/core/mail/backends/smtp.py",
+      "django/utils/_os.py",
+      "django/db/backends/sqlite3/creation.py",
+      "django/db/migrations/autodetector.py",
+      "django/views/decorators/cache.py",
+      "django/db/backends/base/introspection.py",
+      "django/contrib/auth/backends.py",
+      "django/utils/log.py",
+      "django/forms/forms.py",
+      "django/db/backends/base/schema.py",
+      "django/contrib/auth/management/__init__.py",
+      "django/contrib/auth/password_validation.py",
+      "django/utils/archive.py",
+      "django/db/backends/sqlite3/base.py"
+    ]
+  }
+}

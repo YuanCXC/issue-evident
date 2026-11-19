@@ -1,0 +1,2778 @@
+{
+  "issue": "tmpdir creation fails when the username contains illegal characters for directory names\n`tmpdir`, `tmpdir_factory` and `tmp_path_factory` rely on `getpass.getuser()` for determining the `basetemp` directory. I found that the user name returned by `getpass.getuser()` may return characters that are not allowed for directory names. This may lead to errors while creating the temporary directory.\r\n\r\nThe situation in which I reproduced this issue was while being logged in through an ssh connection into my Windows 10 x64 Enterprise version (1909) using an OpenSSH_for_Windows_7.7p1 server. In this configuration the command `python -c \"import getpass; print(getpass.getuser())\"` returns my domain username e.g. `contoso\\john_doe` instead of `john_doe` as when logged in regularly using a local session.\r\n\r\nWhen trying to create a temp directory in pytest through e.g. `tmpdir_factory.mktemp('foobar')` this fails with the following error message:\r\n```\r\nself = WindowsPath('C:/Users/john_doe/AppData/Local/Temp/pytest-of-contoso/john_doe')\r\nmode = 511, parents = False, exist_ok = True\r\n\r\n    def mkdir(self, mode=0o777, parents=False, exist_ok=False):\r\n        \"\"\"\r\n        Create a new directory at this given path.\r\n        \"\"\"\r\n        if self._closed:\r\n            self._raise_closed()\r\n        try:\r\n>           self._accessor.mkdir(self, mode)\r\nE           FileNotFoundError: [WinError 3] The system cannot find the path specified: 'C:\\\\Users\\\\john_doe\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-contoso\\\\john_doe'\r\n\r\nC:\\Python38\\lib\\pathlib.py:1266: FileNotFoundError\r\n```\r\n\r\nI could also reproduce this without the complicated ssh/windows setup with pytest 6.2.2 using the following commands from a `cmd`:\r\n```bat\r\necho def test_tmpdir(tmpdir):>test_tmp.py\r\necho   pass>>test_tmp.py\r\nset LOGNAME=contoso\\john_doe\r\npy.test test_tmp.py\r\n```\r\n\r\nThanks for having a look at this!\n",
+  "seeds": [
+    "src/_pytest/tmpdir.py",
+    "src/_pytest/pathlib.py",
+    "src/_pytest/pytester.py",
+    "src/_pytest/main.py",
+    "src/_pytest/config/__init__.py",
+    "src/_pytest/capture.py",
+    "src/_pytest/assertion/rewrite.py",
+    "src/_pytest/terminal.py",
+    "src/_pytest/runner.py",
+    "src/_pytest/python.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "src/_pytest/tmpdir.py",
+      "symbols": [
+        "TempPathFactory._ensure_relative_to_basetemp",
+        "TempPathFactory.mktemp",
+        "TempPathFactory",
+        "TempPathFactory.__init__"
+      ],
+      "source": "140:         self._tmppath_factory = tmppath_factory\n141: \n142:     def mktemp(self, basename: str, numbered: bool = True) -> py.path.local:\n143:         \"\"\"Same as :meth:`TempPathFactory.mktemp`, but returns a ``py.path.local`` object.\"\"\"\n144:         return py.path.local(self._tmppath_factory.mktemp(basename, numbered).resolve())\n145: \n146:     def getbasetemp(self) -> py.path.local:\n183: \n184: @fixture(scope=\"session\")\n185: def tmp_path_factory(request: FixtureRequest) -> TempPathFactory:\n186:     \"\"\"Return a :class:`_pytest.tmpdir.TempPathFactory` instance for the test session.\"\"\"\n187:     # Set dynamically by pytest_configure() above.\n188:     return request.config._tmp_path_factory  # type: ignore\n189: "
+    },
+    {
+      "path": "src/_pytest/pathlib.py",
+      "symbols": [
+        "ImportPathMismatchError",
+        "ImportMode",
+        "_AnyPurePath",
+        "_IGNORED_ERRORS"
+      ],
+      "source": "40: _AnyPurePath = TypeVar(\"_AnyPurePath\", bound=PurePath)\n41: \n42: # The following function, variables and comments were\n43: # copied from cpython 3.9 Lib/pathlib.py file.\n44: \n45: # EBADF - guard against macOS `stat` throwing EBADF\n46: _IGNORED_ERRORS = (ENOENT, ENOTDIR, EBADF, ELOOP)\n127:     characters, and operations on paths longer than that fail. But it is possible\n128:     to overcome this by converting the path to \"extended-length\" form before\n129:     performing the operation:\n130:     https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file#maximum-path-length-limitation\n131: \n132:     On Windows, this function returns the extended-length absolute version of path.\n133:     On other platforms it returns path unchanged."
+    },
+    {
+      "path": "src/_pytest/pytester.py",
+      "symbols": [
+        "HookRecorder.assert_contains",
+        "LineComp.assert_contains_lines",
+        "LsofFdLeakChecker.get_open_files",
+        "LsofFdLeakChecker.get_open_files.isopen"
+      ],
+      "source": "677:         else:\n678:             name = request.node.name\n679:         self._name = name\n680:         self._path: Path = tmp_path_factory.mktemp(name, numbered=True)\n681:         self.plugins: List[Union[str, _PluggyPlugin]] = []\n682:         self._cwd_snapshot = CwdSnapshot()\n683:         self._sys_path_snapshot = SysPathsSnapshot()\n685:         self.chdir()\n686:         self._request.addfinalizer(self._finalize)\n687:         self._method = self._request.config.getoption(\"--runpytest\")\n688:         self._test_tmproot = tmp_path_factory.mktemp(f\"tmp-{name}\", numbered=True)\n689: \n690:         self._monkeypatch = mp = MonkeyPatch()\n691:         mp.setenv(\"PYTEST_DEBUG_TEMPROOT\", str(self._test_tmproot))"
+    },
+    {
+      "path": "src/_pytest/main.py",
+      "symbols": [
+        "Session.pytest_collectstart",
+        "Session.pytest_runtest_logreport",
+        "Session",
+        "Session.__init__"
+      ],
+      "source": "125:         metavar=\"file\",\n126:         type=str,\n127:         dest=\"inifilename\",\n128:         help=\"load configuration from `file` instead of trying to locate one of the implicit \"\n129:         \"configuration files.\",\n130:     )\n131:     group._addoption(\n230: \n231: def validate_basetemp(path: str) -> str:\n232:     # GH 7119\n233:     msg = \"basetemp must not be empty, the current working directory or any parent directory of it\"\n234: \n235:     # empty path\n236:     if not path:"
+    },
+    {
+      "path": "src/_pytest/config/__init__.py",
+      "symbols": [
+        "PytestPluginManager._set_initial_conftests",
+        "Config.issue_config_time_warning",
+        "Config.pytest_cmdline_parse",
+        "Config.pytest_collection"
+      ],
+      "source": "83: class ExitCode(enum.IntEnum):\n84:     \"\"\"Encodes the valid exit codes by pytest.\n85: \n86:     Currently users and plugins may supply other exit codes as well.\n87: \n88:     .. versionadded:: 5.0\n89:     \"\"\"\n536:             directory = path\n537: \n538:         # XXX these days we may rather want to use config.rootpath\n539:         # and allow users to opt into looking into the rootdir parent\n540:         # directories instead of requiring to specify confcutdir.\n541:         clist = []\n542:         for parent in reversed((directory, *directory.parents)):"
+    },
+    {
+      "path": "src/_pytest/capture.py",
+      "symbols": [
+        "CaptureManager.pytest_runtest_setup",
+        "EncodedFile.mode",
+        "EncodedFile.name",
+        "CaptureManager.pytest_internalerror"
+      ],
+      "source": "102:     The problem is that we are going to ``dup2`` over the stdio file\n103:     descriptors when doing ``FDCapture`` and this will ``CloseHandle`` the\n104:     handles used by Python to write to the console. Though there is still some\n105:     weirdness and the console handle seems to only be closed randomly and not\n106:     on the first call to ``CloseHandle``, or maybe it gets reopened with the\n107:     same handle value when we suspend capturing.\n108: \n361:         try:\n362:             os.fstat(targetfd)\n363:         except OSError:\n364:             # FD capturing is conceptually simple -- create a temporary file,\n365:             # redirect the FD to it, redirect back when done. But when the\n366:             # target FD is invalid it throws a wrench into this loveley scheme.\n367:             #"
+    },
+    {
+      "path": "src/_pytest/assertion/rewrite.py",
+      "symbols": [
+        "AssertionRewritingHook.set_session",
+        "AssertionRewriter.visit_Name",
+        "AssertionRewritingHook.create_module",
+        "AssertionRewritingHook.find_spec"
+      ],
+      "source": "1075: \n1076: \n1077: def try_makedirs(cache_dir: Path) -> bool:\n1078:     \"\"\"Attempt to create the given directory and sub-directories exist.\n1079: \n1080:     Returns True if successful or if it already exists.\n1081:     \"\"\"\n1101:     if sys.version_info >= (3, 8) and sys.pycache_prefix:\n1102:         # given:\n1103:         #   prefix = '/tmp/pycs'\n1104:         #   path = '/home/user/proj/test_app.py'\n1105:         # we want:\n1106:         #   '/tmp/pycs/home/user/proj'\n1107:         return Path(sys.pycache_prefix) / Path(*file_path.parts[1:-1])"
+    },
+    {
+      "path": "src/_pytest/terminal.py",
+      "symbols": [
+        "TerminalReporter._get_progress_information_message",
+        "TerminalReporter._set_main_color",
+        "TerminalReporter.pytest_collection",
+        "TerminalReporter.pytest_collection_finish"
+      ],
+      "source": "854:                     yellow=True,\n855:                 )\n856: \n857:     def _locationline(self, nodeid, fspath, lineno, domain):\n858:         def mkrel(nodeid):\n859:             line = self.config.cwd_relative_nodeid(nodeid)\n860:             if domain and line.endswith(domain):\n1286: def _get_line_with_reprcrash_message(\n1287:     config: Config, rep: BaseReport, termwidth: int\n1288: ) -> str:\n1289:     \"\"\"Get summary line for a report, trying to add reprcrash message.\"\"\"\n1290:     verbose_word = rep._get_verbose_word(config)\n1291:     pos = _get_pos(config, rep)\n1292: "
+    },
+    {
+      "path": "src/_pytest/runner.py",
+      "symbols": [
+        "pytest_runtest_setup",
+        "SetupState",
+        "SetupState.__init__",
+        "SetupState.addfinalizer"
+      ],
+      "source": "331:             The phase in which the function is called.\n332:         :param reraise:\n333:             Exception or exceptions that shall propagate if raised by the\n334:             function, instead of being wrapped in the CallInfo.\n335:         \"\"\"\n336:         excinfo = None\n337:         start = timing.time()\n483:         \"\"\"Setup objects along the collector chain to the item.\"\"\"\n484:         needed_collectors = item.listchain()\n485: \n486:         # If a collector fails its setup, fail its entire subtree of items.\n487:         # The setup is not retried for each item - the same exception is used.\n488:         for col, (finalizers, exc) in self.stack.items():\n489:             assert col in needed_collectors, \"previous item was not torn down properly\""
+    },
+    {
+      "path": "src/_pytest/python.py",
+      "symbols": [
+        "Metafunc._validate_if_using_arg_names",
+        "pytest_collect_file",
+        "Class._inject_setup_class_fixture",
+        "Class._inject_setup_class_fixture.xunit_setup_class_fixture"
+      ],
+      "source": "954:     \"\"\"Objects passed to the :func:`pytest_generate_tests <_pytest.hookspec.pytest_generate_tests>` hook.\n955: \n956:     They help to inspect a test function and to generate tests according to\n957:     test configuration or values specified in the class or module where a\n958:     test function is defined.\n959:     \"\"\"\n960: \n1056:             If specified it denotes the scope of the parameters.\n1057:             The scope is used for grouping tests by parameter instances.\n1058:             It will also override any fixture-function defined scope, allowing\n1059:             to set a dynamic scope using test context or configuration.\n1060:         \"\"\"\n1061:         from _pytest.fixtures import scope2index\n1062: "
+    }
+  ],
+  "cards": [
+    {
+      "path": "src/_pytest/hookspec.py",
+      "symbols": [
+        "pytest_collect_file",
+        "pytest_fixture_setup",
+        "pytest_runtest_setup",
+        "pytest_addhooks"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/main.py",
+      "line": "546:     \"\"\"Serialize the given report object into a data structure suitable for"
+    },
+    {
+      "path": "src/_pytest/cacheprovider.py",
+      "symbols": [
+        "Cache.set",
+        "LFPlugin.pytest_collection_modifyitems",
+        "LFPlugin.pytest_collectreport",
+        "LFPlugin.pytest_report_collectionfinish"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "180:                 path.parent.mkdir(exist_ok=True, parents=True)"
+    },
+    {
+      "path": "src/_pytest/logging.py",
+      "symbols": [
+        "LoggingPlugin.pytest_runtest_setup",
+        "LoggingPlugin.set_log_path",
+        "_FileHandler.handleError",
+        "LogCaptureFixture.set_level"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/main.py",
+      "line": "615:             fpath.parent.mkdir(exist_ok=True, parents=True)"
+    },
+    {
+      "path": "src/_pytest/config/findpaths.py",
+      "symbols": [
+        "CFG_PYTEST_SECTION",
+        "determine_setup",
+        "get_dirs_from_args.get_dir_from_path",
+        "get_dirs_from_args.get_file_part_from_node_id"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "153:     # These look like paths but may not exist"
+    },
+    {
+      "path": "src/_pytest/_code/code.py",
+      "symbols": [
+        "Code.name",
+        "Code.path",
+        "ReprFileLocation",
+        "ReprFileLocation.toterminal"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "858:         \"\"\"Truncate the given recursive traceback trying to find the starting"
+    },
+    {
+      "path": "src/_pytest/junitxml.py",
+      "symbols": [
+        "LogXML.pytest_collectreport",
+        "LogXML.pytest_internalerror",
+        "LogXML.pytest_runtest_logreport",
+        "LogXML.pytest_sessionfinish"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "389:         help=\"create junit-xml style report file at given path.\","
+    },
+    {
+      "path": "src/_pytest/fixtures.py",
+      "symbols": [
+        "pytest_fixture_setup",
+        "FixtureLookupError",
+        "FixtureLookupError.__init__",
+        "FixtureLookupError.formatrepr"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/tmpdir.py",
+      "line": "182:     # time we can rely on a proper FixtureDef to exist for fixture setup."
+    },
+    {
+      "path": "src/_pytest/python_api.py",
+      "symbols": [
+        "ApproxScalar.tolerance.set_default",
+        "_non_numeric_type_error",
+        "ApproxBase",
+        "ApproxBase.__eq__"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/compat.py",
+      "line": "606:         string that may contain `special characters`__, the pattern can"
+    },
+    {
+      "path": "src/_pytest/helpconfig.py",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_cmdline_parse",
+        "pytest_report_header"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "163:         \"[pytest] ini-options in the first pytest.ini|tox.ini|setup.cfg file found:\""
+    },
+    {
+      "path": "src/_pytest/outcomes.py",
+      "symbols": [
+        "TEST_OUTCOME",
+        "Exit",
+        "Exit.__init__",
+        "Failed"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "210:         # import but without a __init__.py file."
+    },
+    {
+      "path": "src/_pytest/nodes.py",
+      "symbols": [
+        "Collector.CollectError",
+        "File",
+        "Node._repr_failure_py",
+        "Node.setup"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "488:     session: \"Session\", fspath: py.path.local"
+    },
+    {
+      "path": "src/_pytest/doctest.py",
+      "symbols": [
+        "DoctestModule.collect.MockAwareDocTestFinder._find",
+        "DoctestModule.collect.MockAwareDocTestFinder._find_lineno",
+        "_is_setup_py",
+        "pytest_collect_file"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "733:     \"\"\"Fixture that returns a :py:class:`dict` that will be injected into the"
+    },
+    {
+      "path": "src/_pytest/assertion/__init__.py",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_assertrepr_compare",
+        "pytest_collection",
+        "pytest_runtest_protocol"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/main.py",
+      "line": "90:     \"\"\"Try to install the rewrite hook, raise SystemError if it fails.\"\"\""
+    },
+    {
+      "path": "src/_pytest/pastebin.py",
+      "symbols": [
+        "create_new_paste",
+        "pytest_addoption",
+        "pytest_configure",
+        "pytest_terminal_summary"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "40:             config._store[pastebinfile_key] = tempfile.TemporaryFile(\"w+b\")"
+    },
+    {
+      "path": "src/_pytest/reports.py",
+      "symbols": [
+        "CollectErrorRepr",
+        "CollectErrorRepr.__init__",
+        "CollectErrorRepr.toterminal",
+        "TestReport"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pytester.py",
+      "line": "503:         if isinstance(d[name], (py.path.local, Path)):"
+    },
+    {
+      "path": "src/_pytest/compat.py",
+      "symbols": [
+        "NotSetType",
+        "_PytestWrapper",
+        "get_default_arg_names",
+        "NOTSET"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/tmpdir.py",
+      "line": "251:     creating fixtures, because we wrap the function object ourselves with a"
+    },
+    {
+      "path": "src/_pytest/mark/structures.py",
+      "symbols": [
+        "MarkDecorator.name",
+        "ParameterSet",
+        "ParameterSet._for_parametrize",
+        "ParameterSet._parse_parametrize_args"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "523:                         f\"{name!r} not found in `markers` configuration option\","
+    },
+    {
+      "path": "src/_pytest/monkeypatch.py",
+      "symbols": [
+        "RE_IMPORT_ERROR_NAME",
+        "K",
+        "MonkeyPatch",
+        "MonkeyPatch.__init__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/tmpdir.py",
+      "line": "336:         \"\"\"Change the current working directory to the specified path."
+    },
+    {
+      "path": "src/_pytest/config/argparsing.py",
+      "symbols": [
+        "Argument._set_opt_strings",
+        "Argument.names",
+        "ArgumentError",
+        "ArgumentError.__init__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pytester.py",
+      "line": "383:         \"\"\"Transform argparse error message into UsageError.\"\"\""
+    },
+    {
+      "path": "src/_pytest/debugging.py",
+      "symbols": [
+        "pytestPDB._get_pdb_wrapper_class.PytestPdbWrapper.setup",
+        "pytestPDB.set_trace",
+        "PdbInvoke.pytest_exception_interact",
+        "PdbInvoke.pytest_internalerror"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "220:                     # pdb.setup() returns True if the command wants to exit"
+    },
+    {
+      "path": "src/_pytest/_io/terminalwriter.py",
+      "symbols": [
+        "TerminalWriter",
+        "TerminalWriter.__init__",
+        "TerminalWriter._highlight",
+        "TerminalWriter._write_source"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/compat.py",
+      "line": "19:     # The Windows get_terminal_size may be bogus, let's sanify a bit."
+    },
+    {
+      "path": "src/_pytest/recwarn.py",
+      "symbols": [
+        "T",
+        "WarningsChecker",
+        "WarningsChecker.__exit__",
+        "WarningsChecker.__init__"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/compat.py",
+      "line": "222:             raise RuntimeError(\"Cannot exit %r without entering first\" % self)"
+    },
+    {
+      "path": "src/_pytest/mark/__init__.py",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_collection_modifyitems",
+        "pytest_configure"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "143:     Will match on the name of colitem, including the names of its parents."
+    },
+    {
+      "path": "src/_pytest/skipping.py",
+      "symbols": [
+        "pytest_runtest_setup",
+        "pytest_addoption",
+        "pytest_configure",
+        "pytest_report_teststatus"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "80:         \"raises, and if the test fails in other ways, it will be reported as \""
+    },
+    {
+      "path": "src/_pytest/faulthandler.py",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_configure",
+        "pytest_enter_pdb",
+        "pytest_exception_interact"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "58:         # https://docs.python.org/3/library/faulthandler.html#issue-with-file-descriptors"
+    },
+    {
+      "path": "src/_pytest/unittest.py",
+      "symbols": [
+        "TestCaseFunction.addError",
+        "TestCaseFunction.setup",
+        "UnitTestCase._inject_setup_teardown_fixtures",
+        "TestCaseFunction"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "81:         for name in loader.getTestCaseNames(self.obj):"
+    },
+    {
+      "path": "src/_pytest/_argcomplete.py",
+      "symbols": [
+        "FastFilesCompleter",
+        "FastFilesCompleter.__call__",
+        "FastFilesCompleter.__init__"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/config/argparsing.py",
+      "line": "57:   will echo 0 if the magic line has been found, 1 if not."
+    },
+    {
+      "path": "src/_pytest/stepwise.py",
+      "symbols": [
+        "StepwisePlugin.pytest_collection_modifyitems",
+        "StepwisePlugin.pytest_report_collectionfinish",
+        "StepwisePlugin.pytest_runtest_logreport",
+        "StepwisePlugin.pytest_sessionfinish"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/main.py",
+      "line": "49:         session.config.cache.set(STEPWISE_CACHE_DIR, [])"
+    },
+    {
+      "path": "doc/en/conf.py",
+      "symbols": [
+        "add_module_names",
+        "html_domain_indices",
+        "html_theme_path",
+        "latex_domain_indices"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "165: # docs.  This file should be a Windows icon file (.ico) being 16x16 or 32x32"
+    },
+    {
+      "path": "scripts/release-on-comment.py",
+      "symbols": [
+        "find_next_version",
+        "ERROR_COMMENT",
+        "get_comment_data",
+        "validate_and_get_issue_comment_payload"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "24: After that, it will create a release using the `release` tox environment, and push a new PR."
+    },
+    {
+      "path": "scripts/towncrier-draft-to-file.py",
+      "symbols": [
+        "main"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "8:     Fixes the issue (#7251) where windows users are unable to natively run tox -e docs to build pytest docs."
+    },
+    {
+      "path": "src/pytest/__init__.py",
+      "symbols": [
+        "set_trace",
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/tmpdir.py",
+      "line": "53: from _pytest.tmpdir import TempPathFactory"
+    },
+    {
+      "path": "src/_pytest/deprecated.py",
+      "symbols": [
+        "PYTEST_COLLECT_MODULE",
+        "ARGUMENT_PERCENT_DEFAULT",
+        "ARGUMENT_TYPE_STR",
+        "ARGUMENT_TYPE_STR_CHOICE"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/tmpdir.py",
+      "line": "28:     \"function._request._fillfixtures() instead if you cannot avoid reaching into internals.\","
+    },
+    {
+      "path": "doc/en/example/multipython.py",
+      "symbols": [
+        "Python",
+        "Python.__init__",
+        "Python.dumps",
+        "Python.load_and_is_true"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "16:     picklefile = tmpdir.join(\"data.pickle\")"
+    },
+    {
+      "path": "src/_pytest/warning_types.py",
+      "symbols": [
+        "PytestAssertRewriteWarning",
+        "PytestCacheWarning",
+        "PytestCollectionWarning",
+        "PytestConfigWarning"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pathlib.py",
+      "line": "33:     \"\"\"Warning emitted for configuration issues.\"\"\""
+    },
+    {
+      "path": "src/_pytest/freeze_support.py",
+      "symbols": [
+        "_iter_all_modules",
+        "freeze_includes"
+      ],
+      "distance": 2,
+      "via": "src/pytest/__init__.py",
+      "line": "24:     \"\"\"Iterate over the names of all modules that can be found in the given"
+    },
+    {
+      "path": "src/_pytest/store.py",
+      "symbols": [
+        "Store.__contains__",
+        "D",
+        "Store",
+        "Store.__delitem__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "80:     retrieves its data using these keys."
+    },
+    {
+      "path": "src/_pytest/_code/source.py",
+      "symbols": [
+        "Source",
+        "Source.__eq__",
+        "Source.__getitem__",
+        "Source.__getitem__"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/_code/code.py",
+      "line": "91:         \"\"\"Return Source statement which contains the given linenumber"
+    },
+    {
+      "path": "src/_pytest/_io/wcwidth.py",
+      "symbols": [
+        "wcswidth",
+        "wcwidth"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/terminal.py",
+      "line": "47:     Returns -1 if the string contains non-printable characters."
+    },
+    {
+      "path": "src/_pytest/config/exceptions.py",
+      "symbols": [
+        "UsageError",
+        "PrintHelp"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "6:     \"\"\"Error in pytest usage or invocation.\"\"\""
+    },
+    {
+      "path": "src/_pytest/_io/saferepr.py",
+      "symbols": [
+        "AlwaysDispatchingPrettyPrinter",
+        "AlwaysDispatchingPrettyPrinter._format",
+        "SafeRepr",
+        "SafeRepr.__init__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/assertion/rewrite.py",
+      "line": "86:     standard 2.6 lib."
+    },
+    {
+      "path": "src/_pytest/pytester_assertions.py",
+      "symbols": [
+        "assert_outcomes",
+        "assertoutcome"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pytester.py",
+      "line": "2: # This plugin contains assertions used by pytester. pytester cannot"
+    },
+    {
+      "path": "scripts/publish-gh-release-notes.py",
+      "symbols": [
+        "convert_rst_to_md",
+        "main",
+        "parse_changelog",
+        "publish_github_release"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "48:             # found the version we want: start to consume lines until we find the next version title"
+    },
+    {
+      "path": "scripts/release.py",
+      "symbols": [
+        "announce",
+        "changelog",
+        "check_links",
+        "fix_formatting"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "35:     target = Path(__file__).parent.joinpath(f\"../doc/en/announce/release-{version}.rst\")"
+    },
+    {
+      "path": "extra/get_issues.py",
+      "symbols": [
+        "_get_kind",
+        "get_issues",
+        "issues_url",
+        "main"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "71:     print(\"\\n\\nFound %s open issues\" % len(issues))"
+    },
+    {
+      "path": "src/_pytest/assertion/truncate.py",
+      "symbols": [
+        "DEFAULT_MAX_CHARS",
+        "DEFAULT_MAX_LINES",
+        "USAGE_MSG",
+        "_running_on_ci"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/nodes.py",
+      "line": "86:     # Find point at which input length exceeds total allowed length"
+    },
+    {
+      "path": "scripts/update-plugin-list.py",
+      "symbols": [
+        "FILE_HEAD",
+        "DEVELOPMENT_STATUS_CLASSIFIERS",
+        "iter_plugins",
+        "main"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "77:     plugin_list = pathlib.Path(\"doc\", \"en\", \"plugin_list.rst\")"
+    },
+    {
+      "path": "scripts/prepare-release-pr.py",
+      "symbols": [
+        "find_next_version",
+        "InvalidFeatureRelease",
+        "PR_BODY",
+        "SLUG"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "10: After that, it will create a release using the `release` tox environment, and push a new PR."
+    },
+    {
+      "path": "src/_pytest/assertion/util.py",
+      "symbols": [
+        "_compare_eq_set",
+        "_assertion_pass",
+        "_compare_eq_any",
+        "_compare_eq_cls"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/assertion/rewrite.py",
+      "line": "50:     literal '\\n' characters."
+    },
+    {
+      "path": "doc/en/example/assertion/failure_demo.py",
+      "symbols": [
+        "TestMoreErrors.test_complex_error",
+        "TestMoreErrors.test_complex_error.f",
+        "TestMoreErrors.test_complex_error.g",
+        "TestMoreErrors.test_z1_unpack_error"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "190: # thanks to Matthew Scott for this test"
+    },
+    {
+      "path": "src/_pytest/mark/expression.py",
+      "symbols": [
+        "ParseError",
+        "ParseError.__init__",
+        "ParseError.__str__",
+        "Expression"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/mark/__init__.py",
+      "line": "131: # but illegal as Python identifiers. To fix this, this prefix"
+    },
+    {
+      "path": "extra/setup-py.test/setup.py",
+      "symbols": [],
+      "distance": null,
+      "via": null,
+      "line": "6:         raise ValueError(\"please use 'pytest' pypi package instead of 'py.test'\")"
+    },
+    {
+      "path": "src/_pytest/warnings.py",
+      "symbols": [
+        "pytest_collection",
+        "pytest_configure",
+        "pytest_load_initial_conftests",
+        "pytest_runtest_protocol"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/main.py",
+      "line": "12: from _pytest.main import Session"
+    },
+    {
+      "path": "src/pytest/collect.py",
+      "symbols": [
+        "COLLECT_FAKEMODULE_ATTRIBUTES",
+        "FakeCollectModule",
+        "FakeCollectModule.__dir__",
+        "FakeCollectModule.__getattr__"
+      ],
+      "distance": 2,
+      "via": "src/_pytest/deprecated.py",
+      "line": "15:     \"Session\","
+    },
+    {
+      "path": "src/_pytest/__init__.py",
+      "symbols": [
+        "__all__"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "1: __all__ = [\"__version__\"]"
+    },
+    {
+      "path": "src/_pytest/nose.py",
+      "symbols": [
+        "pytest_runtest_setup",
+        "pytest_runtest_setup.teardown_nose",
+        "call_optional"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "10: def pytest_runtest_setup(item: Item) -> None:"
+    },
+    {
+      "path": "setup.py",
+      "symbols": [],
+      "distance": null,
+      "via": null,
+      "line": "1: from setuptools import setup"
+    },
+    {
+      "path": "src/_pytest/timing.py",
+      "symbols": [
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pytester.py",
+      "line": "4: pytest runtime information (issue #185)."
+    },
+    {
+      "path": "src/_pytest/setuponly.py",
+      "symbols": [
+        "pytest_fixture_setup",
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_fixture_post_finalizer"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "31: def pytest_fixture_setup("
+    },
+    {
+      "path": "src/_pytest/setupplan.py",
+      "symbols": [
+        "pytest_fixture_setup",
+        "pytest_addoption",
+        "pytest_cmdline_main"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "24: def pytest_fixture_setup("
+    },
+    {
+      "path": "src/_pytest/_code/__init__.py",
+      "symbols": [
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/pytester.py",
+      "line": "1: \"\"\"Python inspection/code generation API.\"\"\""
+    },
+    {
+      "path": "src/_pytest/_io/__init__.py",
+      "symbols": [
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "src/_pytest/config/__init__.py",
+      "line": "1: from .terminalwriter import get_terminal_width"
+    },
+    {
+      "path": "src/_pytest/unraisableexception.py",
+      "symbols": [
+        "pytest_runtest_setup",
+        "pytest_runtest_call",
+        "pytest_runtest_teardown",
+        "catch_unraisable_exception"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "14: # Copied from cpython/Lib/test/support/__init__.py, with modifications."
+    },
+    {
+      "path": "src/_pytest/threadexception.py",
+      "symbols": [
+        "pytest_runtest_setup",
+        "pytest_runtest_call",
+        "pytest_runtest_teardown",
+        "catch_threading_exception"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "14: # Copied from cpython/Lib/test/support/threading_helper.py, with modifications."
+    }
+  ],
+  "distances": {
+    "src/_pytest/tmpdir.py": 0,
+    "src/_pytest/pathlib.py": 0,
+    "src/_pytest/pytester.py": 0,
+    "src/_pytest/main.py": 0,
+    "src/_pytest/config/__init__.py": 0,
+    "src/_pytest/capture.py": 0,
+    "src/_pytest/assertion/rewrite.py": 0,
+    "src/_pytest/terminal.py": 0,
+    "src/_pytest/runner.py": 0,
+    "src/_pytest/python.py": 0,
+    "src/_pytest/compat.py": 1,
+    "src/_pytest/deprecated.py": 1,
+    "src/_pytest/fixtures.py": 1,
+    "src/_pytest/monkeypatch.py": 1,
+    "src/pytest/__init__.py": 1,
+    "src/_pytest/_code/code.py": 1,
+    "src/_pytest/cacheprovider.py": 1,
+    "src/_pytest/config/findpaths.py": 1,
+    "src/_pytest/doctest.py": 1,
+    "src/_pytest/nodes.py": 1,
+    "src/_pytest/outcomes.py": 1,
+    "src/_pytest/warning_types.py": 1,
+    "src/_pytest/_code/__init__.py": 1,
+    "src/_pytest/config/argparsing.py": 1,
+    "src/_pytest/pytester_assertions.py": 1,
+    "src/_pytest/reports.py": 1,
+    "src/_pytest/timing.py": 1,
+    "src/_pytest/assertion/__init__.py": 1,
+    "src/_pytest/hookspec.py": 1,
+    "src/_pytest/logging.py": 1,
+    "src/_pytest/stepwise.py": 1,
+    "src/_pytest/warnings.py": 1,
+    "src/_pytest/_io/__init__.py": 1,
+    "src/_pytest/config/exceptions.py": 1,
+    "src/_pytest/debugging.py": 1,
+    "src/_pytest/faulthandler.py": 1,
+    "src/_pytest/helpconfig.py": 1,
+    "src/_pytest/junitxml.py": 1,
+    "src/_pytest/mark/__init__.py": 1,
+    "src/_pytest/mark/structures.py": 1,
+    "src/_pytest/nose.py": 1,
+    "src/_pytest/pastebin.py": 1,
+    "src/_pytest/setuponly.py": 1,
+    "src/_pytest/setupplan.py": 1,
+    "src/_pytest/skipping.py": 1,
+    "src/_pytest/store.py": 1,
+    "src/_pytest/unittest.py": 1,
+    "src/_pytest/_io/saferepr.py": 1,
+    "src/_pytest/assertion/util.py": 1,
+    "src/_pytest/_io/wcwidth.py": 1,
+    "src/_pytest/_io/terminalwriter.py": 2,
+    "src/_pytest/python_api.py": 2,
+    "src/_pytest/recwarn.py": 2,
+    "src/pytest/collect.py": 2,
+    "src/_pytest/freeze_support.py": 2,
+    "src/_pytest/_code/source.py": 2,
+    "src/_pytest/assertion/truncate.py": 2,
+    "src/_pytest/_argcomplete.py": 2,
+    "src/_pytest/mark/expression.py": 2
+  },
+  "parent": {
+    "src/_pytest/compat.py": "src/_pytest/tmpdir.py",
+    "src/_pytest/deprecated.py": "src/_pytest/tmpdir.py",
+    "src/_pytest/fixtures.py": "src/_pytest/tmpdir.py",
+    "src/_pytest/monkeypatch.py": "src/_pytest/tmpdir.py",
+    "src/pytest/__init__.py": "src/_pytest/tmpdir.py",
+    "src/_pytest/_code/code.py": "src/_pytest/pathlib.py",
+    "src/_pytest/cacheprovider.py": "src/_pytest/pathlib.py",
+    "src/_pytest/config/findpaths.py": "src/_pytest/pathlib.py",
+    "src/_pytest/doctest.py": "src/_pytest/pathlib.py",
+    "src/_pytest/nodes.py": "src/_pytest/pathlib.py",
+    "src/_pytest/outcomes.py": "src/_pytest/pathlib.py",
+    "src/_pytest/warning_types.py": "src/_pytest/pathlib.py",
+    "src/_pytest/_code/__init__.py": "src/_pytest/pytester.py",
+    "src/_pytest/config/argparsing.py": "src/_pytest/pytester.py",
+    "src/_pytest/pytester_assertions.py": "src/_pytest/pytester.py",
+    "src/_pytest/reports.py": "src/_pytest/pytester.py",
+    "src/_pytest/timing.py": "src/_pytest/pytester.py",
+    "src/_pytest/assertion/__init__.py": "src/_pytest/main.py",
+    "src/_pytest/hookspec.py": "src/_pytest/main.py",
+    "src/_pytest/logging.py": "src/_pytest/main.py",
+    "src/_pytest/stepwise.py": "src/_pytest/main.py",
+    "src/_pytest/warnings.py": "src/_pytest/main.py",
+    "src/_pytest/_io/__init__.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/config/exceptions.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/debugging.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/faulthandler.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/helpconfig.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/junitxml.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/mark/__init__.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/mark/structures.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/nose.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/pastebin.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/setuponly.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/setupplan.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/skipping.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/store.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/unittest.py": "src/_pytest/config/__init__.py",
+    "src/_pytest/_io/saferepr.py": "src/_pytest/assertion/rewrite.py",
+    "src/_pytest/assertion/util.py": "src/_pytest/assertion/rewrite.py",
+    "src/_pytest/_io/wcwidth.py": "src/_pytest/terminal.py",
+    "src/_pytest/_io/terminalwriter.py": "src/_pytest/compat.py",
+    "src/_pytest/python_api.py": "src/_pytest/compat.py",
+    "src/_pytest/recwarn.py": "src/_pytest/compat.py",
+    "src/pytest/collect.py": "src/_pytest/deprecated.py",
+    "src/_pytest/freeze_support.py": "src/pytest/__init__.py",
+    "src/_pytest/_code/source.py": "src/_pytest/_code/code.py",
+    "src/_pytest/assertion/truncate.py": "src/_pytest/nodes.py",
+    "src/_pytest/_argcomplete.py": "src/_pytest/config/argparsing.py",
+    "src/_pytest/mark/expression.py": "src/_pytest/mark/__init__.py"
+  },
+  "function_keys_top400": [
+    [
+      "src/_pytest/tmpdir.py",
+      "tmp_path"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempPathFactory.mktemp"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempPathFactory.getbasetemp"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "tmpdir"
+    ],
+    [
+      "src/_pytest/cacheprovider.py",
+      "Cache.makedir"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempPathFactory.from_config"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.spawn_pytest"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempdirFactory.mktemp"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager._getconftestmodules"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempPathFactory.__init__"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "tmp_path_factory"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "try_makedirs"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_collect_file"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "get_cache_dir"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "import_path"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "LoggingPlugin.set_log_path"
+    ],
+    [
+      "src/_pytest/main.py",
+      "resolve_collection_argument"
+    ],
+    [
+      "src/_pytest/cacheprovider.py",
+      "Cache.set"
+    ],
+    [
+      "src/_pytest/main.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "get_user"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.tmpdir"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "_mk_tmp"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.mkpydir"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.copy_example"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "ensure_extended_length_path"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "get_dirs_from_args"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.makepyfile"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "resolve_package_path"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.makefile"
+    ],
+    [
+      "src/_pytest/outcomes.py",
+      "importorskip"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "_py36_windowsconsoleio_workaround"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "pytest_configure"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.getnode"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.run"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.spawn"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.mkdir"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "pytester"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "create_cleanup_lock"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.__init__"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempPathFactory._ensure_relative_to_basetemp"
+    ],
+    [
+      "src/_pytest/cacheprovider.py",
+      "Cache.get"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.getpathnode"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "make_numbered_dir"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.maketxtfile"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "ensure_deletable"
+    ],
+    [
+      "src/_pytest/pastebin.py",
+      "create_new_paste"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.runpytest_subprocess"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.getini"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_pycollect_makemodule"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.makefile"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "_iter_rewritable_modules"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.__init__"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "load_config_dict_from_file"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "tmpdir_factory"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.inline_runsource"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "FDCaptureBinary.__init__"
+    ],
+    [
+      "scripts/towncrier-draft-to-file.py",
+      "main"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager._set_initial_conftests"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "on_rm_rf_error"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "determine_setup"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "FormattedExcinfo._truncate_recursive_traceback"
+    ],
+    [
+      "src/_pytest/main.py",
+      "search_pypath"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "fnmatch_ex"
+    ],
+    [
+      "scripts/publish-gh-release-notes.py",
+      "parse_changelog"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.invocation_dir"
+    ],
+    [
+      "scripts/release-on-comment.py",
+      "trigger_release"
+    ],
+    [
+      "src/_pytest/mark/structures.py",
+      "MarkGenerator.__getattr__"
+    ],
+    [
+      "src/_pytest/python_api.py",
+      "raises"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "get_dirs_from_args.safe_exists"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.find_spec"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "bestrelpath"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Metafunc._validate_if_using_arg_names"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session.collect"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.parseconfig"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.mkdir"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Module._importtestmodule"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "testdir"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "mangle_test_address"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester._makefile"
+    ],
+    [
+      "src/_pytest/python.py",
+      "pytest_collect_file"
+    ],
+    [
+      "src/_pytest/main.py",
+      "validate_basetemp"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Package.__init__"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Metafunc.parametrize"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_warning_captured"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempdirFactory.getbasetemp"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook._should_rewrite"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.chdir"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_report_header"
+    ],
+    [
+      "src/_pytest/helpconfig.py",
+      "showhelp"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.getoption"
+    ],
+    [
+      "scripts/release.py",
+      "announce"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FuncFixtureInfo.prune_dependency_tree"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.runpytest"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "_parse_ini_config"
+    ],
+    [
+      "src/_pytest/helpconfig.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "register_assert_rewrite"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session.perform_collect"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.rootdir"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_report_collectionfinish"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "bin_xml_escape"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.delattr"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.inifile"
+    ],
+    [
+      "src/_pytest/main.py",
+      "_in_venv"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_cmdline_preparse"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_collection"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "locate_config"
+    ],
+    [
+      "doc/en/example/multipython.py",
+      "python1"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.exec_module"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._consider_importhook"
+    ],
+    [
+      "scripts/update-plugin-list.py",
+      "main"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Package.collect"
+    ],
+    [
+      "src/_pytest/mark/structures.py",
+      "ParameterSet.extract_from"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Node.warn"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "DoctestModule.collect"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._warn_about_missing_assertion"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureRequest.fspath"
+    ],
+    [
+      "doc/en/conf.py",
+      "setup"
+    ],
+    [
+      "doc/en/example/multipython.py",
+      "Python.__init__"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "directory_arg"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_ignore_collect"
+    ],
+    [
+      "src/_pytest/config/argparsing.py",
+      "OptionGroup.addoption"
+    ],
+    [
+      "src/_pytest/python_api.py",
+      "ApproxScalar.tolerance"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester._ensure_basetemp"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "TerminalReporter.pytest_sessionstart"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "_py36_windowsconsoleio_workaround._reopen_stdio"
+    ],
+    [
+      "src/_pytest/mark/__init__.py",
+      "KeywordMatcher.from_item"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "maybe_delete_a_numbered_dir"
+    ],
+    [
+      "src/_pytest/compat.py",
+      "safe_getattr"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager._importconftest"
+    ],
+    [
+      "src/_pytest/tmpdir.py",
+      "TempdirFactory.__init__"
+    ],
+    [
+      "src/_pytest/helpconfig.py",
+      "pytest_cmdline_parse"
+    ],
+    [
+      "scripts/release.py",
+      "pre_release"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "HookRecorder.matchreport"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.setattr"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager.__init__"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.path"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LsofFdLeakChecker.pytest_runtest_protocol"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "LoggingPlugin.__init__"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher.re_match_lines"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "_get_plugin_specs_as_list"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureRequest._factorytraceback"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "pytest_runtest_protocol.callbinrepr"
+    ],
+    [
+      "src/_pytest/config/argparsing.py",
+      "Parser.addoption"
+    ],
+    [
+      "src/_pytest/helpconfig.py",
+      "pytest_report_header"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "PercentStyleMultiline._get_auto_indent"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook._early_rewrite_bailout"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "ensure_reset_dir"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "pytest_collect_file"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Class.collect"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "_check_initialpaths_for_relpath"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Node.__init__"
+    ],
+    [
+      "src/_pytest/main.py",
+      "validate_basetemp.is_ancestor"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "ReprFileLocation.toterminal"
+    ],
+    [
+      "scripts/release-on-comment.py",
+      "find_next_version"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "RunResult.parse_summary_nouns"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "_NodeReporter.record_testreport"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.inline_run"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "EncodedFile.name"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "_force_symlink"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.getmodulecol"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "_read_pyc"
+    ],
+    [
+      "src/_pytest/_io/wcwidth.py",
+      "wcwidth"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "extract_suffixes"
+    ],
+    [
+      "src/_pytest/mark/__init__.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/outcomes.py",
+      "fail"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "add_funcarg_pseudo_fixture_def"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session._recurse"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureRequest.getfixturevalue"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.parseconfigure"
+    ],
+    [
+      "src/_pytest/_io/wcwidth.py",
+      "wcswidth"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "MockAwareDocTestFinder._find_lineno"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "_plugin_nameversions"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Function.__init__"
+    ],
+    [
+      "src/_pytest/main.py",
+      "wrap_session"
+    ],
+    [
+      "doc/en/example/multipython.py",
+      "Python.load_and_is_true"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher.get_lines_after"
+    ],
+    [
+      "src/_pytest/freeze_support.py",
+      "_iter_all_modules"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "_readline_workaround"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "wrap_function_to_error_out_if_called_directly"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.mkpydir"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "fixture"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session._collectfile"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Package._collectfile"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyobjMixin.reportinfo"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.syspathinsert"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "LogXML.pytest_runtest_logreport"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "filter_traceback"
+    ],
+    [
+      "scripts/prepare-release-pr.py",
+      "prepare_release_pr"
+    ],
+    [
+      "src/_pytest/cacheprovider.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/debugging.py",
+      "PytestPdbWrapper.setup"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_report_to_serializable"
+    ],
+    [
+      "src/_pytest/python.py",
+      "pytest_addoption"
+    ],
+    [
+      "extra/get_issues.py",
+      "get_issues"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._initini"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.copy_example"
+    ],
+    [
+      "src/_pytest/config/argparsing.py",
+      "MyOptionParser.error"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "yield_fixture"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Metafunc.__init__"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "pytest_runtest_protocol"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "_write_pyc"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "_LiveLoggingStreamHandler.set_when"
+    ],
+    [
+      "src/_pytest/compat.py",
+      "get_real_func"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Metafunc._validate_ids"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher.fnmatch_lines"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Package._recurse"
+    ],
+    [
+      "extra/get_issues.py",
+      "report"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._getconftest_pathlist"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Module._inject_setup_module_fixture"
+    ],
+    [
+      "src/_pytest/recwarn.py",
+      "warns"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureDef.finish"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "_is_setup_py"
+    ],
+    [
+      "src/_pytest/compat.py",
+      "getfuncargnames"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "get_log_level_for_setting"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "_format_assertmsg"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher.re_match_lines_random"
+    ],
+    [
+      "src/_pytest/python.py",
+      "pytest_configure"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.genitems"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "console_main"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "doctest_namespace"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "FSCollector.__init__"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_warning_recorded"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureManager.pytest_generate_tests"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "_write_pyc"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "Code.path"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "record_testsuite_property"
+    ],
+    [
+      "src/_pytest/python.py",
+      "pytest_pycollect_makemodule"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyCollector.collect"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "TerminalReporter.__init__"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.getitem"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_sessionfinish"
+    ],
+    [
+      "src/_pytest/_io/saferepr.py",
+      "saferepr"
+    ],
+    [
+      "src/_pytest/_io/terminalwriter.py",
+      "TerminalWriter.write"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.test_tmproot"
+    ],
+    [
+      "src/_pytest/python.py",
+      "_get_first_non_fixture_func"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager.consider_pluginarg"
+    ],
+    [
+      "scripts/prepare-release-pr.py",
+      "find_next_version"
+    ],
+    [
+      "src/_pytest/faulthandler.py",
+      "get_stderr_fileno"
+    ],
+    [
+      "src/_pytest/python.py",
+      "pytest_pycollect_makeitem"
+    ],
+    [
+      "src/_pytest/_io/terminalwriter.py",
+      "TerminalWriter.__init__"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager._rget_with_confmod"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.chdir"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.delitem"
+    ],
+    [
+      "src/_pytest/pastebin.py",
+      "pytest_terminal_summary"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher_fixture"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "get_plugin_manager"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Class._inject_setup_class_fixture"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "_colorama_workaround"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewriter.variable"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "TerminalReporter._locationline"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.delenv"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_configure"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Item.__init__"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "TerminalReporter._set_main_color"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "caplog"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewriter.push_format_context"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Metafunc._resolve_arg_ids"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_cmdline_parse"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyCollector._matches_prefix_or_glob_option"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewriter.run"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineMatcher.fnmatch_lines_random"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Node._repr_failure_py"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "HookRecorder.assert_contains"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "_fill_fixtures_impl"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "LogXML.pytest_sessionfinish"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.makeconftest"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.makeini"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.makepyprojecttoml"
+    ],
+    [
+      "src/_pytest/reports.py",
+      "_report_to_json"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "visit"
+    ],
+    [
+      "src/_pytest/config/argparsing.py",
+      "Parser.getgroup"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.makepyfile"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Testdir.maketxtfile"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.get_data"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_report_teststatus"
+    ],
+    [
+      "src/_pytest/pastebin.py",
+      "pytest_configure"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester._finalize"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureRequest._compute_fixture_value"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook._warn_already_imported"
+    ],
+    [
+      "scripts/publish-gh-release-notes.py",
+      "main"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "_locationline.mkrel"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Module._inject_setup_function_fixture"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._getini"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.pytest_cmdline_parse"
+    ],
+    [
+      "src/_pytest/python_api.py",
+      "approx"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Class._inject_setup_method_fixture"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._get_override_ini_value"
+    ],
+    [
+      "src/_pytest/outcomes.py",
+      "skip"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "PercentStyleMultiline._update_message"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "get_public_names"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_assertion_pass"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.runpython_c"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureManager.getfixtureclosure"
+    ],
+    [
+      "src/_pytest/pastebin.py",
+      "pytest_unconfigure"
+    ],
+    [
+      "src/_pytest/main.py",
+      "pytest_runtestloop"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_runtest_setup"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "ExceptionInfo.match"
+    ],
+    [
+      "src/_pytest/reports.py",
+      "TestReport.__init__"
+    ],
+    [
+      "src/_pytest/recwarn.py",
+      "WarningsRecorder.__iter__"
+    ],
+    [
+      "src/_pytest/skipping.py",
+      "pytest_configure"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.getvalue"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._warn_or_fail_if_strict"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "TracebackEntry.set_repr_style"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "resolve"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "RunResult.parseoutcomes"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_fixture_setup"
+    ],
+    [
+      "src/_pytest/skipping.py",
+      "evaluate_condition"
+    ],
+    [
+      "scripts/release-on-comment.py",
+      "validate_and_get_issue_comment_payload"
+    ],
+    [
+      "src/_pytest/reports.py",
+      "TestReport.from_item_and_call"
+    ],
+    [
+      "src/_pytest/debugging.py",
+      "pytestPDB._get_pdb_wrapper_class"
+    ],
+    [
+      "src/_pytest/store.py",
+      "Store.__contains__"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_runtestloop"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session.__init__"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "RunResult.assert_outcomes"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.getvalueorskip"
+    ],
+    [
+      "doc/en/example/multipython.py",
+      "Python.dumps"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "EncodedFile.mode"
+    ],
+    [
+      "src/_pytest/_io/terminalwriter.py",
+      "get_terminal_width"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "find_prefixed"
+    ],
+    [
+      "src/_pytest/debugging.py",
+      "maybe_wrap_pytest_function_for_tracing"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "run.handle_timeout"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "LogCaptureFixture.record_tuples"
+    ],
+    [
+      "scripts/release-on-comment.py",
+      "get_comment_data"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "_NodeReporter._add_simple"
+    ],
+    [
+      "src/_pytest/mark/structures.py",
+      "ParameterSet._for_parametrize"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "TracebackEntry.__str__"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_enter_pdb"
+    ],
+    [
+      "src/_pytest/config/findpaths.py",
+      "get_common_ancestor"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "_warn_incompatibility_with_xunit2"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "filename_arg"
+    ],
+    [
+      "src/_pytest/main.py",
+      "_main"
+    ],
+    [
+      "src/_pytest/helpconfig.py",
+      "showversion"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "install_importhook"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_collection_modifyitems"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.mark_rewrite"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.issue_config_time_warning"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "PytestPluginManager._check_non_top_pytest_plugins"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.make_hook_recorder"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureFunctionMarker.__call__"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "_get_line_with_reprcrash_message"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureRequest.raiseerror"
+    ],
+    [
+      "src/_pytest/junitxml.py",
+      "_NodeReporter.append_error"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_leave_pdb"
+    ],
+    [
+      "src/_pytest/monkeypatch.py",
+      "MonkeyPatch.context"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Node.iter_markers_with_node"
+    ],
+    [
+      "src/_pytest/_io/terminalwriter.py",
+      "TerminalWriter.sep"
+    ],
+    [
+      "src/_pytest/main.py",
+      "Session.from_config"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config._checkversion"
+    ],
+    [
+      "src/_pytest/reports.py",
+      "getworkerinfoline"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureDef.execute"
+    ],
+    [
+      "src/_pytest/runner.py",
+      "pytest_runtest_setup"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "Frame.getargs"
+    ],
+    [
+      "src/_pytest/runner.py",
+      "pytest_sessionstart"
+    ],
+    [
+      "src/_pytest/unittest.py",
+      "UnitTestCase.collect"
+    ],
+    [
+      "src/_pytest/debugging.py",
+      "wrap_pytest_function_for_tracing"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewritingHook.set_session"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyobjMixin._getobj"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Item.reportinfo"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "Traceback.cut"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.runpython"
+    ],
+    [
+      "src/_pytest/assertion/rewrite.py",
+      "AssertionRewriter.visit_Assert"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "pytestconfig"
+    ],
+    [
+      "src/_pytest/_code/code.py",
+      "getfslineno"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "parse_num"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.rootpath"
+    ],
+    [
+      "src/_pytest/capture.py",
+      "CaptureManager.resume_global_capture"
+    ],
+    [
+      "src/_pytest/unittest.py",
+      "TestCaseFunction.setup"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "Node.listextrakeywords"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "pytest_collection"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_exception_interact"
+    ],
+    [
+      "src/_pytest/pathlib.py",
+      "commonpath"
+    ],
+    [
+      "src/_pytest/reports.py",
+      "pytest_report_to_serializable"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Package.setup"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "LineComp.assert_contains_lines"
+    ],
+    [
+      "src/_pytest/terminal.py",
+      "TerminalReporter.pytest_sessionfinish"
+    ],
+    [
+      "src/_pytest/debugging.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/pytester_assertions.py",
+      "assert_outcomes"
+    ],
+    [
+      "src/_pytest/assertion/__init__.py",
+      "pytest_sessionfinish"
+    ],
+    [
+      "src/_pytest/logging.py",
+      "LogCaptureFixture.get_records"
+    ],
+    [
+      "src/_pytest/stepwise.py",
+      "StepwisePlugin.pytest_runtest_logreport"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyCollector.classnamefilter"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyCollector.funcnamefilter"
+    ],
+    [
+      "src/_pytest/python.py",
+      "Function._prunetraceback"
+    ],
+    [
+      "src/_pytest/config/__init__.py",
+      "Config.inipath"
+    ],
+    [
+      "src/_pytest/python.py",
+      "_showfixtures_main"
+    ],
+    [
+      "src/_pytest/python.py",
+      "PyCollector.isnosetest"
+    ],
+    [
+      "src/_pytest/cacheprovider.py",
+      "cache"
+    ],
+    [
+      "src/_pytest/doctest.py",
+      "pytest_addoption"
+    ],
+    [
+      "src/_pytest/stepwise.py",
+      "pytest_sessionfinish"
+    ],
+    [
+      "src/_pytest/python.py",
+      "_show_fixtures_per_test"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "get_scope_node"
+    ],
+    [
+      "src/_pytest/nodes.py",
+      "get_fslocation_from_item"
+    ],
+    [
+      "src/_pytest/pytester.py",
+      "Pytester.popen"
+    ],
+    [
+      "src/_pytest/runner.py",
+      "CallInfo.from_call"
+    ],
+    [
+      "src/_pytest/fixtures.py",
+      "FixtureLookupError.formatrepr"
+    ],
+    [
+      "src/_pytest/hookspec.py",
+      "pytest_runtest_makereport"
+    ],
+    [
+      "src/_pytest/_code/source.py",
+      "Source.getstatement"
+    ],
+    [
+      "src/_pytest/config/argparsing.py",
+      "Argument._set_opt_strings"
+    ]
+  ],
+  "retrieval_routes": {
+    "tail": [
+      "src/_pytest/hookspec.py",
+      "src/_pytest/cacheprovider.py",
+      "src/_pytest/logging.py",
+      "src/_pytest/fixtures.py",
+      "src/_pytest/_code/code.py",
+      "src/_pytest/junitxml.py",
+      "src/_pytest/python_api.py",
+      "src/_pytest/doctest.py",
+      "src/_pytest/helpconfig.py",
+      "src/_pytest/debugging.py",
+      "src/_pytest/config/findpaths.py",
+      "src/_pytest/nodes.py",
+      "src/_pytest/reports.py",
+      "src/_pytest/_argcomplete.py",
+      "src/_pytest/compat.py",
+      "doc/en/conf.py",
+      "src/_pytest/config/exceptions.py",
+      "src/_pytest/outcomes.py",
+      "src/_pytest/assertion/__init__.py",
+      "src/_pytest/pastebin.py",
+      "src/_pytest/monkeypatch.py",
+      "src/_pytest/config/argparsing.py",
+      "src/_pytest/deprecated.py",
+      "src/_pytest/mark/structures.py",
+      "src/_pytest/faulthandler.py",
+      "scripts/release-on-comment.py",
+      "src/_pytest/unittest.py",
+      "doc/en/example/assertion/failure_demo.py",
+      "scripts/towncrier-draft-to-file.py",
+      "src/_pytest/skipping.py",
+      "src/_pytest/stepwise.py",
+      "src/_pytest/warning_types.py",
+      "extra/setup-py.test/setup.py",
+      "src/pytest/__init__.py",
+      "src/_pytest/_io/terminalwriter.py",
+      "src/_pytest/recwarn.py",
+      "doc/en/example/multipython.py",
+      "src/_pytest/mark/__init__.py",
+      "setup.py",
+      "src/_pytest/__init__.py"
+    ],
+    "content": [
+      "src/_pytest/config/findpaths.py",
+      "src/_pytest/hookspec.py",
+      "src/_pytest/cacheprovider.py",
+      "src/_pytest/logging.py",
+      "src/_pytest/junitxml.py",
+      "src/_pytest/fixtures.py",
+      "doc/en/conf.py",
+      "src/_pytest/_code/code.py",
+      "src/_pytest/python_api.py",
+      "src/_pytest/nodes.py",
+      "src/_pytest/helpconfig.py",
+      "src/_pytest/outcomes.py",
+      "src/_pytest/_argcomplete.py",
+      "src/_pytest/assertion/__init__.py",
+      "src/_pytest/reports.py",
+      "src/_pytest/doctest.py",
+      "scripts/release-on-comment.py",
+      "src/_pytest/compat.py",
+      "src/_pytest/_io/terminalwriter.py",
+      "src/pytest/__init__.py",
+      "src/_pytest/config/argparsing.py",
+      "src/_pytest/mark/structures.py",
+      "src/_pytest/monkeypatch.py",
+      "src/_pytest/pastebin.py",
+      "scripts/publish-gh-release-notes.py",
+      "src/_pytest/deprecated.py",
+      "extra/get_issues.py",
+      "src/_pytest/recwarn.py",
+      "src/_pytest/debugging.py",
+      "doc/en/example/multipython.py",
+      "scripts/release.py",
+      "src/_pytest/mark/__init__.py",
+      "scripts/prepare-release-pr.py",
+      "src/_pytest/assertion/truncate.py",
+      "scripts/towncrier-draft-to-file.py",
+      "src/_pytest/unraisableexception.py",
+      "src/_pytest/assertion/util.py",
+      "src/_pytest/skipping.py",
+      "src/_pytest/warning_types.py",
+      "src/_pytest/mark/expression.py",
+      "doc/en/example/assertion/failure_demo.py",
+      "src/_pytest/_code/source.py",
+      "src/_pytest/threadexception.py",
+      "scripts/update-plugin-list.py",
+      "src/_pytest/store.py",
+      "src/_pytest/unittest.py",
+      "src/_pytest/faulthandler.py",
+      "src/_pytest/stepwise.py",
+      "src/_pytest/pytester_assertions.py",
+      "src/_pytest/freeze_support.py",
+      "src/_pytest/_io/saferepr.py",
+      "src/_pytest/_io/wcwidth.py",
+      "extra/setup-py.test/setup.py",
+      "src/_pytest/warnings.py",
+      "src/pytest/collect.py",
+      "src/_pytest/nose.py",
+      "doc/en/example/xfail_demo.py",
+      "src/pytest/__main__.py",
+      "src/_pytest/__init__.py",
+      "bench/bench_argcomplete.py",
+      "doc/en/example/pythoncollection.py",
+      "bench/xunit.py",
+      "setup.py",
+      "bench/bench.py",
+      "src/_pytest/timing.py",
+      "src/_pytest/setuponly.py",
+      "src/_pytest/setupplan.py",
+      "src/_pytest/config/exceptions.py",
+      "bench/manyparam.py",
+      "src/_pytest/_code/__init__.py",
+      "bench/skip.py",
+      "bench/empty.py",
+      "doc/en/example/nonpython/__init__.py",
+      "src/_pytest/_io/__init__.py"
+    ],
+    "graph": [
+      "src/_pytest/config/findpaths.py",
+      "src/_pytest/hookspec.py",
+      "src/_pytest/cacheprovider.py",
+      "src/_pytest/logging.py",
+      "src/_pytest/junitxml.py",
+      "src/_pytest/fixtures.py",
+      "src/_pytest/_code/code.py",
+      "src/_pytest/python_api.py",
+      "src/_pytest/nodes.py",
+      "src/_pytest/helpconfig.py",
+      "src/_pytest/outcomes.py",
+      "src/_pytest/_argcomplete.py",
+      "src/_pytest/assertion/__init__.py",
+      "src/_pytest/reports.py",
+      "src/_pytest/doctest.py",
+      "src/_pytest/compat.py",
+      "src/_pytest/_io/terminalwriter.py",
+      "src/pytest/__init__.py",
+      "src/_pytest/config/argparsing.py",
+      "src/_pytest/mark/structures.py",
+      "src/_pytest/monkeypatch.py",
+      "src/_pytest/pastebin.py",
+      "src/_pytest/deprecated.py",
+      "src/_pytest/recwarn.py",
+      "src/_pytest/debugging.py",
+      "src/_pytest/mark/__init__.py",
+      "src/_pytest/assertion/truncate.py",
+      "src/_pytest/assertion/util.py",
+      "src/_pytest/skipping.py",
+      "src/_pytest/warning_types.py",
+      "src/_pytest/mark/expression.py",
+      "src/_pytest/_code/source.py",
+      "src/_pytest/store.py",
+      "src/_pytest/unittest.py",
+      "src/_pytest/faulthandler.py",
+      "src/_pytest/stepwise.py",
+      "src/_pytest/pytester_assertions.py",
+      "src/_pytest/freeze_support.py",
+      "src/_pytest/_io/saferepr.py",
+      "src/_pytest/_io/wcwidth.py",
+      "src/_pytest/warnings.py",
+      "src/pytest/collect.py",
+      "src/_pytest/nose.py",
+      "src/_pytest/timing.py",
+      "src/_pytest/setuponly.py",
+      "src/_pytest/setupplan.py",
+      "src/_pytest/config/exceptions.py",
+      "src/_pytest/_code/__init__.py",
+      "src/_pytest/_io/__init__.py"
+    ],
+    "functions": [
+      "src/_pytest/cacheprovider.py",
+      "src/_pytest/hookspec.py",
+      "src/_pytest/logging.py",
+      "src/_pytest/config/findpaths.py",
+      "src/_pytest/outcomes.py",
+      "src/_pytest/pastebin.py",
+      "scripts/towncrier-draft-to-file.py",
+      "src/_pytest/_code/code.py",
+      "scripts/publish-gh-release-notes.py",
+      "scripts/release-on-comment.py",
+      "src/_pytest/mark/structures.py",
+      "src/_pytest/python_api.py",
+      "src/_pytest/junitxml.py",
+      "src/_pytest/helpconfig.py",
+      "scripts/release.py",
+      "src/_pytest/fixtures.py",
+      "src/_pytest/assertion/__init__.py",
+      "src/_pytest/monkeypatch.py",
+      "doc/en/example/multipython.py",
+      "scripts/update-plugin-list.py",
+      "src/_pytest/nodes.py",
+      "src/_pytest/doctest.py",
+      "doc/en/conf.py",
+      "src/_pytest/config/argparsing.py",
+      "src/_pytest/mark/__init__.py",
+      "src/_pytest/compat.py",
+      "src/_pytest/_io/wcwidth.py",
+      "src/_pytest/freeze_support.py",
+      "scripts/prepare-release-pr.py",
+      "src/_pytest/debugging.py",
+      "extra/get_issues.py",
+      "src/_pytest/recwarn.py",
+      "src/_pytest/_io/saferepr.py",
+      "src/_pytest/_io/terminalwriter.py",
+      "src/_pytest/faulthandler.py",
+      "src/_pytest/reports.py",
+      "src/_pytest/skipping.py",
+      "src/_pytest/store.py",
+      "src/_pytest/unittest.py",
+      "src/_pytest/pytester_assertions.py",
+      "src/_pytest/stepwise.py",
+      "src/_pytest/_code/source.py"
+    ]
+  }
+}

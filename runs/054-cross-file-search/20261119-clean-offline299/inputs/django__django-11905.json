@@ -1,0 +1,3763 @@
+{
+  "issue": "Prevent using __isnull lookup with non-boolean value.\nDescription\n\t \n\t\t(last modified by Mariusz Felisiak)\n\t \n__isnull should not allow for non-boolean values. Using truthy/falsey doesn't promote INNER JOIN to an OUTER JOIN but works fine for a simple queries. Using non-boolean values is ​undocumented and untested. IMO we should raise an error for non-boolean values to avoid confusion and for consistency.\n",
+  "seeds": [
+    "django/db/models/lookups.py",
+    "django/contrib/admin/filters.py",
+    "django/db/models/sql/query.py",
+    "django/db/models/expressions.py",
+    "django/db/models/query.py",
+    "django/contrib/admin/utils.py",
+    "django/db/models/query_utils.py",
+    "django/db/backends/sqlite3/operations.py",
+    "django/db/backends/mysql/operations.py",
+    "django/contrib/gis/db/models/lookups.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "django/db/models/lookups.py",
+      "symbols": [
+        "FieldGetDbPrepValueIterableMixin.get_prep_lookup",
+        "FieldGetDbPrepValueMixin.get_db_prep_lookup",
+        "Lookup.rhs_is_direct_value",
+        "BuiltinLookup"
+      ],
+      "source": "459: \n460: @Field.register_lookup\n461: class IsNull(BuiltinLookup):\n462:     lookup_name = 'isnull'\n463:     prepare_rhs = False\n464: \n465:     def as_sql(self, compiler, connection):\n500:         return bounds\n501: \n502:     def as_sql(self, compiler, connection):\n503:         # Avoid the extract operation if the rhs is a direct value to allow\n504:         # indexes to be used.\n505:         if self.rhs_is_direct_value():\n506:             # Skip the extract part by directly using the originating field,"
+    },
+    {
+      "path": "django/contrib/admin/filters.py",
+      "symbols": [
+        "SimpleListFilter.value",
+        "AllValuesFieldListFilter",
+        "AllValuesFieldListFilter.__init__",
+        "AllValuesFieldListFilter.choices"
+      ],
+      "source": "163:     def __init__(self, field, request, params, model, model_admin, field_path):\n164:         other_model = get_model_from_relation(field)\n165:         self.lookup_kwarg = '%s__%s__exact' % (field_path, field.target_field.name)\n166:         self.lookup_kwarg_isnull = '%s__isnull' % field_path\n167:         self.lookup_val = params.get(self.lookup_kwarg)\n168:         self.lookup_val_isnull = params.get(self.lookup_kwarg_isnull)\n169:         super().__init__(field, request, params, model, model_admin, field_path)\n191:         return len(self.lookup_choices) + extra > 1\n192: \n193:     def expected_parameters(self):\n194:         return [self.lookup_kwarg, self.lookup_kwarg_isnull]\n195: \n196:     def field_admin_ordering(self, field, request, model_admin):\n197:         \"\"\""
+    },
+    {
+      "path": "django/db/models/sql/query.py",
+      "symbols": [
+        "Query.resolve_lookup_value",
+        "JoinInfo",
+        "JoinPromoter",
+        "JoinPromoter.__init__"
+      ],
+      "source": "764:     def promote_joins(self, aliases):\n765:         \"\"\"\n766:         Promote recursively the join type of given aliases and its children to\n767:         an outer join. If 'unconditional' is False, only promote the join if\n768:         it is nullable or the parent join is an outer join.\n769: \n770:         The children promotion is done to avoid join chains that contain a LOUTER\n1310:         lookup_type = condition.lookup_name\n1311:         clause.add(condition, AND)\n1312: \n1313:         require_outer = lookup_type == 'isnull' and condition.rhs is True and not current_negated\n1314:         if current_negated and (lookup_type != 'isnull' or condition.rhs is False) and condition.rhs is not None:\n1315:             require_outer = True\n1316:             if (lookup_type != 'isnull' and ("
+    },
+    {
+      "path": "django/db/models/expressions.py",
+      "symbols": [
+        "BaseExpression._convert_value_noop",
+        "BaseExpression.convert_value",
+        "BaseExpression.get_lookup",
+        "DurationValue"
+      ],
+      "source": "530: \n531:     def resolve_expression(self, query=None, allow_joins=True, reuse=None,\n532:                            summarize=False, for_save=False, simple_col=False):\n533:         return query.resolve_ref(self.name, allow_joins, reuse, summarize, simple_col)\n534: \n535:     def asc(self, **kwargs):\n536:         return OrderBy(self, **kwargs)\n1156:     def as_mysql(self, compiler, connection):\n1157:         template = None\n1158:         if self.nulls_last:\n1159:             template = 'IF(ISNULL(%(expression)s),1,0), %(expression)s %(ordering)s '\n1160:         elif self.nulls_first:\n1161:             template = 'IF(ISNULL(%(expression)s),0,1), %(expression)s %(ordering)s '\n1162:         return self.as_sql(compiler, connection, template=template)"
+    },
+    {
+      "path": "django/db/models/query.py",
+      "symbols": [
+        "FlatValuesListIterable",
+        "FlatValuesListIterable.__iter__",
+        "NamedValuesListIterable",
+        "NamedValuesListIterable.__iter__"
+      ],
+      "source": "550:         specifying whether an object was created.\n551:         \"\"\"\n552:         # The get() needs to be targeted at the write database in order\n553:         # to avoid potential transaction consistency problems.\n554:         self._for_write = True\n555:         try:\n556:             return self.get(**kwargs), False\n1582:     all_lookups = normalize_prefetch_lookups(reversed(related_lookups))\n1583:     while all_lookups:\n1584:         lookup = all_lookups.pop()\n1585:         if lookup.prefetch_to in done_queries:\n1586:             if lookup.queryset is not None:\n1587:                 raise ValueError(\"'%s' lookup was already seen with a different queryset. \"\n1588:                                  \"You may need to adjust the ordering of your lookups.\" % lookup.prefetch_to)"
+    },
+    {
+      "path": "django/contrib/admin/utils.py",
+      "symbols": [
+        "prepare_lookup_value",
+        "_get_non_gfk_field",
+        "display_for_value",
+        "lookup_field"
+      ],
+      "source": "56:     # if key ends with __in, split parameter into separate values\n57:     if key.endswith('__in'):\n58:         value = value.split(',')\n59:     # if key ends with __isnull, special case '' and the string literals 'false' and '0'\n60:     elif key.endswith('__isnull'):\n61:         value = value.lower() not in ('', 'false', '0')\n62:     return value\n261:     try:\n262:         f = _get_non_gfk_field(opts, name)\n263:     except (FieldDoesNotExist, FieldIsAForeignKeyColumnName):\n264:         # For non-field values, the value is either a method, property or\n265:         # returned via a callable.\n266:         if callable(name):\n267:             attr = name"
+    },
+    {
+      "path": "django/db/models/query_utils.py",
+      "symbols": [
+        "RegisterLookupMixin",
+        "RegisterLookupMixin._clear_cached_lookups",
+        "RegisterLookupMixin._get_lookup",
+        "RegisterLookupMixin._unregister_lookup"
+      ],
+      "source": "88:         return obj\n89: \n90:     def resolve_expression(self, query=None, allow_joins=True, reuse=None, summarize=False, for_save=False):\n91:         # We must promote any new joins to left outer joins so that when Q is\n92:         # used as an expression, rows aren't filtered due to joins.\n93:         clause, joins = query._add_q(self, reuse, allow_joins=allow_joins, split_subq=False)\n94:         query.promote_joins(joins)\n261:     each prefix of the lookup_parts for a match.\n262:     \"\"\"\n263:     for n in range(1, len(lookup_parts) + 1):\n264:         level_n_lookup = LOOKUP_SEP.join(lookup_parts[0:n])\n265:         if level_n_lookup in annotations and annotations[level_n_lookup]:\n266:             return annotations[level_n_lookup], lookup_parts[n:]\n267:     return False, ()"
+    },
+    {
+      "path": "django/db/backends/sqlite3/operations.py",
+      "symbols": [
+        "DatabaseOperations._quote_params_for_last_executed_query",
+        "DatabaseOperations.adapt_datetimefield_value",
+        "DatabaseOperations.adapt_timefield_value",
+        "DatabaseOperations.convert_booleanfield_value"
+      ],
+      "source": "47:                 try:\n48:                     output_field = expr.output_field\n49:                 except (AttributeError, FieldError):\n50:                     # Not every subexpression has an output_field which is fine\n51:                     # to ignore.\n52:                     pass\n53:                 else:\n117: \n118:     def _quote_params_for_last_executed_query(self, params):\n119:         \"\"\"\n120:         Only for last_executed_query! Don't use this to execute SQL queries!\n121:         \"\"\"\n122:         # This function is limited both by SQLITE_LIMIT_VARIABLE_NUMBER (the\n123:         # number of parameters, default = 999) and SQLITE_MAX_COLUMN (the"
+    },
+    {
+      "path": "django/db/backends/mysql/operations.py",
+      "symbols": [
+        "DatabaseOperations.adapt_datetimefield_value",
+        "DatabaseOperations.adapt_timefield_value",
+        "DatabaseOperations.convert_booleanfield_value",
+        "DatabaseOperations.convert_datetimefield_value"
+      ],
+      "source": "41:             # WEEKDAY() returns an integer, 0-6, Monday=0.\n42:             return \"WEEKDAY(%s) + 1\" % field_name\n43:         elif lookup_type == 'week':\n44:             # Override the value of default_week_format for consistency with\n45:             # other database backends.\n46:             # Mode 3: Monday, 1-53, with 4 or more days this year.\n47:             return \"WEEK(%s, 3)\" % field_name\n153:         return [(None, (\"NULL\", [], False))]\n154: \n155:     def last_executed_query(self, cursor, sql, params):\n156:         # With MySQLdb, cursor objects have an (undocumented) \"_executed\"\n157:         # attribute where the exact query sent to the database is saved.\n158:         # See MySQLdb/cursors.py in the source distribution.\n159:         # MySQLdb returns string, PyMySQL bytes."
+    },
+    {
+      "path": "django/contrib/gis/db/models/lookups.py",
+      "symbols": [
+        "BBContainsLookup",
+        "BBOverlapsLookup",
+        "ContainedLookup",
+        "ContainsLookup"
+      ],
+      "source": "32:             if len(self.rhs_params) == (2 if self.lookup_name == 'relate' else 1):\n33:                 self.process_band_indices()\n34:             elif len(self.rhs_params) > 1:\n35:                 raise ValueError('Tuple too long for lookup %s.' % self.lookup_name)\n36:         elif isinstance(self.lhs, RasterBandTransform):\n37:             self.process_band_indices(only_lhs=True)\n38: \n285:         if not 1 <= len(self.rhs_params) <= 3:\n286:             raise ValueError(\"2, 3, or 4-element tuple required for '%s' lookup.\" % self.lookup_name)\n287:         elif len(self.rhs_params) == 3 and self.rhs_params[2] != 'spheroid':\n288:             raise ValueError(\"For 4-element tuples the last argument must be the 'spheroid' directive.\")\n289: \n290:         # Check if the second parameter is a band index.\n291:         if len(self.rhs_params) > 1 and self.rhs_params[1] != 'spheroid':"
+    }
+  ],
+  "cards": [
+    {
+      "path": "django/db/models/sql/subqueries.py",
+      "symbols": [
+        "InsertQuery.insert_values",
+        "UpdateQuery.add_update_values",
+        "AggregateQuery",
+        "AggregateQuery.add_subquery"
+      ],
+      "distance": 1,
+      "via": "django/db/models/sql/query.py",
+      "line": "46:         Delete the queryset in one SQL query (if possible). For simple queries"
+    },
+    {
+      "path": "django/db/models/fields/__init__.py",
+      "symbols": [
+        "BooleanField.get_prep_value",
+        "AutoFieldMixin.get_db_prep_value",
+        "BinaryField._check_str_default_value",
+        "BinaryField.get_db_prep_value"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "928:     description = _(\"Boolean (Either True or False)\")"
+    },
+    {
+      "path": "django/db/models/sql/datastructures.py",
+      "symbols": [
+        "Join.promote",
+        "Join",
+        "Join.__eq__",
+        "Join.__init__"
+      ],
+      "distance": 1,
+      "via": "django/db/models/sql/query.py",
+      "line": "28:         LEFT OUTER JOIN \"sometable\" T1 ON (\"othertable\".\"sometable_id\" = \"sometable\".\"id\")"
+    },
+    {
+      "path": "django/utils/html.py",
+      "symbols": [
+        "avoid_wrapping",
+        "format_html_join",
+        "simple_url_2_re",
+        "simple_url_re"
+      ],
+      "distance": 1,
+      "via": "django/contrib/admin/utils.py",
+      "line": "351:     Avoid text wrapping in the middle of a phrase by adding non-breaking"
+    },
+    {
+      "path": "django/db/models/sql/compiler.py",
+      "symbols": [
+        "SQLInsertCompiler.prepare_value",
+        "SQLAggregateCompiler",
+        "SQLAggregateCompiler.as_sql",
+        "SQLCompiler"
+      ],
+      "distance": 1,
+      "via": "django/db/models/sql/query.py",
+      "line": "536:                     # doesn't support it, raise NotSupportedError to prevent a"
+    },
+    {
+      "path": "django/db/backends/base/base.py",
+      "symbols": [
+        "BaseDatabaseWrapper.allow_thread_sharing",
+        "BaseDatabaseWrapper.queries",
+        "BaseDatabaseWrapper.queries_logged",
+        "BaseDatabaseWrapper"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "157:                 \"Limit for query logging exceeded, only the last {} queries \""
+    },
+    {
+      "path": "django/db/backends/oracle/operations.py",
+      "symbols": [
+        "DatabaseOperations.adapt_datefield_value",
+        "DatabaseOperations.adapt_datetimefield_value",
+        "DatabaseOperations.adapt_timefield_value",
+        "DatabaseOperations.convert_binaryfield_value"
+      ],
+      "distance": 1,
+      "via": "django/db/models/expressions.py",
+      "line": "52:     SELECT NVL(last_number - cache_size, 0) INTO seq_value FROM user_sequences"
+    },
+    {
+      "path": "django/utils/cache.py",
+      "symbols": [
+        "_if_modified_since_passes",
+        "_not_modified",
+        "_generate_cache_header_key",
+        "_generate_cache_key"
+      ],
+      "distance": 2,
+      "via": "django/utils/timezone.py",
+      "line": "140:         # Last-Modified."
+    },
+    {
+      "path": "django/http/response.py",
+      "symbols": [
+        "BadHeaderError",
+        "HttpResponseNotModified",
+        "HttpResponseNotModified.__init__",
+        "HttpResponseNotModified.content"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "519:             raise AttributeError(\"You cannot set content to a 304 (Not Modified) response\")"
+    },
+    {
+      "path": "django/db/backends/base/operations.py",
+      "symbols": [
+        "BaseDatabaseOperations.adapt_datefield_value",
+        "BaseDatabaseOperations.adapt_datetimefield_value",
+        "BaseDatabaseOperations.adapt_decimalfield_value",
+        "BaseDatabaseOperations.adapt_ipaddressfield_value"
+      ],
+      "distance": 1,
+      "via": "django/db/backends/sqlite3/operations.py",
+      "line": "52:     # Prefix for EXPLAIN queries, or None EXPLAIN isn't supported."
+    },
+    {
+      "path": "django/urls/resolvers.py",
+      "symbols": [
+        "URLPattern.lookup_str",
+        "URLResolver._check_custom_error_handlers",
+        "URLResolver._join_route",
+        "URLResolver.resolve_error_handler"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "258:             # RoutePattern doesn't allow non-named groups so args are ignored."
+    },
+    {
+      "path": "django/db/models/base.py",
+      "symbols": [
+        "Model._check_model_name_db_lookup_clashes",
+        "Model.date_error_message",
+        "Model.serializable_value",
+        "Model.unique_error_message"
+      ],
+      "distance": 1,
+      "via": "django/db/models/query.py",
+      "line": "1204:         # same with Model.clean() for consistency."
+    },
+    {
+      "path": "django/contrib/admin/options.py",
+      "symbols": [
+        "BaseModelAdmin.get_empty_value_display",
+        "BaseModelAdmin.lookup_allowed",
+        "IncorrectLookupParameters",
+        "BaseModelAdmin"
+      ],
+      "distance": 1,
+      "via": "django/contrib/admin/filters.py",
+      "line": "1014:                 or_queries = [models.Q(**{orm_lookup: bit})"
+    },
+    {
+      "path": "django/db/backends/postgresql/operations.py",
+      "symbols": [
+        "DatabaseOperations.adapt_datefield_value",
+        "DatabaseOperations.adapt_datetimefield_value",
+        "DatabaseOperations.adapt_ipaddressfield_value",
+        "DatabaseOperations.adapt_timefield_value"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "33:             # For consistency across backends, we return Sunday=1, Saturday=7."
+    },
+    {
+      "path": "django/core/files/storage.py",
+      "symbols": [
+        "FileSystemStorage._value_or_setting",
+        "FileSystemStorage.get_modified_time",
+        "Storage.get_modified_time",
+        "DefaultStorage"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "170:         Return the last modified time (as a datetime) of the file specified by"
+    },
+    {
+      "path": "django/contrib/admin/helpers.py",
+      "symbols": [
+        "AdminErrorList",
+        "AdminErrorList.__init__",
+        "AdminForm.non_field_errors",
+        "InlineAdminFormSet.non_form_errors"
+      ],
+      "distance": 1,
+      "via": "django/contrib/admin/utils.py",
+      "line": "208:                     result_repr = _boolean_icon(value)"
+    },
+    {
+      "path": "django/contrib/postgres/fields/array.py",
+      "symbols": [
+        "ArrayField._from_db_value",
+        "ArrayField.description",
+        "ArrayField.get_db_prep_value",
+        "ArrayField.value_to_string"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "241:         values = super().get_prep_lookup()"
+    },
+    {
+      "path": "django/template/response.py",
+      "symbols": [
+        "ContentNotRenderedError",
+        "SimpleTemplateResponse",
+        "SimpleTemplateResponse.__getstate__",
+        "SimpleTemplateResponse.__init__"
+      ],
+      "distance": 2,
+      "via": "django/contrib/admin/options.py",
+      "line": "35:         # prevent errors and provide shorter signature."
+    },
+    {
+      "path": "django/forms/models.py",
+      "symbols": [
+        "BaseInlineFormSet.get_unique_error_message",
+        "BaseModelFormSet.get_date_error_message",
+        "BaseModelFormSet.get_form_error",
+        "BaseModelFormSet.get_unique_error_message"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "1309:         # deduplicate given values to avoid creating many querysets or"
+    },
+    {
+      "path": "django/views/decorators/http.py",
+      "symbols": [
+        "condition.decorator.inner.get_last_modified",
+        "last_modified",
+        "condition.decorator.inner",
+        "require_http_methods.decorator.inner"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "63:     None if the resource doesn't exist), while the last_modified function"
+    },
+    {
+      "path": "django/db/utils.py",
+      "symbols": [
+        "DatabaseErrorWrapper.__call__.inner",
+        "ConnectionRouter.allow_migrate",
+        "ConnectionRouter.allow_migrate_model",
+        "ConnectionRouter.allow_relation"
+      ],
+      "distance": 1,
+      "via": "django/db/models/expressions.py",
+      "line": "95:         def inner(*args, **kwargs):"
+    },
+    {
+      "path": "django/utils/regex_helper.py",
+      "symbols": [
+        "NonCapture",
+        "Choice",
+        "ESCAPE_MAPPINGS",
+        "Group"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "96:                 inner = NonCapture(result[start:])"
+    },
+    {
+      "path": "django/db/models/fields/related_lookups.py",
+      "symbols": [
+        "MultiColSource.get_lookup",
+        "RelatedIn.get_prep_lookup",
+        "RelatedLookupMixin",
+        "RelatedLookupMixin.as_sql"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "53:             # doesn't have validation for non-integers, so we must run validation"
+    },
+    {
+      "path": "django/db/models/sql/where.py",
+      "symbols": [
+        "AND",
+        "ExtraWhere",
+        "ExtraWhere.__init__",
+        "ExtraWhere.as_sql"
+      ],
+      "distance": 1,
+      "via": "django/db/models/sql/query.py",
+      "line": "21:     A child is usually an expression producing boolean values. Most likely the"
+    },
+    {
+      "path": "django/apps/config.py",
+      "symbols": [
+        "AppConfig",
+        "AppConfig.__init__",
+        "AppConfig.__repr__",
+        "AppConfig._path_from_module"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "106:                 # If this works, the app module specifies an app config class."
+    },
+    {
+      "path": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "symbols": [
+        "Command",
+        "Command.__init__",
+        "Command.add_arguments",
+        "Command.clear_dir"
+      ],
+      "distance": 2,
+      "via": "django/utils/functional.py",
+      "line": "250:                 # When was the target file modified last time?"
+    },
+    {
+      "path": "django/utils/translation/trans_real.py",
+      "symbols": [
+        "CONTEXT_SEPARATOR",
+        "DjangoTranslation",
+        "DjangoTranslation.__init__",
+        "DjangoTranslation.__repr__"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "116:         Using param `use_null_fallback` to avoid confusion with any other"
+    },
+    {
+      "path": "django/db/backends/sqlite3/introspection.py",
+      "symbols": [
+        "DatabaseIntrospection.get_table_description",
+        "FlexibleFieldLookupDict",
+        "FlexibleFieldLookupDict.__getitem__",
+        "DatabaseIntrospection"
+      ],
+      "distance": 2,
+      "via": "django/db/models/indexes.py",
+      "line": "405:             # so we invent one. This is fine, as the SQLite backend never"
+    },
+    {
+      "path": "django/contrib/gis/db/models/fields.py",
+      "symbols": [
+        "BaseSpatialField.get_db_prep_value",
+        "BaseSpatialField.get_prep_value",
+        "BaseSpatialField.get_raster_prep_value",
+        "RasterField.from_db_value"
+      ],
+      "distance": 1,
+      "via": "django/contrib/gis/db/models/lookups.py",
+      "line": "166:                 raise ValueError(\"Couldn't create spatial object from lookup value '%s'.\" % value)"
+    },
+    {
+      "path": "django/forms/fields.py",
+      "symbols": [
+        "BooleanField",
+        "BooleanField.has_changed",
+        "BooleanField.to_python",
+        "BooleanField.validate"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "719:         # so we should run it through to_python first to get a boolean value"
+    },
+    {
+      "path": "django/core/serializers/base.py",
+      "symbols": [
+        "DeserializationError",
+        "DeserializationError.WithData",
+        "M2MDeserializationError",
+        "M2MDeserializationError.__init__"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "239:                     values = deserialize_m2m_values(field, field_value, using, handle_forward_references=False)"
+    },
+    {
+      "path": "django/contrib/auth/admin.py",
+      "symbols": [
+        "UserAdmin.lookup_allowed",
+        "GroupAdmin",
+        "GroupAdmin.formfield_for_manytomany",
+        "UserAdmin"
+      ],
+      "distance": 1,
+      "via": "django/contrib/admin/utils.py",
+      "line": "91:     def lookup_allowed(self, lookup, value):"
+    },
+    {
+      "path": "django/template/defaulttags.py",
+      "symbols": [
+        "AutoEscapeControlNode",
+        "AutoEscapeControlNode.__init__",
+        "AutoEscapeControlNode.render",
+        "CommentNode"
+      ],
+      "distance": 2,
+      "via": "django/utils/__init__.py",
+      "line": "185:                 # Boolean values designating first and last times through loop."
+    },
+    {
+      "path": "django/forms/forms.py",
+      "symbols": [
+        "BaseForm.add_error",
+        "BaseForm.has_error",
+        "BaseForm.non_field_errors",
+        "BaseForm"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "316:         either a simple string or an instance of ValidationError with its"
+    },
+    {
+      "path": "django/contrib/auth/base_user.py",
+      "symbols": [
+        "AbstractBaseUser",
+        "AbstractBaseUser.Meta",
+        "AbstractBaseUser.__str__",
+        "AbstractBaseUser.check_password"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "39:         \"O\" or letters and digits that look similar -- just to avoid confusion."
+    },
+    {
+      "path": "django/middleware/http.py",
+      "symbols": [
+        "ConditionalGetMiddleware",
+        "ConditionalGetMiddleware.needs_etag",
+        "ConditionalGetMiddleware.process_response"
+      ],
+      "distance": 2,
+      "via": "django/utils/deprecation.py",
+      "line": "11:     Last-Modified header and the request has If-None-Match or If-Modified-Since,"
+    },
+    {
+      "path": "django/apps/registry.py",
+      "symbols": [
+        "Apps",
+        "Apps.__init__",
+        "Apps.check_apps_ready",
+        "Apps.check_models_ready"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "81:                 # Prevent reentrant calls to avoid running AppConfig.ready()"
+    },
+    {
+      "path": "django/contrib/gis/db/backends/postgis/operations.py",
+      "symbols": [
+        "PostGISOperations._normalize_distance_lookup_arg",
+        "PostGISOperations.distance_expr_for_lookup",
+        "BILATERAL",
+        "PostGISOperations"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "58:                 raise ValueError('Band indices are not allowed for this operator, it works on bbox only.')"
+    },
+    {
+      "path": "django/http/request.py",
+      "symbols": [
+        "HttpRequest._mark_post_parse_error",
+        "RAISE_ERROR",
+        "UnreadablePostError",
+        "HttpHeaders"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "387:         \"\"\"Allow header lookup using underscores in place of hyphens.\"\"\""
+    },
+    {
+      "path": "django/views/static.py",
+      "symbols": [
+        "was_modified_since",
+        "DEFAULT_DIRECTORY_INDEX_TEMPLATE",
+        "directory_index",
+        "serve"
+      ],
+      "distance": 2,
+      "via": "django/utils/translation/__init__.py",
+      "line": "51:     response[\"Last-Modified\"] = http_date(statobj.st_mtime)"
+    },
+    {
+      "path": "django/db/backends/base/features.py",
+      "symbols": [
+        "BaseDatabaseFeatures",
+        "BaseDatabaseFeatures.__init__",
+        "BaseDatabaseFeatures.allows_group_by_selected_pks_on_model",
+        "BaseDatabaseFeatures.supports_explaining_query_execution"
+      ],
+      "distance": 2,
+      "via": "django/utils/functional.py",
+      "line": "164:     # Does the backend prevent running SQL queries in broken transactions?"
+    },
+    {
+      "path": "django/contrib/admin/templatetags/admin_list.py",
+      "symbols": [
+        "_boolean_icon",
+        "DOT",
+        "ResultList",
+        "ResultList.__init__"
+      ],
+      "distance": 1,
+      "via": "django/contrib/admin/utils.py",
+      "line": "241:                 result_repr = display_for_value(value, empty_value_display, boolean)"
+    },
+    {
+      "path": "django/contrib/sessions/backends/base.py",
+      "symbols": [
+        "CreateError",
+        "SessionBase.values",
+        "UpdateError",
+        "SessionBase"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "172:         Key must be truthy and at least 8 characters long. 8 characters is an"
+    },
+    {
+      "path": "django/db/models/functions/datetime.py",
+      "symbols": [
+        "TruncBase.convert_value",
+        "Extract",
+        "Extract.__init__",
+        "Extract.as_sql"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "39:             raise ValueError('lookup_name must be provided')"
+    },
+    {
+      "path": "django/db/transaction.py",
+      "symbols": [
+        "TransactionManagementError",
+        "_non_atomic_requests",
+        "mark_for_rollback_on_error",
+        "non_atomic_requests"
+      ],
+      "distance": 1,
+      "via": "django/db/models/query.py",
+      "line": "202:             # Prematurely unset this flag to allow using commit or rollback."
+    },
+    {
+      "path": "django/contrib/admin/sites.py",
+      "symbols": [
+        "AdminSite.admin_view.inner",
+        "AdminSite.empty_value_display",
+        "AdminSite.empty_value_display",
+        "AdminSite"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "224:                 # Inner import to prevent django.contrib.admin (app) from"
+    },
+    {
+      "path": "django/contrib/gis/db/backends/mysql/operations.py",
+      "symbols": [
+        "MySQLOperations",
+        "MySQLOperations.from_text",
+        "MySQLOperations.geo_db_type",
+        "MySQLOperations.get_distance"
+      ],
+      "distance": 1,
+      "via": "django/db/backends/mysql/operations.py",
+      "line": "33:             'bbcontains': SpatialOperator(func='MBRContains'),  # For consistency w/PostGIS API"
+    },
+    {
+      "path": "django/db/backends/oracle/introspection.py",
+      "symbols": [
+        "DatabaseIntrospection.get_table_description",
+        "DatabaseIntrospection",
+        "DatabaseIntrospection.get_constraints",
+        "DatabaseIntrospection.get_field_type"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "219:             LEFT OUTER JOIN"
+    },
+    {
+      "path": "django/views/generic/dates.py",
+      "symbols": [
+        "DateMixin._make_date_lookup_arg",
+        "DateMixin._make_single_date_lookup",
+        "DateMixin.get_allow_future",
+        "ArchiveIndexView"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "260:     def _make_date_lookup_arg(self, value):"
+    },
+    {
+      "path": "django/core/checks/model_checks.py",
+      "symbols": [
+        "_check_lazy_references.app_model_error",
+        "_check_lazy_references.build_error",
+        "_check_lazy_references.default_error",
+        "_check_lazy_references.field_error"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "116:         callable was a partial, return the inner, non-partial function and"
+    },
+    {
+      "path": "django/core/serializers/xml_serializer.py",
+      "symbols": [
+        "getInnerText",
+        "DTDForbidden",
+        "DTDForbidden.__init__",
+        "DTDForbidden.__str__"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "334:     return \"\".join(inner_text)"
+    },
+    {
+      "path": "django/db/models/functions/text.py",
+      "symbols": [
+        "BytesToCharFieldConversionMixin.convert_value",
+        "BytesToCharFieldConversionMixin",
+        "Chr",
+        "Chr.as_mysql"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "232:         # REVERSE in Oracle is undocumented and doesn't support multi-byte"
+    },
+    {
+      "path": "django/core/serializers/python.py",
+      "symbols": [
+        "Serializer._value_from_field",
+        "Deserializer",
+        "Serializer",
+        "Serializer.end_object"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "122:                     values = base.deserialize_m2m_values(field, field_value, using, handle_forward_references)"
+    },
+    {
+      "path": "django/core/management/commands/makemigrations.py",
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle",
+        "Command.handle_merge"
+      ],
+      "distance": 2,
+      "via": "django/db/__init__.py",
+      "line": "90:         consistency_check_labels = {config.label for config in apps.get_app_configs()}"
+    },
+    {
+      "path": "django/db/migrations/recorder.py",
+      "symbols": [
+        "MigrationRecorder",
+        "MigrationRecorder.Migration",
+        "MigrationRecorder.__init__",
+        "MigrationRecorder.applied_migrations"
+      ],
+      "distance": 2,
+      "via": "django/db/models/__init__.py",
+      "line": "60:         # If the table's there, that's fine - we've never changed its schema"
+    },
+    {
+      "path": "django/db/backends/oracle/base.py",
+      "symbols": [
+        "DatabaseWrapper",
+        "DatabaseWrapper.__init__",
+        "DatabaseWrapper._commit",
+        "DatabaseWrapper._connect_string"
+      ],
+      "distance": 2,
+      "via": "django/core/exceptions.py",
+      "line": "287:         if self.queries_logged:"
+    },
+    {
+      "path": "django/template/library.py",
+      "symbols": [
+        "Library.simple_tag",
+        "Library.simple_tag.dec",
+        "Library.simple_tag.dec.compile_func",
+        "SimpleNode"
+      ],
+      "distance": 2,
+      "via": "django/utils/html.py",
+      "line": "134:             raise ValueError(\"Invalid arguments provided to simple_tag\")"
+    },
+    {
+      "path": "django/core/management/commands/inspectdb.py",
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.get_field_type",
+        "Command.get_meta"
+      ],
+      "distance": 2,
+      "via": "django/db/__init__.py",
+      "line": "267:         to construct the inner Meta class for the model corresponding"
+    },
+    {
+      "path": "django/utils/datastructures.py",
+      "symbols": [
+        "MultiValueDict.values",
+        "MultiValueDictKeyError",
+        "MultiValueDict",
+        "MultiValueDict.__copy__"
+      ],
+      "distance": 1,
+      "via": "django/db/models/lookups.py",
+      "line": "112:         Return the last data value for the passed key. If key doesn't exist"
+    },
+    {
+      "path": "django/db/models/sql/constants.py",
+      "symbols": [
+        "INNER",
+        "CURSOR",
+        "GET_ITERATOR_CHUNK_SIZE",
+        "LOUTER"
+      ],
+      "distance": 1,
+      "via": "django/db/models/sql/query.py",
+      "line": "27: LOUTER = 'LEFT OUTER JOIN'"
+    },
+    {
+      "path": "django/core/management/commands/dumpdata.py",
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle",
+        "Command.handle.get_objects"
+      ],
+      "distance": 2,
+      "via": "django/db/__init__.py",
+      "line": "156:                 if not model._meta.proxy and router.allow_migrate_model(using, model):"
+    },
+    {
+      "path": "django/contrib/gis/db/backends/postgis/introspection.py",
+      "symbols": [
+        "PostGISIntrospection",
+        "PostGISIntrospection.get_field_type",
+        "PostGISIntrospection.get_geometry_type"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "54:             if self.postgis_oid_lookup.get(description.type_code) == 'geography':"
+    },
+    {
+      "path": "django/middleware/cache.py",
+      "symbols": [
+        "CacheMiddleware",
+        "CacheMiddleware.__init__",
+        "FetchFromCacheMiddleware",
+        "FetchFromCacheMiddleware.__init__"
+      ],
+      "distance": 2,
+      "via": "django/utils/deprecation.py",
+      "line": "41: * This middleware also sets ETag, Last-Modified, Expires and Cache-Control"
+    },
+    {
+      "path": "django/contrib/contenttypes/fields.py",
+      "symbols": [
+        "GenericRelation.value_to_string",
+        "GenericForeignKey",
+        "GenericForeignKey.__get__",
+        "GenericForeignKey.__init__"
+      ],
+      "distance": 1,
+      "via": "django/db/models/query_utils.py",
+      "line": "185:             # We avoid looking for values if either ct_id or fkey value is None"
+    }
+  ],
+  "distances": {
+    "django/db/models/lookups.py": 0,
+    "django/contrib/admin/filters.py": 0,
+    "django/db/models/sql/query.py": 0,
+    "django/db/models/expressions.py": 0,
+    "django/db/models/query.py": 0,
+    "django/contrib/admin/utils.py": 0,
+    "django/db/models/query_utils.py": 0,
+    "django/db/backends/sqlite3/operations.py": 0,
+    "django/db/backends/mysql/operations.py": 0,
+    "django/contrib/gis/db/models/lookups.py": 0,
+    "django/contrib/postgres/fields/array.py": 1,
+    "django/contrib/postgres/fields/jsonb.py": 1,
+    "django/contrib/postgres/lookups.py": 1,
+    "django/contrib/postgres/search.py": 1,
+    "django/core/exceptions.py": 1,
+    "django/db/models/__init__.py": 1,
+    "django/db/models/fields/__init__.py": 1,
+    "django/db/models/fields/related_lookups.py": 1,
+    "django/db/models/functions/__init__.py": 1,
+    "django/db/models/functions/datetime.py": 1,
+    "django/db/models/functions/math.py": 1,
+    "django/db/models/functions/text.py": 1,
+    "django/utils/datastructures.py": 1,
+    "django/utils/functional.py": 1,
+    "django/contrib/admin/__init__.py": 1,
+    "django/contrib/admin/options.py": 1,
+    "django/db/__init__.py": 1,
+    "django/utils/__init__.py": 1,
+    "django/utils/timezone.py": 1,
+    "django/utils/translation/__init__.py": 1,
+    "django/db/models/aggregates.py": 1,
+    "django/db/models/constants.py": 1,
+    "django/db/models/constraints.py": 1,
+    "django/db/models/sql/__init__.py": 1,
+    "django/db/models/sql/compiler.py": 1,
+    "django/db/models/sql/constants.py": 1,
+    "django/db/models/sql/datastructures.py": 1,
+    "django/db/models/sql/subqueries.py": 1,
+    "django/db/models/sql/where.py": 1,
+    "django/utils/deprecation.py": 1,
+    "django/utils/tree.py": 1,
+    "django/contrib/admin/checks.py": 1,
+    "django/contrib/admin/views/main.py": 1,
+    "django/contrib/gis/db/models/functions.py": 1,
+    "django/contrib/postgres/aggregates/mixins.py": 1,
+    "django/db/backends/oracle/operations.py": 1,
+    "django/db/models/functions/comparison.py": 1,
+    "django/db/models/functions/window.py": 1,
+    "django/db/utils.py": 1,
+    "django/utils/deconstruct.py": 1,
+    "django/utils/hashable.py": 1,
+    "django/conf/__init__.py": 1,
+    "django/core/__init__.py": 1,
+    "django/db/models/base.py": 1,
+    "django/db/models/deletion.py": 1,
+    "django/db/models/fields/related_descriptors.py": 1,
+    "django/db/models/manager.py": 1,
+    "django/db/transaction.py": 1,
+    "django/utils/version.py": 1,
+    "django/views/generic/list.py": 1,
+    "django/contrib/admin/actions.py": 1,
+    "django/contrib/admin/helpers.py": 1,
+    "django/contrib/admin/models.py": 1,
+    "django/contrib/admin/templatetags/admin_list.py": 1,
+    "django/contrib/admin/templatetags/admin_urls.py": 1,
+    "django/contrib/auth/admin.py": 1,
+    "django/forms/utils.py": 1,
+    "django/urls/__init__.py": 1,
+    "django/utils/formats.py": 1,
+    "django/utils/html.py": 1,
+    "django/utils/text.py": 1,
+    "django/contrib/auth/apps.py": 1,
+    "django/contrib/contenttypes/fields.py": 1,
+    "django/contrib/gis/db/models/proxy.py": 1,
+    "django/db/models/fields/related.py": 1,
+    "django/db/models/indexes.py": 1,
+    "django/db/models/options.py": 1,
+    "django/contrib/gis/db/backends/spatialite/operations.py": 1,
+    "django/db/backends/base/operations.py": 1,
+    "django/db/backends/sqlite3/base.py": 1,
+    "django/utils/dateparse.py": 1,
+    "django/utils/duration.py": 1,
+    "django/contrib/gis/db/backends/mysql/operations.py": 1,
+    "django/db/backends/mysql/base.py": 1,
+    "django/utils/encoding.py": 1,
+    "django/contrib/gis/db/models/__init__.py": 1,
+    "django/contrib/gis/db/models/fields.py": 1,
+    "django/contrib/gis/measure.py": 1,
+    "django/contrib/postgres/__init__.py": 2,
+    "django/contrib/postgres/fields/__init__.py": 2,
+    "django/contrib/postgres/fields/hstore.py": 2,
+    "django/contrib/postgres/fields/utils.py": 2,
+    "django/contrib/postgres/forms/__init__.py": 2,
+    "django/contrib/postgres/utils.py": 2,
+    "django/contrib/postgres/validators.py": 2,
+    "django/core/checks/__init__.py": 2,
+    "django/db/models/fields/mixins.py": 2,
+    "django/contrib/postgres/apps.py": 2,
+    "django/contrib/postgres/fields/ranges.py": 2,
+    "django/apps/config.py": 2,
+    "django/apps/registry.py": 2,
+    "django/conf/urls/static.py": 2,
+    "django/contrib/admin/exceptions.py": 2,
+    "django/contrib/admin/sites.py": 2,
+    "django/contrib/admin/widgets.py": 2,
+    "django/contrib/admindocs/views.py": 2,
+    "django/contrib/auth/__init__.py": 2,
+    "django/contrib/auth/decorators.py": 2,
+    "django/contrib/auth/hashers.py": 2,
+    "django/contrib/auth/management/__init__.py": 2,
+    "django/contrib/auth/management/commands/changepassword.py": 2,
+    "django/contrib/auth/management/commands/createsuperuser.py": 2,
+    "django/contrib/auth/middleware.py": 2,
+    "django/contrib/auth/mixins.py": 2,
+    "django/contrib/auth/models.py": 2,
+    "django/contrib/auth/password_validation.py": 2,
+    "django/contrib/auth/views.py": 2,
+    "django/contrib/contenttypes/admin.py": 2,
+    "django/contrib/contenttypes/views.py": 2,
+    "django/contrib/flatpages/sitemaps.py": 2,
+    "django/contrib/gis/db/backends/postgis/operations.py": 2,
+    "django/contrib/gis/db/backends/spatialite/base.py": 2,
+    "django/contrib/gis/gdal/libgdal.py": 2,
+    "django/contrib/gis/geoip2/base.py": 2,
+    "django/contrib/gis/geos/libgeos.py": 2,
+    "django/contrib/gis/sitemaps/views.py": 2,
+    "django/contrib/gis/utils/__init__.py": 2,
+    "django/contrib/gis/utils/layermapping.py": 2,
+    "django/contrib/postgres/forms/array.py": 2,
+    "django/contrib/postgres/forms/hstore.py": 2,
+    "django/contrib/postgres/forms/ranges.py": 2,
+    "django/contrib/redirects/middleware.py": 2,
+    "django/contrib/sessions/backends/base.py": 2,
+    "django/contrib/sessions/backends/db.py": 2,
+    "django/contrib/sessions/backends/file.py": 2,
+    "django/contrib/sessions/exceptions.py": 2,
+    "django/contrib/sessions/middleware.py": 2,
+    "django/contrib/sitemaps/__init__.py": 2,
+    "django/contrib/sites/managers.py": 2,
+    "django/contrib/sites/models.py": 2,
+    "django/contrib/staticfiles/finders.py": 2,
+    "django/contrib/staticfiles/storage.py": 2,
+    "django/contrib/staticfiles/utils.py": 2,
+    "django/contrib/syndication/views.py": 2,
+    "django/core/cache/backends/base.py": 2,
+    "django/core/files/storage.py": 2,
+    "django/core/handlers/asgi.py": 2,
+    "django/core/handlers/base.py": 2,
+    "django/core/handlers/exception.py": 2,
+    "django/core/mail/backends/filebased.py": 2,
+    "django/core/management/__init__.py": 2,
+    "django/core/management/base.py": 2,
+    "django/core/management/commands/loaddata.py": 2,
+    "django/core/management/commands/makemessages.py": 2,
+    "django/core/serializers/base.py": 2,
+    "django/core/serializers/xml_serializer.py": 2,
+    "django/core/servers/basehttp.py": 2,
+    "django/core/validators.py": 2,
+    "django/db/backends/base/base.py": 2,
+    "django/db/backends/dummy/base.py": 2,
+    "django/db/backends/oracle/base.py": 2,
+    "django/db/backends/postgresql/base.py": 2,
+    "django/db/migrations/operations/fields.py": 2,
+    "django/db/models/fields/reverse_related.py": 2,
+    "django/forms/__init__.py": 2,
+    "django/forms/fields.py": 2,
+    "django/forms/forms.py": 2,
+    "django/forms/formsets.py": 2,
+    "django/forms/models.py": 2,
+    "django/http/multipartparser.py": 2,
+    "django/http/request.py": 2,
+    "django/http/response.py": 2,
+    "django/middleware/common.py": 2,
+    "django/middleware/csrf.py": 2,
+    "django/template/backends/base.py": 2,
+    "django/template/backends/dummy.py": 2,
+    "django/template/engine.py": 2,
+    "django/template/loaders/filesystem.py": 2,
+    "django/template/utils.py": 2,
+    "django/urls/conf.py": 2,
+    "django/urls/resolvers.py": 2,
+    "django/urls/utils.py": 2,
+    "django/utils/_os.py": 2,
+    "django/utils/asyncio.py": 2,
+    "django/utils/http.py": 2,
+    "django/utils/ipv6.py": 2,
+    "django/utils/translation/trans_real.py": 2,
+    "django/views/generic/base.py": 2,
+    "django/views/generic/dates.py": 2,
+    "django/views/generic/detail.py": 2,
+    "django/views/generic/edit.py": 2,
+    "django/contrib/admin/migrations/0001_initial.py": 2,
+    "django/contrib/admin/migrations/0002_logentry_remove_auto_add.py": 2,
+    "django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py": 2,
+    "django/contrib/auth/backends.py": 2,
+    "django/contrib/auth/base_user.py": 2,
+    "django/contrib/auth/migrations/0001_initial.py": 2,
+    "django/contrib/auth/migrations/0002_alter_permission_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0003_alter_user_email_max_length.py": 2,
+    "django/contrib/auth/migrations/0004_alter_user_username_opts.py": 2,
+    "django/contrib/auth/migrations/0005_alter_user_last_login_null.py": 2,
+    "django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py": 2,
+    "django/contrib/auth/migrations/0008_alter_user_username_max_length.py": 2,
+    "django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0010_alter_group_name_max_length.py": 2,
+    "django/contrib/auth/migrations/0011_update_proxy_permissions.py": 2,
+    "django/contrib/contenttypes/forms.py": 2,
+    "django/contrib/contenttypes/migrations/0001_initial.py": 2,
+    "django/contrib/contenttypes/migrations/0002_remove_content_type_name.py": 2,
+    "django/contrib/contenttypes/models.py": 2,
+    "django/contrib/flatpages/migrations/0001_initial.py": 2,
+    "django/contrib/flatpages/models.py": 2,
+    "django/contrib/gis/db/backends/postgis/models.py": 2,
+    "django/contrib/gis/db/backends/spatialite/models.py": 2,
+    "django/contrib/gis/db/models/sql/conversion.py": 2,
+    "django/contrib/gis/sitemaps/kml.py": 2,
+    "django/contrib/postgres/aggregates/statistics.py": 2,
+    "django/contrib/postgres/constraints.py": 2,
+    "django/contrib/postgres/fields/citext.py": 2,
+    "django/contrib/postgres/functions.py": 2,
+    "django/contrib/postgres/indexes.py": 2,
+    "django/contrib/redirects/migrations/0001_initial.py": 2,
+    "django/contrib/redirects/models.py": 2,
+    "django/contrib/sessions/base_session.py": 2,
+    "django/contrib/sessions/migrations/0001_initial.py": 2,
+    "django/contrib/sites/migrations/0001_initial.py": 2,
+    "django/contrib/sites/migrations/0002_alter_domain_unique.py": 2,
+    "django/core/cache/backends/db.py": 2,
+    "django/core/checks/messages.py": 2,
+    "django/core/checks/model_checks.py": 2,
+    "django/core/management/commands/createcachetable.py": 2,
+    "django/core/management/sql.py": 2,
+    "django/core/serializers/python.py": 2,
+    "django/core/serializers/pyyaml.py": 2,
+    "django/db/backends/base/schema.py": 2,
+    "django/db/backends/mysql/schema.py": 2,
+    "django/db/backends/oracle/functions.py": 2,
+    "django/db/backends/oracle/introspection.py": 2,
+    "django/db/backends/postgresql/operations.py": 2,
+    "django/db/backends/sqlite3/schema.py": 2,
+    "django/db/migrations/autodetector.py": 2,
+    "django/db/migrations/operations/models.py": 2,
+    "django/db/migrations/recorder.py": 2,
+    "django/db/migrations/serializer.py": 2,
+    "django/db/migrations/state.py": 2,
+    "django/db/models/enums.py": 2,
+    "django/db/models/fields/files.py": 2,
+    "django/db/models/fields/proxy.py": 2,
+    "django/db/models/signals.py": 2,
+    "django/__init__.py": 2,
+    "django/apps/__init__.py": 2,
+    "django/db/migrations/questioner.py": 2,
+    "django/db/models/functions/mixins.py": 2,
+    "django/utils/itercompat.py": 2,
+    "django/core/management/commands/shell.py": 2,
+    "django/db/backends/mysql/introspection.py": 2,
+    "django/forms/widgets.py": 2,
+    "django/views/debug.py": 2,
+    "django/contrib/gis/db/backends/base/operations.py": 2,
+    "django/contrib/gis/db/backends/mysql/features.py": 2,
+    "django/contrib/gis/db/backends/spatialite/features.py": 2,
+    "django/contrib/gis/db/models/aggregates.py": 2,
+    "django/contrib/gis/gdal/raster/source.py": 2,
+    "django/contrib/staticfiles/management/commands/collectstatic.py": 2,
+    "django/core/cache/backends/memcached.py": 2,
+    "django/core/files/base.py": 2,
+    "django/core/handlers/wsgi.py": 2,
+    "django/core/paginator.py": 2,
+    "django/core/serializers/json.py": 2,
+    "django/db/backends/base/features.py": 2,
+    "django/db/backends/mysql/features.py": 2,
+    "django/db/backends/oracle/creation.py": 2,
+    "django/db/backends/postgresql/features.py": 2,
+    "django/forms/boundfield.py": 2,
+    "django/forms/renderers.py": 2,
+    "django/shortcuts.py": 2,
+    "django/template/backends/jinja2.py": 2,
+    "django/template/backends/utils.py": 2,
+    "django/template/context_processors.py": 2,
+    "django/urls/base.py": 2,
+    "django/utils/autoreload.py": 2,
+    "django/utils/safestring.py": 2,
+    "django/contrib/admin/decorators.py": 2,
+    "django/contrib/flatpages/admin.py": 2,
+    "django/contrib/gis/admin/__init__.py": 2,
+    "django/contrib/gis/admin/options.py": 2,
+    "django/contrib/redirects/admin.py": 2,
+    "django/contrib/sites/admin.py": 2,
+    "django/utils/module_loading.py": 2,
+    "django/contrib/__init__.py": 2,
+    "django/contrib/admin/views/autocomplete.py": 2,
+    "django/contrib/messages/__init__.py": 2,
+    "django/http/__init__.py": 2,
+    "django/template/response.py": 2,
+    "django/utils/decorators.py": 2,
+    "django/views/decorators/csrf.py": 2,
+    "django/views/generic/__init__.py": 2,
+    "django/contrib/auth/handlers/modwsgi.py": 2,
+    "django/contrib/auth/migrations/0006_require_contenttypes_0002.py": 2,
+    "django/contrib/contenttypes/management/__init__.py": 2,
+    "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py": 2,
+    "django/contrib/gis/utils/srs.py": 2,
+    "django/contrib/postgres/signals.py": 2,
+    "django/contrib/sites/management.py": 2,
+    "django/core/checks/database.py": 2,
+    "django/core/management/commands/dbshell.py": 2,
+    "django/core/management/commands/dumpdata.py": 2,
+    "django/core/management/commands/flush.py": 2,
+    "django/core/management/commands/inspectdb.py": 2,
+    "django/core/management/commands/makemigrations.py": 2,
+    "django/core/management/commands/migrate.py": 2,
+    "django/core/management/commands/showmigrations.py": 2,
+    "django/core/management/commands/sqlflush.py": 2,
+    "django/core/management/commands/sqlmigrate.py": 2,
+    "django/core/management/commands/sqlsequencereset.py": 2,
+    "django/core/management/commands/squashmigrations.py": 2,
+    "django/core/management/commands/testserver.py": 2,
+    "django/core/signals.py": 2,
+    "django/db/backends/base/creation.py": 2,
+    "django/db/backends/base/introspection.py": 2,
+    "django/db/migrations/executor.py": 2,
+    "django/db/migrations/operations/base.py": 2,
+    "django/db/migrations/operations/special.py": 2,
+    "django/db/migrations/writer.py": 2,
+    "django/contrib/gis/admin/widgets.py": 2,
+    "django/contrib/gis/forms/widgets.py": 2,
+    "django/core/management/color.py": 2,
+    "django/core/management/commands/runserver.py": 2,
+    "django/core/management/commands/sendtestemail.py": 2,
+    "django/core/management/templates.py": 2,
+    "django/core/signing.py": 2,
+    "django/middleware/locale.py": 2,
+    "django/template/defaultfilters.py": 2,
+    "django/template/defaulttags.py": 2,
+    "django/templatetags/i18n.py": 2,
+    "django/templatetags/l10n.py": 2,
+    "django/templatetags/tz.py": 2,
+    "django/contrib/humanize/templatetags/humanize.py": 2,
+    "django/db/backends/postgresql/utils.py": 2,
+    "django/db/backends/utils.py": 2,
+    "django/template/base.py": 2,
+    "django/utils/cache.py": 2,
+    "django/utils/dateformat.py": 2,
+    "django/utils/feedgenerator.py": 2,
+    "django/utils/timesince.py": 2,
+    "django/conf/locale/__init__.py": 2,
+    "django/contrib/admin/apps.py": 2,
+    "django/contrib/admin/forms.py": 2,
+    "django/contrib/admin/tests.py": 2,
+    "django/contrib/admindocs/apps.py": 2,
+    "django/contrib/auth/forms.py": 2,
+    "django/contrib/auth/validators.py": 2,
+    "django/contrib/contenttypes/apps.py": 2,
+    "django/contrib/flatpages/apps.py": 2,
+    "django/contrib/flatpages/forms.py": 2,
+    "django/contrib/gis/apps.py": 2,
+    "django/contrib/gis/forms/fields.py": 2,
+    "django/contrib/gis/views.py": 2,
+    "django/contrib/humanize/apps.py": 2,
+    "django/contrib/messages/apps.py": 2,
+    "django/contrib/postgres/forms/jsonb.py": 2,
+    "django/contrib/redirects/apps.py": 2,
+    "django/contrib/sessions/apps.py": 2,
+    "django/contrib/sitemaps/apps.py": 2,
+    "django/contrib/sites/apps.py": 2,
+    "django/contrib/staticfiles/apps.py": 2,
+    "django/contrib/syndication/apps.py": 2,
+    "django/utils/dates.py": 2,
+    "django/utils/translation/reloader.py": 2,
+    "django/utils/translation/template.py": 2,
+    "django/utils/translation/trans_null.py": 2,
+    "django/views/csrf.py": 2,
+    "django/views/i18n.py": 2,
+    "django/views/static.py": 2,
+    "django/contrib/postgres/aggregates/general.py": 2,
+    "django/db/backends/mysql/compiler.py": 2,
+    "django/contrib/admindocs/middleware.py": 2,
+    "django/contrib/flatpages/middleware.py": 2,
+    "django/contrib/messages/middleware.py": 2,
+    "django/contrib/sites/middleware.py": 2,
+    "django/middleware/cache.py": 2,
+    "django/middleware/clickjacking.py": 2,
+    "django/middleware/gzip.py": 2,
+    "django/middleware/http.py": 2,
+    "django/middleware/security.py": 2,
+    "django/template/__init__.py": 2,
+    "django/template/backends/django.py": 2,
+    "django/contrib/gis/db/models/sql/__init__.py": 2,
+    "django/contrib/gis/geos/__init__.py": 2,
+    "django/contrib/gis/db/backends/oracle/operations.py": 2,
+    "django/db/backends/oracle/utils.py": 2,
+    "django/contrib/gis/db/backends/mysql/schema.py": 2,
+    "django/contrib/gis/db/backends/spatialite/schema.py": 2,
+    "django/contrib/postgres/operations.py": 2,
+    "django/db/backends/oracle/features.py": 2,
+    "django/db/backends/oracle/schema.py": 2,
+    "django/db/migrations/exceptions.py": 2,
+    "django/contrib/gis/geos/geometry.py": 2,
+    "django/conf/global_settings.py": 2,
+    "django/conf/urls/i18n.py": 2,
+    "django/contrib/auth/checks.py": 2,
+    "django/contrib/auth/tokens.py": 2,
+    "django/contrib/flatpages/templatetags/flatpages.py": 2,
+    "django/contrib/flatpages/views.py": 2,
+    "django/contrib/gis/shortcuts.py": 2,
+    "django/contrib/messages/storage/__init__.py": 2,
+    "django/contrib/messages/storage/base.py": 2,
+    "django/contrib/messages/storage/cookie.py": 2,
+    "django/contrib/messages/storage/session.py": 2,
+    "django/contrib/messages/utils.py": 2,
+    "django/contrib/sessions/backends/cache.py": 2,
+    "django/contrib/sessions/backends/cached_db.py": 2,
+    "django/contrib/sessions/management/commands/clearsessions.py": 2,
+    "django/contrib/staticfiles/handlers.py": 2,
+    "django/contrib/staticfiles/management/commands/runserver.py": 2,
+    "django/contrib/staticfiles/urls.py": 2,
+    "django/contrib/staticfiles/views.py": 2,
+    "django/core/cache/__init__.py": 2,
+    "django/core/checks/caches.py": 2,
+    "django/core/checks/security/base.py": 2,
+    "django/core/checks/security/csrf.py": 2,
+    "django/core/checks/security/sessions.py": 2,
+    "django/core/checks/templates.py": 2,
+    "django/core/checks/translation.py": 2,
+    "django/core/checks/urls.py": 2,
+    "django/core/files/uploadedfile.py": 2,
+    "django/core/files/uploadhandler.py": 2,
+    "django/core/mail/__init__.py": 2,
+    "django/core/mail/backends/smtp.py": 2,
+    "django/core/mail/message.py": 2,
+    "django/core/management/commands/compilemessages.py": 2,
+    "django/core/management/commands/diffsettings.py": 2,
+    "django/core/serializers/__init__.py": 2,
+    "django/db/migrations/loader.py": 2,
+    "django/dispatch/dispatcher.py": 2,
+    "django/templatetags/static.py": 2,
+    "django/utils/crypto.py": 2,
+    "django/utils/log.py": 2,
+    "django/utils/numberformat.py": 2,
+    "scripts/manage_translations.py": 2,
+    "django/__main__.py": 2,
+    "django/bin/django-admin.py": 2,
+    "django/contrib/sessions/backends/signed_cookies.py": 2,
+    "django/core/mail/backends/locmem.py": 2,
+    "django/core/management/commands/check.py": 2,
+    "django/db/backends/mysql/validation.py": 2,
+    "django/db/backends/oracle/validation.py": 2,
+    "django/db/models/utils.py": 2,
+    "django/db/migrations/migration.py": 2,
+    "django/contrib/admin/templatetags/log.py": 2,
+    "django/contrib/admin/templatetags/base.py": 2,
+    "django/template/loader.py": 2,
+    "django/views/decorators/debug.py": 2,
+    "django/conf/urls/__init__.py": 2,
+    "django/contrib/admindocs/urls.py": 2,
+    "django/contrib/admindocs/utils.py": 2,
+    "django/contrib/auth/urls.py": 2,
+    "django/contrib/flatpages/urls.py": 2,
+    "django/contrib/sitemaps/views.py": 2,
+    "django/urls/converters.py": 2,
+    "django/urls/exceptions.py": 2,
+    "django/utils/datetime_safe.py": 2,
+    "django/template/library.py": 2,
+    "django/contrib/auth/signals.py": 2,
+    "django/contrib/contenttypes/checks.py": 2,
+    "django/db/backends/__init__.py": 2,
+    "django/db/migrations/operations/utils.py": 2,
+    "django/db/backends/postgresql/introspection.py": 2,
+    "django/db/backends/sqlite3/introspection.py": 2,
+    "django/contrib/gis/db/backends/spatialite/adapter.py": 2,
+    "django/contrib/gis/db/backends/utils.py": 2,
+    "django/contrib/gis/geos/prototypes/io.py": 2,
+    "django/db/backends/sqlite3/client.py": 2,
+    "django/db/backends/sqlite3/creation.py": 2,
+    "django/db/backends/sqlite3/features.py": 2,
+    "django/contrib/gis/db/backends/base/adapter.py": 2,
+    "django/contrib/gis/db/backends/mysql/base.py": 2,
+    "django/db/backends/mysql/client.py": 2,
+    "django/db/backends/mysql/creation.py": 2,
+    "django/contrib/gis/gdal/datasource.py": 2,
+    "django/contrib/gis/gdal/driver.py": 2,
+    "django/contrib/gis/gdal/feature.py": 2,
+    "django/contrib/gis/gdal/field.py": 2,
+    "django/contrib/gis/gdal/geometries.py": 2,
+    "django/contrib/gis/gdal/layer.py": 2,
+    "django/contrib/gis/gdal/raster/band.py": 2,
+    "django/contrib/gis/gdal/srs.py": 2,
+    "django/core/mail/utils.py": 2,
+    "django/core/management/utils.py": 2,
+    "django/contrib/gis/db/backends/base/features.py": 2,
+    "django/contrib/gis/db/backends/oracle/models.py": 2,
+    "django/contrib/gis/__init__.py": 2,
+    "django/contrib/gis/db/backends/oracle/schema.py": 2,
+    "django/contrib/gis/forms/__init__.py": 2,
+    "django/contrib/gis/gdal/__init__.py": 2,
+    "django/contrib/gis/gdal/error.py": 2
+  },
+  "parent": {
+    "django/contrib/postgres/fields/array.py": "django/db/models/lookups.py",
+    "django/contrib/postgres/fields/jsonb.py": "django/db/models/lookups.py",
+    "django/contrib/postgres/lookups.py": "django/db/models/lookups.py",
+    "django/contrib/postgres/search.py": "django/db/models/lookups.py",
+    "django/core/exceptions.py": "django/db/models/lookups.py",
+    "django/db/models/__init__.py": "django/db/models/lookups.py",
+    "django/db/models/fields/__init__.py": "django/db/models/lookups.py",
+    "django/db/models/fields/related_lookups.py": "django/db/models/lookups.py",
+    "django/db/models/functions/__init__.py": "django/db/models/lookups.py",
+    "django/db/models/functions/datetime.py": "django/db/models/lookups.py",
+    "django/db/models/functions/math.py": "django/db/models/lookups.py",
+    "django/db/models/functions/text.py": "django/db/models/lookups.py",
+    "django/utils/datastructures.py": "django/db/models/lookups.py",
+    "django/utils/functional.py": "django/db/models/lookups.py",
+    "django/contrib/admin/__init__.py": "django/contrib/admin/filters.py",
+    "django/contrib/admin/options.py": "django/contrib/admin/filters.py",
+    "django/db/__init__.py": "django/contrib/admin/filters.py",
+    "django/utils/__init__.py": "django/contrib/admin/filters.py",
+    "django/utils/timezone.py": "django/contrib/admin/filters.py",
+    "django/utils/translation/__init__.py": "django/contrib/admin/filters.py",
+    "django/db/models/aggregates.py": "django/db/models/sql/query.py",
+    "django/db/models/constants.py": "django/db/models/sql/query.py",
+    "django/db/models/constraints.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/__init__.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/compiler.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/constants.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/datastructures.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/subqueries.py": "django/db/models/sql/query.py",
+    "django/db/models/sql/where.py": "django/db/models/sql/query.py",
+    "django/utils/deprecation.py": "django/db/models/sql/query.py",
+    "django/utils/tree.py": "django/db/models/sql/query.py",
+    "django/contrib/admin/checks.py": "django/db/models/expressions.py",
+    "django/contrib/admin/views/main.py": "django/db/models/expressions.py",
+    "django/contrib/gis/db/models/functions.py": "django/db/models/expressions.py",
+    "django/contrib/postgres/aggregates/mixins.py": "django/db/models/expressions.py",
+    "django/db/backends/oracle/operations.py": "django/db/models/expressions.py",
+    "django/db/models/functions/comparison.py": "django/db/models/expressions.py",
+    "django/db/models/functions/window.py": "django/db/models/expressions.py",
+    "django/db/utils.py": "django/db/models/expressions.py",
+    "django/utils/deconstruct.py": "django/db/models/expressions.py",
+    "django/utils/hashable.py": "django/db/models/expressions.py",
+    "django/conf/__init__.py": "django/db/models/query.py",
+    "django/core/__init__.py": "django/db/models/query.py",
+    "django/db/models/base.py": "django/db/models/query.py",
+    "django/db/models/deletion.py": "django/db/models/query.py",
+    "django/db/models/fields/related_descriptors.py": "django/db/models/query.py",
+    "django/db/models/manager.py": "django/db/models/query.py",
+    "django/db/transaction.py": "django/db/models/query.py",
+    "django/utils/version.py": "django/db/models/query.py",
+    "django/views/generic/list.py": "django/db/models/query.py",
+    "django/contrib/admin/actions.py": "django/contrib/admin/utils.py",
+    "django/contrib/admin/helpers.py": "django/contrib/admin/utils.py",
+    "django/contrib/admin/models.py": "django/contrib/admin/utils.py",
+    "django/contrib/admin/templatetags/admin_list.py": "django/contrib/admin/utils.py",
+    "django/contrib/admin/templatetags/admin_urls.py": "django/contrib/admin/utils.py",
+    "django/contrib/auth/admin.py": "django/contrib/admin/utils.py",
+    "django/forms/utils.py": "django/contrib/admin/utils.py",
+    "django/urls/__init__.py": "django/contrib/admin/utils.py",
+    "django/utils/formats.py": "django/contrib/admin/utils.py",
+    "django/utils/html.py": "django/contrib/admin/utils.py",
+    "django/utils/text.py": "django/contrib/admin/utils.py",
+    "django/contrib/auth/apps.py": "django/db/models/query_utils.py",
+    "django/contrib/contenttypes/fields.py": "django/db/models/query_utils.py",
+    "django/contrib/gis/db/models/proxy.py": "django/db/models/query_utils.py",
+    "django/db/models/fields/related.py": "django/db/models/query_utils.py",
+    "django/db/models/indexes.py": "django/db/models/query_utils.py",
+    "django/db/models/options.py": "django/db/models/query_utils.py",
+    "django/contrib/gis/db/backends/spatialite/operations.py": "django/db/backends/sqlite3/operations.py",
+    "django/db/backends/base/operations.py": "django/db/backends/sqlite3/operations.py",
+    "django/db/backends/sqlite3/base.py": "django/db/backends/sqlite3/operations.py",
+    "django/utils/dateparse.py": "django/db/backends/sqlite3/operations.py",
+    "django/utils/duration.py": "django/db/backends/sqlite3/operations.py",
+    "django/contrib/gis/db/backends/mysql/operations.py": "django/db/backends/mysql/operations.py",
+    "django/db/backends/mysql/base.py": "django/db/backends/mysql/operations.py",
+    "django/utils/encoding.py": "django/db/backends/mysql/operations.py",
+    "django/contrib/gis/db/models/__init__.py": "django/contrib/gis/db/models/lookups.py",
+    "django/contrib/gis/db/models/fields.py": "django/contrib/gis/db/models/lookups.py",
+    "django/contrib/gis/measure.py": "django/contrib/gis/db/models/lookups.py",
+    "django/contrib/postgres/__init__.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/fields/__init__.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/fields/hstore.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/fields/utils.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/forms/__init__.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/utils.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/validators.py": "django/contrib/postgres/fields/array.py",
+    "django/core/checks/__init__.py": "django/contrib/postgres/fields/array.py",
+    "django/db/models/fields/mixins.py": "django/contrib/postgres/fields/array.py",
+    "django/contrib/postgres/apps.py": "django/contrib/postgres/lookups.py",
+    "django/contrib/postgres/fields/ranges.py": "django/contrib/postgres/lookups.py",
+    "django/apps/config.py": "django/core/exceptions.py",
+    "django/apps/registry.py": "django/core/exceptions.py",
+    "django/conf/urls/static.py": "django/core/exceptions.py",
+    "django/contrib/admin/exceptions.py": "django/core/exceptions.py",
+    "django/contrib/admin/sites.py": "django/core/exceptions.py",
+    "django/contrib/admin/widgets.py": "django/core/exceptions.py",
+    "django/contrib/admindocs/views.py": "django/core/exceptions.py",
+    "django/contrib/auth/__init__.py": "django/core/exceptions.py",
+    "django/contrib/auth/decorators.py": "django/core/exceptions.py",
+    "django/contrib/auth/hashers.py": "django/core/exceptions.py",
+    "django/contrib/auth/management/__init__.py": "django/core/exceptions.py",
+    "django/contrib/auth/management/commands/changepassword.py": "django/core/exceptions.py",
+    "django/contrib/auth/management/commands/createsuperuser.py": "django/core/exceptions.py",
+    "django/contrib/auth/middleware.py": "django/core/exceptions.py",
+    "django/contrib/auth/mixins.py": "django/core/exceptions.py",
+    "django/contrib/auth/models.py": "django/core/exceptions.py",
+    "django/contrib/auth/password_validation.py": "django/core/exceptions.py",
+    "django/contrib/auth/views.py": "django/core/exceptions.py",
+    "django/contrib/contenttypes/admin.py": "django/core/exceptions.py",
+    "django/contrib/contenttypes/views.py": "django/core/exceptions.py",
+    "django/contrib/flatpages/sitemaps.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/postgis/operations.py": "django/core/exceptions.py",
+    "django/contrib/gis/db/backends/spatialite/base.py": "django/core/exceptions.py",
+    "django/contrib/gis/gdal/libgdal.py": "django/core/exceptions.py",
+    "django/contrib/gis/geoip2/base.py": "django/core/exceptions.py",
+    "django/contrib/gis/geos/libgeos.py": "django/core/exceptions.py",
+    "django/contrib/gis/sitemaps/views.py": "django/core/exceptions.py",
+    "django/contrib/gis/utils/__init__.py": "django/core/exceptions.py",
+    "django/contrib/gis/utils/layermapping.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/array.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/hstore.py": "django/core/exceptions.py",
+    "django/contrib/postgres/forms/ranges.py": "django/core/exceptions.py",
+    "django/contrib/redirects/middleware.py": "django/core/exceptions.py",
+    "django/contrib/sessions/backends/base.py": "django/core/exceptions.py",
+    "django/contrib/sessions/backends/db.py": "django/core/exceptions.py",
+    "django/contrib/sessions/backends/file.py": "django/core/exceptions.py",
+    "django/contrib/sessions/exceptions.py": "django/core/exceptions.py",
+    "django/contrib/sessions/middleware.py": "django/core/exceptions.py",
+    "django/contrib/sitemaps/__init__.py": "django/core/exceptions.py",
+    "django/contrib/sites/managers.py": "django/core/exceptions.py",
+    "django/contrib/sites/models.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/finders.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/storage.py": "django/core/exceptions.py",
+    "django/contrib/staticfiles/utils.py": "django/core/exceptions.py",
+    "django/contrib/syndication/views.py": "django/core/exceptions.py",
+    "django/core/cache/backends/base.py": "django/core/exceptions.py",
+    "django/core/files/storage.py": "django/core/exceptions.py",
+    "django/core/handlers/asgi.py": "django/core/exceptions.py",
+    "django/core/handlers/base.py": "django/core/exceptions.py",
+    "django/core/handlers/exception.py": "django/core/exceptions.py",
+    "django/core/mail/backends/filebased.py": "django/core/exceptions.py",
+    "django/core/management/__init__.py": "django/core/exceptions.py",
+    "django/core/management/base.py": "django/core/exceptions.py",
+    "django/core/management/commands/loaddata.py": "django/core/exceptions.py",
+    "django/core/management/commands/makemessages.py": "django/core/exceptions.py",
+    "django/core/serializers/base.py": "django/core/exceptions.py",
+    "django/core/serializers/xml_serializer.py": "django/core/exceptions.py",
+    "django/core/servers/basehttp.py": "django/core/exceptions.py",
+    "django/core/validators.py": "django/core/exceptions.py",
+    "django/db/backends/base/base.py": "django/core/exceptions.py",
+    "django/db/backends/dummy/base.py": "django/core/exceptions.py",
+    "django/db/backends/oracle/base.py": "django/core/exceptions.py",
+    "django/db/backends/postgresql/base.py": "django/core/exceptions.py",
+    "django/db/migrations/operations/fields.py": "django/core/exceptions.py",
+    "django/db/models/fields/reverse_related.py": "django/core/exceptions.py",
+    "django/forms/__init__.py": "django/core/exceptions.py",
+    "django/forms/fields.py": "django/core/exceptions.py",
+    "django/forms/forms.py": "django/core/exceptions.py",
+    "django/forms/formsets.py": "django/core/exceptions.py",
+    "django/forms/models.py": "django/core/exceptions.py",
+    "django/http/multipartparser.py": "django/core/exceptions.py",
+    "django/http/request.py": "django/core/exceptions.py",
+    "django/http/response.py": "django/core/exceptions.py",
+    "django/middleware/common.py": "django/core/exceptions.py",
+    "django/middleware/csrf.py": "django/core/exceptions.py",
+    "django/template/backends/base.py": "django/core/exceptions.py",
+    "django/template/backends/dummy.py": "django/core/exceptions.py",
+    "django/template/engine.py": "django/core/exceptions.py",
+    "django/template/loaders/filesystem.py": "django/core/exceptions.py",
+    "django/template/utils.py": "django/core/exceptions.py",
+    "django/urls/conf.py": "django/core/exceptions.py",
+    "django/urls/resolvers.py": "django/core/exceptions.py",
+    "django/urls/utils.py": "django/core/exceptions.py",
+    "django/utils/_os.py": "django/core/exceptions.py",
+    "django/utils/asyncio.py": "django/core/exceptions.py",
+    "django/utils/http.py": "django/core/exceptions.py",
+    "django/utils/ipv6.py": "django/core/exceptions.py",
+    "django/utils/translation/trans_real.py": "django/core/exceptions.py",
+    "django/views/generic/base.py": "django/core/exceptions.py",
+    "django/views/generic/dates.py": "django/core/exceptions.py",
+    "django/views/generic/detail.py": "django/core/exceptions.py",
+    "django/views/generic/edit.py": "django/core/exceptions.py",
+    "django/contrib/admin/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/admin/migrations/0002_logentry_remove_auto_add.py": "django/db/models/__init__.py",
+    "django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py": "django/db/models/__init__.py",
+    "django/contrib/auth/backends.py": "django/db/models/__init__.py",
+    "django/contrib/auth/base_user.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0002_alter_permission_name_max_length.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0003_alter_user_email_max_length.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0004_alter_user_username_opts.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0005_alter_user_last_login_null.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0008_alter_user_username_max_length.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0010_alter_group_name_max_length.py": "django/db/models/__init__.py",
+    "django/contrib/auth/migrations/0011_update_proxy_permissions.py": "django/db/models/__init__.py",
+    "django/contrib/contenttypes/forms.py": "django/db/models/__init__.py",
+    "django/contrib/contenttypes/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/contenttypes/migrations/0002_remove_content_type_name.py": "django/db/models/__init__.py",
+    "django/contrib/contenttypes/models.py": "django/db/models/__init__.py",
+    "django/contrib/flatpages/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/flatpages/models.py": "django/db/models/__init__.py",
+    "django/contrib/gis/db/backends/postgis/models.py": "django/db/models/__init__.py",
+    "django/contrib/gis/db/backends/spatialite/models.py": "django/db/models/__init__.py",
+    "django/contrib/gis/db/models/sql/conversion.py": "django/db/models/__init__.py",
+    "django/contrib/gis/sitemaps/kml.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/aggregates/statistics.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/constraints.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/fields/citext.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/functions.py": "django/db/models/__init__.py",
+    "django/contrib/postgres/indexes.py": "django/db/models/__init__.py",
+    "django/contrib/redirects/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/redirects/models.py": "django/db/models/__init__.py",
+    "django/contrib/sessions/base_session.py": "django/db/models/__init__.py",
+    "django/contrib/sessions/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/sites/migrations/0001_initial.py": "django/db/models/__init__.py",
+    "django/contrib/sites/migrations/0002_alter_domain_unique.py": "django/db/models/__init__.py",
+    "django/core/cache/backends/db.py": "django/db/models/__init__.py",
+    "django/core/checks/messages.py": "django/db/models/__init__.py",
+    "django/core/checks/model_checks.py": "django/db/models/__init__.py",
+    "django/core/management/commands/createcachetable.py": "django/db/models/__init__.py",
+    "django/core/management/sql.py": "django/db/models/__init__.py",
+    "django/core/serializers/python.py": "django/db/models/__init__.py",
+    "django/core/serializers/pyyaml.py": "django/db/models/__init__.py",
+    "django/db/backends/base/schema.py": "django/db/models/__init__.py",
+    "django/db/backends/mysql/schema.py": "django/db/models/__init__.py",
+    "django/db/backends/oracle/functions.py": "django/db/models/__init__.py",
+    "django/db/backends/oracle/introspection.py": "django/db/models/__init__.py",
+    "django/db/backends/postgresql/operations.py": "django/db/models/__init__.py",
+    "django/db/backends/sqlite3/schema.py": "django/db/models/__init__.py",
+    "django/db/migrations/autodetector.py": "django/db/models/__init__.py",
+    "django/db/migrations/operations/models.py": "django/db/models/__init__.py",
+    "django/db/migrations/recorder.py": "django/db/models/__init__.py",
+    "django/db/migrations/serializer.py": "django/db/models/__init__.py",
+    "django/db/migrations/state.py": "django/db/models/__init__.py",
+    "django/db/models/enums.py": "django/db/models/__init__.py",
+    "django/db/models/fields/files.py": "django/db/models/__init__.py",
+    "django/db/models/fields/proxy.py": "django/db/models/__init__.py",
+    "django/db/models/signals.py": "django/db/models/__init__.py",
+    "django/__init__.py": "django/db/models/fields/__init__.py",
+    "django/apps/__init__.py": "django/db/models/fields/__init__.py",
+    "django/db/migrations/questioner.py": "django/db/models/fields/__init__.py",
+    "django/db/models/functions/mixins.py": "django/db/models/fields/__init__.py",
+    "django/utils/itercompat.py": "django/db/models/fields/__init__.py",
+    "django/core/management/commands/shell.py": "django/utils/datastructures.py",
+    "django/db/backends/mysql/introspection.py": "django/utils/datastructures.py",
+    "django/forms/widgets.py": "django/utils/datastructures.py",
+    "django/views/debug.py": "django/utils/datastructures.py",
+    "django/contrib/gis/db/backends/base/operations.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/mysql/features.py": "django/utils/functional.py",
+    "django/contrib/gis/db/backends/spatialite/features.py": "django/utils/functional.py",
+    "django/contrib/gis/db/models/aggregates.py": "django/utils/functional.py",
+    "django/contrib/gis/gdal/raster/source.py": "django/utils/functional.py",
+    "django/contrib/staticfiles/management/commands/collectstatic.py": "django/utils/functional.py",
+    "django/core/cache/backends/memcached.py": "django/utils/functional.py",
+    "django/core/files/base.py": "django/utils/functional.py",
+    "django/core/handlers/wsgi.py": "django/utils/functional.py",
+    "django/core/paginator.py": "django/utils/functional.py",
+    "django/core/serializers/json.py": "django/utils/functional.py",
+    "django/db/backends/base/features.py": "django/utils/functional.py",
+    "django/db/backends/mysql/features.py": "django/utils/functional.py",
+    "django/db/backends/oracle/creation.py": "django/utils/functional.py",
+    "django/db/backends/postgresql/features.py": "django/utils/functional.py",
+    "django/forms/boundfield.py": "django/utils/functional.py",
+    "django/forms/renderers.py": "django/utils/functional.py",
+    "django/shortcuts.py": "django/utils/functional.py",
+    "django/template/backends/jinja2.py": "django/utils/functional.py",
+    "django/template/backends/utils.py": "django/utils/functional.py",
+    "django/template/context_processors.py": "django/utils/functional.py",
+    "django/urls/base.py": "django/utils/functional.py",
+    "django/utils/autoreload.py": "django/utils/functional.py",
+    "django/utils/safestring.py": "django/utils/functional.py",
+    "django/contrib/admin/decorators.py": "django/contrib/admin/__init__.py",
+    "django/contrib/flatpages/admin.py": "django/contrib/admin/__init__.py",
+    "django/contrib/gis/admin/__init__.py": "django/contrib/admin/__init__.py",
+    "django/contrib/gis/admin/options.py": "django/contrib/admin/__init__.py",
+    "django/contrib/redirects/admin.py": "django/contrib/admin/__init__.py",
+    "django/contrib/sites/admin.py": "django/contrib/admin/__init__.py",
+    "django/utils/module_loading.py": "django/contrib/admin/__init__.py",
+    "django/contrib/__init__.py": "django/contrib/admin/options.py",
+    "django/contrib/admin/views/autocomplete.py": "django/contrib/admin/options.py",
+    "django/contrib/messages/__init__.py": "django/contrib/admin/options.py",
+    "django/http/__init__.py": "django/contrib/admin/options.py",
+    "django/template/response.py": "django/contrib/admin/options.py",
+    "django/utils/decorators.py": "django/contrib/admin/options.py",
+    "django/views/decorators/csrf.py": "django/contrib/admin/options.py",
+    "django/views/generic/__init__.py": "django/contrib/admin/options.py",
+    "django/contrib/auth/handlers/modwsgi.py": "django/db/__init__.py",
+    "django/contrib/auth/migrations/0006_require_contenttypes_0002.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/management/__init__.py": "django/db/__init__.py",
+    "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py": "django/db/__init__.py",
+    "django/contrib/gis/utils/srs.py": "django/db/__init__.py",
+    "django/contrib/postgres/signals.py": "django/db/__init__.py",
+    "django/contrib/sites/management.py": "django/db/__init__.py",
+    "django/core/checks/database.py": "django/db/__init__.py",
+    "django/core/management/commands/dbshell.py": "django/db/__init__.py",
+    "django/core/management/commands/dumpdata.py": "django/db/__init__.py",
+    "django/core/management/commands/flush.py": "django/db/__init__.py",
+    "django/core/management/commands/inspectdb.py": "django/db/__init__.py",
+    "django/core/management/commands/makemigrations.py": "django/db/__init__.py",
+    "django/core/management/commands/migrate.py": "django/db/__init__.py",
+    "django/core/management/commands/showmigrations.py": "django/db/__init__.py",
+    "django/core/management/commands/sqlflush.py": "django/db/__init__.py",
+    "django/core/management/commands/sqlmigrate.py": "django/db/__init__.py",
+    "django/core/management/commands/sqlsequencereset.py": "django/db/__init__.py",
+    "django/core/management/commands/squashmigrations.py": "django/db/__init__.py",
+    "django/core/management/commands/testserver.py": "django/db/__init__.py",
+    "django/core/signals.py": "django/db/__init__.py",
+    "django/db/backends/base/creation.py": "django/db/__init__.py",
+    "django/db/backends/base/introspection.py": "django/db/__init__.py",
+    "django/db/migrations/executor.py": "django/db/__init__.py",
+    "django/db/migrations/operations/base.py": "django/db/__init__.py",
+    "django/db/migrations/operations/special.py": "django/db/__init__.py",
+    "django/db/migrations/writer.py": "django/db/__init__.py",
+    "django/contrib/gis/admin/widgets.py": "django/utils/__init__.py",
+    "django/contrib/gis/forms/widgets.py": "django/utils/__init__.py",
+    "django/core/management/color.py": "django/utils/__init__.py",
+    "django/core/management/commands/runserver.py": "django/utils/__init__.py",
+    "django/core/management/commands/sendtestemail.py": "django/utils/__init__.py",
+    "django/core/management/templates.py": "django/utils/__init__.py",
+    "django/core/signing.py": "django/utils/__init__.py",
+    "django/middleware/locale.py": "django/utils/__init__.py",
+    "django/template/defaultfilters.py": "django/utils/__init__.py",
+    "django/template/defaulttags.py": "django/utils/__init__.py",
+    "django/templatetags/i18n.py": "django/utils/__init__.py",
+    "django/templatetags/l10n.py": "django/utils/__init__.py",
+    "django/templatetags/tz.py": "django/utils/__init__.py",
+    "django/contrib/humanize/templatetags/humanize.py": "django/utils/timezone.py",
+    "django/db/backends/postgresql/utils.py": "django/utils/timezone.py",
+    "django/db/backends/utils.py": "django/utils/timezone.py",
+    "django/template/base.py": "django/utils/timezone.py",
+    "django/utils/cache.py": "django/utils/timezone.py",
+    "django/utils/dateformat.py": "django/utils/timezone.py",
+    "django/utils/feedgenerator.py": "django/utils/timezone.py",
+    "django/utils/timesince.py": "django/utils/timezone.py",
+    "django/conf/locale/__init__.py": "django/utils/translation/__init__.py",
+    "django/contrib/admin/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/admin/forms.py": "django/utils/translation/__init__.py",
+    "django/contrib/admin/tests.py": "django/utils/translation/__init__.py",
+    "django/contrib/admindocs/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/auth/forms.py": "django/utils/translation/__init__.py",
+    "django/contrib/auth/validators.py": "django/utils/translation/__init__.py",
+    "django/contrib/contenttypes/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/flatpages/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/flatpages/forms.py": "django/utils/translation/__init__.py",
+    "django/contrib/gis/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/gis/forms/fields.py": "django/utils/translation/__init__.py",
+    "django/contrib/gis/views.py": "django/utils/translation/__init__.py",
+    "django/contrib/humanize/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/messages/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/postgres/forms/jsonb.py": "django/utils/translation/__init__.py",
+    "django/contrib/redirects/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/sessions/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/sitemaps/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/sites/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/staticfiles/apps.py": "django/utils/translation/__init__.py",
+    "django/contrib/syndication/apps.py": "django/utils/translation/__init__.py",
+    "django/utils/dates.py": "django/utils/translation/__init__.py",
+    "django/utils/translation/reloader.py": "django/utils/translation/__init__.py",
+    "django/utils/translation/template.py": "django/utils/translation/__init__.py",
+    "django/utils/translation/trans_null.py": "django/utils/translation/__init__.py",
+    "django/views/csrf.py": "django/utils/translation/__init__.py",
+    "django/views/i18n.py": "django/utils/translation/__init__.py",
+    "django/views/static.py": "django/utils/translation/__init__.py",
+    "django/contrib/postgres/aggregates/general.py": "django/db/models/aggregates.py",
+    "django/db/backends/mysql/compiler.py": "django/db/models/sql/__init__.py",
+    "django/contrib/admindocs/middleware.py": "django/utils/deprecation.py",
+    "django/contrib/flatpages/middleware.py": "django/utils/deprecation.py",
+    "django/contrib/messages/middleware.py": "django/utils/deprecation.py",
+    "django/contrib/sites/middleware.py": "django/utils/deprecation.py",
+    "django/middleware/cache.py": "django/utils/deprecation.py",
+    "django/middleware/clickjacking.py": "django/utils/deprecation.py",
+    "django/middleware/gzip.py": "django/utils/deprecation.py",
+    "django/middleware/http.py": "django/utils/deprecation.py",
+    "django/middleware/security.py": "django/utils/deprecation.py",
+    "django/template/__init__.py": "django/contrib/admin/checks.py",
+    "django/template/backends/django.py": "django/contrib/admin/checks.py",
+    "django/contrib/gis/db/models/sql/__init__.py": "django/contrib/gis/db/models/functions.py",
+    "django/contrib/gis/geos/__init__.py": "django/contrib/gis/db/models/functions.py",
+    "django/contrib/gis/db/backends/oracle/operations.py": "django/db/backends/oracle/operations.py",
+    "django/db/backends/oracle/utils.py": "django/db/backends/oracle/operations.py",
+    "django/contrib/gis/db/backends/mysql/schema.py": "django/db/utils.py",
+    "django/contrib/gis/db/backends/spatialite/schema.py": "django/db/utils.py",
+    "django/contrib/postgres/operations.py": "django/db/utils.py",
+    "django/db/backends/oracle/features.py": "django/db/utils.py",
+    "django/db/backends/oracle/schema.py": "django/db/utils.py",
+    "django/db/migrations/exceptions.py": "django/db/utils.py",
+    "django/contrib/gis/geos/geometry.py": "django/utils/deconstruct.py",
+    "django/conf/global_settings.py": "django/conf/__init__.py",
+    "django/conf/urls/i18n.py": "django/conf/__init__.py",
+    "django/contrib/auth/checks.py": "django/conf/__init__.py",
+    "django/contrib/auth/tokens.py": "django/conf/__init__.py",
+    "django/contrib/flatpages/templatetags/flatpages.py": "django/conf/__init__.py",
+    "django/contrib/flatpages/views.py": "django/conf/__init__.py",
+    "django/contrib/gis/shortcuts.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/__init__.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/base.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/cookie.py": "django/conf/__init__.py",
+    "django/contrib/messages/storage/session.py": "django/conf/__init__.py",
+    "django/contrib/messages/utils.py": "django/conf/__init__.py",
+    "django/contrib/sessions/backends/cache.py": "django/conf/__init__.py",
+    "django/contrib/sessions/backends/cached_db.py": "django/conf/__init__.py",
+    "django/contrib/sessions/management/commands/clearsessions.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/handlers.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/management/commands/runserver.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/urls.py": "django/conf/__init__.py",
+    "django/contrib/staticfiles/views.py": "django/conf/__init__.py",
+    "django/core/cache/__init__.py": "django/conf/__init__.py",
+    "django/core/checks/caches.py": "django/conf/__init__.py",
+    "django/core/checks/security/base.py": "django/conf/__init__.py",
+    "django/core/checks/security/csrf.py": "django/conf/__init__.py",
+    "django/core/checks/security/sessions.py": "django/conf/__init__.py",
+    "django/core/checks/templates.py": "django/conf/__init__.py",
+    "django/core/checks/translation.py": "django/conf/__init__.py",
+    "django/core/checks/urls.py": "django/conf/__init__.py",
+    "django/core/files/uploadedfile.py": "django/conf/__init__.py",
+    "django/core/files/uploadhandler.py": "django/conf/__init__.py",
+    "django/core/mail/__init__.py": "django/conf/__init__.py",
+    "django/core/mail/backends/smtp.py": "django/conf/__init__.py",
+    "django/core/mail/message.py": "django/conf/__init__.py",
+    "django/core/management/commands/compilemessages.py": "django/conf/__init__.py",
+    "django/core/management/commands/diffsettings.py": "django/conf/__init__.py",
+    "django/core/serializers/__init__.py": "django/conf/__init__.py",
+    "django/db/migrations/loader.py": "django/conf/__init__.py",
+    "django/dispatch/dispatcher.py": "django/conf/__init__.py",
+    "django/templatetags/static.py": "django/conf/__init__.py",
+    "django/utils/crypto.py": "django/conf/__init__.py",
+    "django/utils/log.py": "django/conf/__init__.py",
+    "django/utils/numberformat.py": "django/conf/__init__.py",
+    "scripts/manage_translations.py": "django/conf/__init__.py",
+    "django/__main__.py": "django/core/__init__.py",
+    "django/bin/django-admin.py": "django/core/__init__.py",
+    "django/contrib/sessions/backends/signed_cookies.py": "django/core/__init__.py",
+    "django/core/mail/backends/locmem.py": "django/core/__init__.py",
+    "django/core/management/commands/check.py": "django/core/__init__.py",
+    "django/db/backends/mysql/validation.py": "django/core/__init__.py",
+    "django/db/backends/oracle/validation.py": "django/core/__init__.py",
+    "django/db/models/utils.py": "django/db/models/base.py",
+    "django/db/migrations/migration.py": "django/db/transaction.py",
+    "django/contrib/admin/templatetags/log.py": "django/contrib/admin/models.py",
+    "django/contrib/admin/templatetags/base.py": "django/contrib/admin/templatetags/admin_list.py",
+    "django/template/loader.py": "django/contrib/admin/templatetags/admin_list.py",
+    "django/views/decorators/debug.py": "django/contrib/auth/admin.py",
+    "django/conf/urls/__init__.py": "django/urls/__init__.py",
+    "django/contrib/admindocs/urls.py": "django/urls/__init__.py",
+    "django/contrib/admindocs/utils.py": "django/urls/__init__.py",
+    "django/contrib/auth/urls.py": "django/urls/__init__.py",
+    "django/contrib/flatpages/urls.py": "django/urls/__init__.py",
+    "django/contrib/sitemaps/views.py": "django/urls/__init__.py",
+    "django/urls/converters.py": "django/urls/__init__.py",
+    "django/urls/exceptions.py": "django/urls/__init__.py",
+    "django/utils/datetime_safe.py": "django/utils/formats.py",
+    "django/template/library.py": "django/utils/html.py",
+    "django/contrib/auth/signals.py": "django/contrib/auth/apps.py",
+    "django/contrib/contenttypes/checks.py": "django/contrib/contenttypes/fields.py",
+    "django/db/backends/__init__.py": "django/db/models/fields/related.py",
+    "django/db/migrations/operations/utils.py": "django/db/models/fields/related.py",
+    "django/db/backends/postgresql/introspection.py": "django/db/models/indexes.py",
+    "django/db/backends/sqlite3/introspection.py": "django/db/models/indexes.py",
+    "django/contrib/gis/db/backends/spatialite/adapter.py": "django/contrib/gis/db/backends/spatialite/operations.py",
+    "django/contrib/gis/db/backends/utils.py": "django/contrib/gis/db/backends/spatialite/operations.py",
+    "django/contrib/gis/geos/prototypes/io.py": "django/contrib/gis/db/backends/spatialite/operations.py",
+    "django/db/backends/sqlite3/client.py": "django/db/backends/sqlite3/base.py",
+    "django/db/backends/sqlite3/creation.py": "django/db/backends/sqlite3/base.py",
+    "django/db/backends/sqlite3/features.py": "django/db/backends/sqlite3/base.py",
+    "django/contrib/gis/db/backends/base/adapter.py": "django/contrib/gis/db/backends/mysql/operations.py",
+    "django/contrib/gis/db/backends/mysql/base.py": "django/contrib/gis/db/backends/mysql/operations.py",
+    "django/db/backends/mysql/client.py": "django/db/backends/mysql/base.py",
+    "django/db/backends/mysql/creation.py": "django/db/backends/mysql/base.py",
+    "django/contrib/gis/gdal/datasource.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/driver.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/feature.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/field.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/geometries.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/layer.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/raster/band.py": "django/utils/encoding.py",
+    "django/contrib/gis/gdal/srs.py": "django/utils/encoding.py",
+    "django/core/mail/utils.py": "django/utils/encoding.py",
+    "django/core/management/utils.py": "django/utils/encoding.py",
+    "django/contrib/gis/db/backends/base/features.py": "django/contrib/gis/db/models/__init__.py",
+    "django/contrib/gis/db/backends/oracle/models.py": "django/contrib/gis/db/models/__init__.py",
+    "django/contrib/gis/__init__.py": "django/contrib/gis/db/models/fields.py",
+    "django/contrib/gis/db/backends/oracle/schema.py": "django/contrib/gis/db/models/fields.py",
+    "django/contrib/gis/forms/__init__.py": "django/contrib/gis/db/models/fields.py",
+    "django/contrib/gis/gdal/__init__.py": "django/contrib/gis/db/models/fields.py",
+    "django/contrib/gis/gdal/error.py": "django/contrib/gis/db/models/fields.py"
+  },
+  "function_keys_top400": [
+    [
+      "django/db/models/sql/query.py",
+      "Query.promote_joins"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "JoinPromoter.update_join_types"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.build_filter"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.resolve_lookup_value"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "decorator.inner"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.demote_joins"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "inner.get_last_modified"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "condition.decorator"
+    ],
+    [
+      "django/db/models/query_utils.py",
+      "Q.resolve_expression"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "condition"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.delete_file"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.setup_joins"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.resolve_ref"
+    ],
+    [
+      "django/db/models/sql/datastructures.py",
+      "Join.promote"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.build_lookup"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.trim_start"
+    ],
+    [
+      "django/contrib/admin/utils.py",
+      "prepare_lookup_value"
+    ],
+    [
+      "django/middleware/http.py",
+      "ConditionalGetMiddleware.process_response"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "AllValuesFieldListFilter.choices"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.add_q"
+    ],
+    [
+      "django/contrib/gis/geos/polygon.py",
+      "Polygon.kml"
+    ],
+    [
+      "django/db/backends/sqlite3/operations.py",
+      "DatabaseOperations.last_executed_query"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query._add_q"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.add_fields"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.get_aggregation"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.as_oracle"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "AllValuesFieldListFilter.__init__"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.split_exclude"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "OuterRef.resolve_expression"
+    ],
+    [
+      "django/db/models/sql/subqueries.py",
+      "DeleteQuery.delete_qs"
+    ],
+    [
+      "django/views/decorators/http.py",
+      "last_modified"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "AllValuesFieldListFilter.expected_parameters"
+    ],
+    [
+      "django/db/migrations/graph.py",
+      "MigrationGraph.validate_consistency"
+    ],
+    [
+      "django/views/static.py",
+      "was_modified_since"
+    ],
+    [
+      "django/utils/regex_helper.py",
+      "flatten_result"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "YearLookup.as_sql"
+    ],
+    [
+      "django/utils/translation/trans_real.py",
+      "DjangoTranslation._new_gnu_trans"
+    ],
+    [
+      "django/contrib/sites/models.py",
+      "_simple_domain_name_validator"
+    ],
+    [
+      "django/db/backends/sqlite3/operations.py",
+      "DatabaseOperations._quote_params_for_last_executed_query"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "PostGISOperations.get_distance"
+    ],
+    [
+      "django/contrib/gis/db/backends/spatialite/operations.py",
+      "SpatiaLiteOperations.get_distance"
+    ],
+    [
+      "django/template/defaulttags.py",
+      "ForNode.render"
+    ],
+    [
+      "django/utils/cache.py",
+      "_if_modified_since_passes"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "BooleanField.to_python"
+    ],
+    [
+      "django/urls/resolvers.py",
+      "RoutePattern.match"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "BooleanFieldListFilter.__init__"
+    ],
+    [
+      "django/utils/html.py",
+      "avoid_wrapping"
+    ],
+    [
+      "django/contrib/auth/base_user.py",
+      "BaseUserManager.make_random_password"
+    ],
+    [
+      "django/template/response.py",
+      "SimpleTemplateResponse.__init__"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "RelatedFieldListFilter.choices"
+    ],
+    [
+      "django/db/models/query.py",
+      "Prefetch.__init__"
+    ],
+    [
+      "django/contrib/gis/db/backends/mysql/operations.py",
+      "MySQLOperations.get_distance"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "In.process_rhs"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.to_python"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.has_changed"
+    ],
+    [
+      "django/core/files/storage.py",
+      "Storage.get_modified_time"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.names_to_path"
+    ],
+    [
+      "django/db/models/fields/related_lookups.py",
+      "RelatedLookupMixin.get_prep_lookup"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "RelatedFieldListFilter.__init__"
+    ],
+    [
+      "django/utils/cache.py",
+      "_if_unmodified_since_passes"
+    ],
+    [
+      "django/utils/hashable.py",
+      "make_hashable"
+    ],
+    [
+      "django/contrib/postgres/fields/array.py",
+      "ArrayInLookup.get_prep_lookup"
+    ],
+    [
+      "django/db/models/enums.py",
+      "ChoicesMeta.__contains__"
+    ],
+    [
+      "django/db/models/fields/related_lookups.py",
+      "RelatedIn.get_prep_lookup"
+    ],
+    [
+      "django/contrib/admin/helpers.py",
+      "AdminReadonlyField.contents"
+    ],
+    [
+      "django/contrib/admin/tests.py",
+      "AdminSeleniumTestCase._assertOptionsValues"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.get_or_create"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.last_executed_query"
+    ],
+    [
+      "django/forms/utils.py",
+      "flatatt"
+    ],
+    [
+      "django/contrib/auth/admin.py",
+      "UserAdmin.lookup_allowed"
+    ],
+    [
+      "django/contrib/admin/utils.py",
+      "lookup_field"
+    ],
+    [
+      "django/db/backends/oracle/creation.py",
+      "DatabaseCreation._execute_allow_fail_statements"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "JoinPromoter.__init__"
+    ],
+    [
+      "django/db/models/sql/compiler.py",
+      "SQLInsertCompiler.prepare_value"
+    ],
+    [
+      "django/db/transaction.py",
+      "_non_atomic_requests"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "ChoicesFieldListFilter.__init__"
+    ],
+    [
+      "django/http/request.py",
+      "HttpHeaders.__getitem__"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet._validate_values_are_expressions"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "ChoicesFieldListFilter.choices"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict.values"
+    ],
+    [
+      "django/db/transaction.py",
+      "mark_for_rollback_on_error"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponseNotModified.content"
+    ],
+    [
+      "django/contrib/gis/db/models/lookups.py",
+      "DistanceLookupBase.process_rhs_params"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict.get"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/introspection.py",
+      "PostGISIntrospection.get_field_type"
+    ],
+    [
+      "django/db/models/base.py",
+      "Model._save_table"
+    ],
+    [
+      "django/forms/models.py",
+      "ModelMultipleChoiceField._check_values"
+    ],
+    [
+      "django/core/serializers/base.py",
+      "deserialize_m2m_values"
+    ],
+    [
+      "django/db/utils.py",
+      "DatabaseErrorWrapper.__call__"
+    ],
+    [
+      "django/forms/fields.py",
+      "BooleanField.validate"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "SimpleListFilter.choices"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.only"
+    ],
+    [
+      "django/contrib/admin/utils.py",
+      "display_for_value"
+    ],
+    [
+      "django/forms/fields.py",
+      "NullBooleanField.to_python"
+    ],
+    [
+      "django/core/serializers/base.py",
+      "DeserializedObject.save_deferred_fields"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.combine"
+    ],
+    [
+      "django/db/utils.py",
+      "ConnectionRouter.allow_migrate"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "BaseModelAdmin.lookup_allowed"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "OrderBy.as_oracle"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "ResolvedOuterRef.as_sql"
+    ],
+    [
+      "django/forms/widgets.py",
+      "NullBooleanSelect.format_value"
+    ],
+    [
+      "django/core/mail/message.py",
+      "EmailMessage._set_list_header_if_not_empty"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "BooleanFieldListFilter.expected_parameters"
+    ],
+    [
+      "django/db/utils.py",
+      "ConnectionRouter.allow_relation"
+    ],
+    [
+      "django/views/generic/dates.py",
+      "_get_next_prev"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.prepare_value"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "last"
+    ],
+    [
+      "django/utils/cache.py",
+      "_not_modified"
+    ],
+    [
+      "django/db/models/query.py",
+      "prefetch_related_objects"
+    ],
+    [
+      "django/forms/widgets.py",
+      "CheckboxInput.value_from_datadict"
+    ],
+    [
+      "django/db/models/aggregates.py",
+      "Aggregate.resolve_expression"
+    ],
+    [
+      "django/forms/widgets.py",
+      "MultiWidget.decompress"
+    ],
+    [
+      "django/db/backends/oracle/introspection.py",
+      "DatabaseIntrospection.get_field_type"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "FieldGetDbPrepValueIterableMixin.get_prep_lookup"
+    ],
+    [
+      "django/db/models/functions/datetime.py",
+      "Extract.resolve_expression"
+    ],
+    [
+      "django/db/models/base.py",
+      "Model.save"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "SimpleListFilter.__init__"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "BooleanFieldListFilter.choices"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.bump_prefix"
+    ],
+    [
+      "django/db/models/base.py",
+      "Model._perform_unique_checks"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponseBase.make_bytes"
+    ],
+    [
+      "django/db/models/base.py",
+      "Model.refresh_from_db"
+    ],
+    [
+      "django/contrib/gis/geos/mutable_list.py",
+      "ListMixin._set_slice"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "filesizeformat"
+    ],
+    [
+      "django/db/models/functions/text.py",
+      "Reverse.as_oracle"
+    ],
+    [
+      "django/utils/html.py",
+      "format_html_join"
+    ],
+    [
+      "django/db/transaction.py",
+      "non_atomic_requests"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "length_is"
+    ],
+    [
+      "django/contrib/admin/sites.py",
+      "AdminSite.admin_view"
+    ],
+    [
+      "django/db/models/sql/compiler.py",
+      "SQLInsertCompiler.as_sql"
+    ],
+    [
+      "django/utils/cache.py",
+      "get_conditional_response"
+    ],
+    [
+      "django/db/models/enums.py",
+      "TextChoices._generate_next_value_"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references.signal_connect_error"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "OrderBy.as_mysql"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.adapt_timefield_value"
+    ],
+    [
+      "django/forms/widgets.py",
+      "ChoiceWidget.format_value"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field.validate"
+    ],
+    [
+      "django/core/serializers/python.py",
+      "Deserializer"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "PostGISOperator.check_raster"
+    ],
+    [
+      "django/contrib/admin/widgets.py",
+      "AutocompleteMixin.optgroups"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.add_filtered_relation"
+    ],
+    [
+      "django/db/migrations/state.py",
+      "AppConfigStub.__init__"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "setup_joins.transform"
+    ],
+    [
+      "django/db/backends/sqlite3/operations.py",
+      "DatabaseOperations.adapt_timefield_value"
+    ],
+    [
+      "django/utils/_os.py",
+      "safe_join"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "ChoicesFieldListFilter.expected_parameters"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "RelatedFieldListFilter.expected_parameters"
+    ],
+    [
+      "django/contrib/sites/management.py",
+      "create_default_site"
+    ],
+    [
+      "django/utils/module_loading.py",
+      "import_string"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "F.resolve_expression"
+    ],
+    [
+      "django/contrib/contenttypes/fields.py",
+      "GenericForeignKey.get_prefetch_queryset"
+    ],
+    [
+      "django/core/serializers/base.py",
+      "deserialize_m2m_values.m2m_convert"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.delete"
+    ],
+    [
+      "django/db/models/sql/datastructures.py",
+      "Join.demote"
+    ],
+    [
+      "django/contrib/admin/helpers.py",
+      "Fieldset.__init__"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "OrderBy.__init__"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.regex_lookup"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.resolve_expression"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.year_lookup_bounds_for_date_field"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "DateFieldListFilter.expected_parameters"
+    ],
+    [
+      "django/db/migrations/writer.py",
+      "MigrationWriter.basedir"
+    ],
+    [
+      "django/core/management/commands/runserver.py",
+      "Command.inner_run"
+    ],
+    [
+      "django/db/backends/postgresql/introspection.py",
+      "DatabaseIntrospection.get_table_description"
+    ],
+    [
+      "django/contrib/postgres/apps.py",
+      "uninstall_if_needed"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.resolve_expression"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references"
+    ],
+    [
+      "django/utils/html.py",
+      "urlize.is_email_simple"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.adapt_datetimefield_value"
+    ],
+    [
+      "django/contrib/auth/tokens.py",
+      "PasswordResetTokenGenerator._make_hash_value"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.prefetch_related"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.clear"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict.getlist"
+    ],
+    [
+      "django/db/models/query.py",
+      "prefetch_one_level"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.queries"
+    ],
+    [
+      "django/db/backends/oracle/operations.py",
+      "DatabaseOperations.adapt_timefield_value"
+    ],
+    [
+      "django/db/backends/sqlite3/operations.py",
+      "DatabaseOperations.adapt_datetimefield_value"
+    ],
+    [
+      "django/db/backends/oracle/operations.py",
+      "DatabaseOperations.bulk_insert_sql"
+    ],
+    [
+      "django/template/defaulttags.py",
+      "cycle"
+    ],
+    [
+      "django/db/backends/postgresql/operations.py",
+      "DatabaseOperations.date_extract_sql"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "SimpleListFilter.lookups"
+    ],
+    [
+      "django/core/files/storage.py",
+      "Storage.path"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "join"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.date_extract_sql"
+    ],
+    [
+      "django/contrib/admin/sites.py",
+      "admin_view.inner"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.regex_lookup"
+    ],
+    [
+      "django/views/generic/list.py",
+      "MultipleObjectMixin.paginate_queryset"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "BooleanField.get_prep_value"
+    ],
+    [
+      "django/db/models/sql/compiler.py",
+      "SQLCompiler.get_combinator_sql"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "SimpleListFilter.has_output"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.validate"
+    ],
+    [
+      "django/core/mail/message.py",
+      "forbid_multi_line_headers"
+    ],
+    [
+      "django/contrib/sessions/backends/db.py",
+      "SessionStore.save"
+    ],
+    [
+      "django/contrib/admin/views/main.py",
+      "ChangeList.get_queryset"
+    ],
+    [
+      "django/template/defaulttags.py",
+      "IfChangedNode._get_context_stack_frame"
+    ],
+    [
+      "django/db/models/sql/compiler.py",
+      "SQLUpdateCompiler.as_sql"
+    ],
+    [
+      "django/views/generic/dates.py",
+      "BaseDateListView.get_dated_queryset"
+    ],
+    [
+      "django/template/response.py",
+      "SimpleTemplateResponse.resolve_template"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet._create_object_from_params"
+    ],
+    [
+      "django/apps/config.py",
+      "AppConfig.get_model"
+    ],
+    [
+      "django/forms/fields.py",
+      "BooleanField.to_python"
+    ],
+    [
+      "django/forms/widgets.py",
+      "NullBooleanSelect.value_from_datadict"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.run_validators"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.year_lookup_bounds_for_datetime_field"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Exact.process_rhs"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "DateFieldListFilter.__init__"
+    ],
+    [
+      "django/core/serializers/xml_serializer.py",
+      "getInnerText"
+    ],
+    [
+      "django/forms/fields.py",
+      "NullBooleanField.validate"
+    ],
+    [
+      "django/core/management/commands/runserver.py",
+      "Command.run"
+    ],
+    [
+      "django/forms/models.py",
+      "BaseModelForm._update_errors"
+    ],
+    [
+      "django/db/models/functions/datetime.py",
+      "Extract.__init__"
+    ],
+    [
+      "django/core/management/commands/makemigrations.py",
+      "Command.handle"
+    ],
+    [
+      "django/forms/fields.py",
+      "FloatField.to_python"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.__init__"
+    ],
+    [
+      "django/utils/html.py",
+      "html_safe"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "PatternLookup.get_rhs_op"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict.__getitem__"
+    ],
+    [
+      "django/template/library.py",
+      "parse_bits"
+    ],
+    [
+      "django/db/backends/oracle/schema.py",
+      "DatabaseSchemaEditor.alter_field"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.get_compiler"
+    ],
+    [
+      "django/template/defaulttags.py",
+      "do_for"
+    ],
+    [
+      "django/core/checks/model_checks.py",
+      "_check_lazy_references.app_model_error"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin.get_action_choices"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponse.content"
+    ],
+    [
+      "django/contrib/gis/db/backends/base/operations.py",
+      "BaseSpatialOperations.get_distance"
+    ],
+    [
+      "django/utils/http.py",
+      "base36_to_int"
+    ],
+    [
+      "django/forms/fields.py",
+      "BooleanField.has_changed"
+    ],
+    [
+      "django/forms/fields.py",
+      "TypedMultipleChoiceField._coerce"
+    ],
+    [
+      "django/contrib/admindocs/views.py",
+      "get_readable_field_data_type"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin.message_user"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "Exists.select_format"
+    ],
+    [
+      "django/db/models/fields/related_descriptors.py",
+      "ManyRelatedManager.get_prefetch_queryset"
+    ],
+    [
+      "django/forms/fields.py",
+      "IntegerField.to_python"
+    ],
+    [
+      "django/db/transaction.py",
+      "Atomic.__exit__"
+    ],
+    [
+      "django/contrib/admin/utils.py",
+      "label_for_field"
+    ],
+    [
+      "django/utils/regex_helper.py",
+      "normalize"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase._validate_session_key"
+    ],
+    [
+      "django/contrib/postgres/forms/ranges.py",
+      "BaseRangeField.compress"
+    ],
+    [
+      "django/contrib/admin/helpers.py",
+      "AdminErrorList.__init__"
+    ],
+    [
+      "django/contrib/auth/management/__init__.py",
+      "create_permissions"
+    ],
+    [
+      "django/forms/forms.py",
+      "BaseForm.add_error"
+    ],
+    [
+      "django/views/generic/dates.py",
+      "BaseDateDetailView.get_object"
+    ],
+    [
+      "django/contrib/postgres/lookups.py",
+      "PostgresSimpleLookup.as_sql"
+    ],
+    [
+      "django/contrib/gis/db/backends/mysql/introspection.py",
+      "MySQLIntrospection.get_geometry_type"
+    ],
+    [
+      "django/contrib/gis/geos/prototypes/errcheck.py",
+      "last_arg_byref"
+    ],
+    [
+      "django/db/backends/sqlite3/base.py",
+      "_sqlite_time_extract"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "MultiValueDict._getlist"
+    ],
+    [
+      "django/forms/widgets.py",
+      "ChoiceWidget.value_from_datadict"
+    ],
+    [
+      "django/db/models/manager.py",
+      "BaseManager.deconstruct"
+    ],
+    [
+      "django/core/management/commands/dumpdata.py",
+      "Command.handle"
+    ],
+    [
+      "django/db/models/functions/datetime.py",
+      "TruncBase.as_sql"
+    ],
+    [
+      "django/db/models/sql/subqueries.py",
+      "UpdateQuery.add_update_values"
+    ],
+    [
+      "django/db/backends/sqlite3/base.py",
+      "_sqlite_time_trunc"
+    ],
+    [
+      "django/db/models/fields/related_lookups.py",
+      "RelatedIn.as_sql"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.build_where"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "RawQuery.get_columns"
+    ],
+    [
+      "django/forms/forms.py",
+      "BaseForm._html_output"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/introspection.py",
+      "PostGISIntrospection.get_geometry_type"
+    ],
+    [
+      "django/views/static.py",
+      "serve"
+    ],
+    [
+      "django/contrib/gis/db/models/lookups.py",
+      "GISLookup.get_rhs_op"
+    ],
+    [
+      "django/db/models/base.py",
+      "Model.full_clean"
+    ],
+    [
+      "django/db/models/functions/comparison.py",
+      "NullIf.as_oracle"
+    ],
+    [
+      "django/utils/cache.py",
+      "patch_cache_control"
+    ],
+    [
+      "django/db/models/sql/subqueries.py",
+      "DeleteQuery.delete_batch"
+    ],
+    [
+      "django/forms/fields.py",
+      "FilePathField.__init__"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.__setitem__"
+    ],
+    [
+      "django/utils/translation/__init__.py",
+      "NumberAwareString._get_number_value"
+    ],
+    [
+      "django/forms/fields.py",
+      "Field.validate"
+    ],
+    [
+      "django/forms/fields.py",
+      "UUIDField.to_python"
+    ],
+    [
+      "django/forms/fields.py",
+      "DecimalField.validate"
+    ],
+    [
+      "django/utils/translation/__init__.py",
+      "lazy_number"
+    ],
+    [
+      "django/db/models/deletion.py",
+      "Collector.delete"
+    ],
+    [
+      "django/utils/datastructures.py",
+      "_destruct_iterable_mapping_values"
+    ],
+    [
+      "django/contrib/sessions/backends/cache.py",
+      "SessionStore.create"
+    ],
+    [
+      "django/forms/fields.py",
+      "FloatField.validate"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.try_transform"
+    ],
+    [
+      "django/template/response.py",
+      "SimpleTemplateResponse.rendered_content"
+    ],
+    [
+      "django/urls/resolvers.py",
+      "URLResolver._reverse_with_prefix"
+    ],
+    [
+      "django/utils/deconstruct.py",
+      "decorator.deconstruct"
+    ],
+    [
+      "django/core/management/commands/makemessages.py",
+      "normalize_eols"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin.get_search_results"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "FieldListFilter.queryset"
+    ],
+    [
+      "django/db/backends/utils.py",
+      "CursorWrapper.__exit__"
+    ],
+    [
+      "django/contrib/sessions/backends/base.py",
+      "SessionBase.setdefault"
+    ],
+    [
+      "django/forms/fields.py",
+      "DecimalField.to_python"
+    ],
+    [
+      "django/forms/fields.py",
+      "TypedChoiceField._coerce"
+    ],
+    [
+      "django/db/backends/postgresql/operations.py",
+      "DatabaseOperations.lookup_cast"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponseBase._convert_to_charset"
+    ],
+    [
+      "django/db/models/sql/compiler.py",
+      "SQLCompiler.execute_sql"
+    ],
+    [
+      "django/templatetags/i18n.py",
+      "do_block_translate"
+    ],
+    [
+      "django/db/models/sql/datastructures.py",
+      "Join.as_sql"
+    ],
+    [
+      "django/db/models/query_utils.py",
+      "refs_expression"
+    ],
+    [
+      "django/db/backends/oracle/operations.py",
+      "DatabaseOperations.adapt_datetimefield_value"
+    ],
+    [
+      "django/core/serializers/xml_serializer.py",
+      "Deserializer._handle_m2m_field_node"
+    ],
+    [
+      "django/db/models/functions/window.py",
+      "NthValue.__init__"
+    ],
+    [
+      "django/contrib/admin/utils.py",
+      "display_for_field"
+    ],
+    [
+      "django/db/models/fields/related.py",
+      "ForeignKey.validate"
+    ],
+    [
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "Command.handle"
+    ],
+    [
+      "django/db/backends/utils.py",
+      "CursorDebugWrapper.debug_sql"
+    ],
+    [
+      "django/template/base.py",
+      "Variable._resolve_lookup"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.get_db_prep_lookup"
+    ],
+    [
+      "django/db/models/query.py",
+      "Prefetch.get_current_prefetch_to"
+    ],
+    [
+      "django/forms/fields.py",
+      "Field.run_validators"
+    ],
+    [
+      "django/utils/text.py",
+      "slugify"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.bulk_insert_sql"
+    ],
+    [
+      "django/db/backends/postgresql/operations.py",
+      "DatabaseOperations.bulk_insert_sql"
+    ],
+    [
+      "django/db/migrations/graph.py",
+      "MigrationGraph.add_dependency"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.explain"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field.run_validators"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "slice_filter"
+    ],
+    [
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "PostGISOperator.as_sql"
+    ],
+    [
+      "django/contrib/admin/options.py",
+      "ModelAdmin.get_action"
+    ],
+    [
+      "django/contrib/gis/db/models/aggregates.py",
+      "GeoAggregate.resolve_expression"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/band.py",
+      "GDALBand.description"
+    ],
+    [
+      "django/db/models/sql/subqueries.py",
+      "UpdateQuery.add_update_fields"
+    ],
+    [
+      "django/forms/models.py",
+      "ModelChoiceField.to_python"
+    ],
+    [
+      "django/contrib/gis/feeds.py",
+      "GeoFeedMixin.add_georss_element"
+    ],
+    [
+      "django/contrib/admin/templatetags/admin_list.py",
+      "date_hierarchy"
+    ],
+    [
+      "django/apps/registry.py",
+      "Apps.populate"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.join"
+    ],
+    [
+      "django/contrib/gis/db/models/lookups.py",
+      "GISLookup.process_rhs_params"
+    ],
+    [
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "SessionStore.load"
+    ],
+    [
+      "django/core/serializers/base.py",
+      "DeserializedObject.save"
+    ],
+    [
+      "django/contrib/postgres/fields/array.py",
+      "ArrayField.description"
+    ],
+    [
+      "django/views/debug.py",
+      "technical_500_response"
+    ],
+    [
+      "django/views/generic/dates.py",
+      "BaseWeekArchiveView.get_dated_items"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "When.__init__"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.__init__"
+    ],
+    [
+      "django/forms/models.py",
+      "InlineForeignKeyField.clean"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.process_rhs"
+    ],
+    [
+      "django/db/models/fields/related_descriptors.py",
+      "ForwardManyToOneDescriptor.__set__"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponseBase.serialize_headers"
+    ],
+    [
+      "django/forms/fields.py",
+      "DurationField.to_python"
+    ],
+    [
+      "django/db/models/sql/datastructures.py",
+      "Join.__init__"
+    ],
+    [
+      "django/template/loaders/cached.py",
+      "Loader.generate_hash"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/source.py",
+      "GDALRaster.geotransform"
+    ],
+    [
+      "django/utils/http.py",
+      "urlencode"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "BaseExpression.resolve_expression"
+    ],
+    [
+      "django/db/backends/sqlite3/operations.py",
+      "DatabaseOperations.check_expression_support"
+    ],
+    [
+      "django/db/models/sql/subqueries.py",
+      "UpdateQuery.update_batch"
+    ],
+    [
+      "django/utils/asyncio.py",
+      "decorator.inner"
+    ],
+    [
+      "django/db/backends/base/base.py",
+      "BaseDatabaseWrapper.close_if_unusable_or_obsolete"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "BooleanField.formfield"
+    ],
+    [
+      "django/contrib/gis/db/models/lookups.py",
+      "GISLookup.get_db_prep_lookup"
+    ],
+    [
+      "django/db/backends/mysql/operations.py",
+      "DatabaseOperations.datetime_trunc_sql"
+    ],
+    [
+      "django/contrib/admin/templatetags/admin_list.py",
+      "items_for_result"
+    ],
+    [
+      "django/template/defaultfilters.py",
+      "floatformat"
+    ],
+    [
+      "django/core/handlers/wsgi.py",
+      "get_bytes_from_wsgi"
+    ],
+    [
+      "django/contrib/postgres/forms/array.py",
+      "SimpleArrayField.clean"
+    ],
+    [
+      "django/contrib/admin/checks.py",
+      "BaseModelAdminChecks._check_view_on_site_url"
+    ],
+    [
+      "django/core/checks/security/base.py",
+      "check_referrer_policy"
+    ],
+    [
+      "django/contrib/syndication/views.py",
+      "Feed.__call__"
+    ],
+    [
+      "django/db/transaction.py",
+      "set_rollback"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field.has_default"
+    ],
+    [
+      "django/contrib/postgres/forms/jsonb.py",
+      "JSONField.to_python"
+    ],
+    [
+      "django/http/response.py",
+      "HttpResponseNotAllowed.__init__"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.last_executed_query"
+    ],
+    [
+      "django/db/models/expressions.py",
+      "Value.resolve_expression"
+    ],
+    [
+      "django/db/backends/sqlite3/schema.py",
+      "DatabaseSchemaEditor.quote_value"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.rhs_is_direct_value"
+    ],
+    [
+      "django/forms/models.py",
+      "BaseModelFormSet.validate_unique"
+    ],
+    [
+      "django/forms/fields.py",
+      "MultiValueField.compress"
+    ],
+    [
+      "django/db/migrations/loader.py",
+      "MigrationLoader.check_key"
+    ],
+    [
+      "django/contrib/gis/forms/fields.py",
+      "GeometryField.to_python"
+    ],
+    [
+      "django/contrib/syndication/views.py",
+      "Feed.item_description"
+    ],
+    [
+      "django/contrib/auth/backends.py",
+      "ModelBackend.with_perm"
+    ],
+    [
+      "django/contrib/admin/filters.py",
+      "SimpleListFilter.value"
+    ],
+    [
+      "django/contrib/postgres/validators.py",
+      "KeysValidator.__call__"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "Field._description"
+    ],
+    [
+      "django/forms/models.py",
+      "ModelMultipleChoiceField.clean"
+    ],
+    [
+      "django/db/backends/oracle/operations.py",
+      "DatabaseOperations.get_db_converters"
+    ],
+    [
+      "django/utils/html.py",
+      "urlize"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.apply_bilateral_transforms"
+    ],
+    [
+      "django/db/models/lookups.py",
+      "Lookup.get_prep_lookup"
+    ],
+    [
+      "django/contrib/gis/views.py",
+      "feed"
+    ],
+    [
+      "django/contrib/contenttypes/management/__init__.py",
+      "get_contenttypes_and_models"
+    ],
+    [
+      "django/db/backends/base/operations.py",
+      "BaseDatabaseOperations.validate_autopk_value"
+    ],
+    [
+      "django/utils/functional.py",
+      "LazyObject.__setattr__"
+    ],
+    [
+      "django/forms/forms.py",
+      "BaseForm.non_field_errors"
+    ],
+    [
+      "django/db/models/sql/query.py",
+      "Query.check_query_object_type"
+    ],
+    [
+      "django/contrib/humanize/templatetags/humanize.py",
+      "intword"
+    ],
+    [
+      "django/db/models/query.py",
+      "QuerySet.count"
+    ],
+    [
+      "django/utils/translation/__init__.py",
+      "NumberAwareString.__mod__"
+    ],
+    [
+      "django/apps/registry.py",
+      "Apps.clear_cache"
+    ],
+    [
+      "django/core/paginator.py",
+      "Paginator.validate_number"
+    ],
+    [
+      "django/db/backends/sqlite3/introspection.py",
+      "DatabaseIntrospection.get_constraints"
+    ],
+    [
+      "django/core/serializers/xml_serializer.py",
+      "Deserializer._handle_object"
+    ],
+    [
+      "django/db/models/fields/related_descriptors.py",
+      "ReverseOneToOneDescriptor.__set__"
+    ],
+    [
+      "django/contrib/gis/db/backends/oracle/adapter.py",
+      "OracleSpatialAdapter.__init__"
+    ],
+    [
+      "django/db/utils.py",
+      "load_backend"
+    ],
+    [
+      "django/contrib/gis/gdal/raster/band.py",
+      "GDALBand.nodata_value"
+    ],
+    [
+      "django/contrib/gis/utils/layermapping.py",
+      "LayerMapping.__init__"
+    ],
+    [
+      "django/contrib/auth/hashers.py",
+      "BasePasswordHasher._load_library"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "DecimalField._check_decimal_places"
+    ],
+    [
+      "django/template/response.py",
+      "SimpleTemplateResponse.content"
+    ],
+    [
+      "django/core/management/commands/loaddata.py",
+      "Command.load_label"
+    ],
+    [
+      "django/template/base.py",
+      "Variable.__init__"
+    ],
+    [
+      "django/utils/http.py",
+      "urlsafe_base64_decode"
+    ],
+    [
+      "django/db/models/fields/__init__.py",
+      "FilePathField._check_allowing_files_or_folders"
+    ],
+    [
+      "django/core/handlers/base.py",
+      "BaseHandler.make_view_atomic"
+    ],
+    [
+      "django/forms/fields.py",
+      "MultiValueField.clean"
+    ]
+  ],
+  "retrieval_routes": {
+    "tail": [
+      "django/db/models/fields/__init__.py",
+      "django/db/models/sql/where.py",
+      "django/forms/forms.py",
+      "django/db/backends/oracle/operations.py",
+      "django/db/backends/base/operations.py",
+      "django/contrib/auth/models.py",
+      "django/contrib/admin/options.py",
+      "django/db/models/sql/datastructures.py",
+      "django/db/models/base.py",
+      "django/forms/models.py",
+      "django/db/backends/postgresql/operations.py",
+      "django/db/backends/base/base.py",
+      "django/db/models/sql/subqueries.py",
+      "django/db/utils.py",
+      "django/db/models/sql/compiler.py",
+      "django/apps/config.py",
+      "django/views/decorators/http.py",
+      "django/apps/registry.py",
+      "django/contrib/gis/db/models/fields.py",
+      "django/http/response.py",
+      "django/utils/html.py",
+      "django/db/models/fields/related_lookups.py",
+      "django/utils/regex_helper.py",
+      "django/utils/datastructures.py",
+      "django/contrib/admin/helpers.py",
+      "django/contrib/postgres/fields/array.py",
+      "django/contrib/contenttypes/fields.py",
+      "django/core/files/storage.py",
+      "django/utils/cache.py",
+      "django/core/serializers/base.py",
+      "django/forms/fields.py",
+      "django/db/models/fields/related.py",
+      "django/urls/resolvers.py",
+      "django/contrib/admin/widgets.py",
+      "django/template/response.py",
+      "django/db/backends/sqlite3/introspection.py",
+      "django/views/generic/dates.py",
+      "django/contrib/admin/views/main.py",
+      "django/contrib/auth/admin.py",
+      "django/contrib/admin/templatetags/admin_list.py"
+    ],
+    "content": [
+      "django/utils/regex_helper.py",
+      "django/db/models/sql/subqueries.py",
+      "django/db/backends/base/base.py",
+      "django/utils/html.py",
+      "django/views/decorators/http.py",
+      "django/db/models/sql/compiler.py",
+      "django/db/backends/oracle/operations.py",
+      "django/db/backends/base/features.py",
+      "django/http/response.py",
+      "django/db/backends/sqlite3/introspection.py",
+      "django/db/models/fields/__init__.py",
+      "django/db/backends/base/operations.py",
+      "django/utils/cache.py",
+      "django/urls/resolvers.py",
+      "django/db/models/sql/datastructures.py",
+      "django/db/backends/postgresql/operations.py",
+      "django/utils/translation/trans_real.py",
+      "django/db/models/sql/where.py",
+      "django/contrib/gis/db/models/fields.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/db/models/base.py",
+      "django/core/files/storage.py",
+      "django/db/migrations/recorder.py",
+      "django/db/backends/oracle/base.py",
+      "django/contrib/admin/options.py",
+      "django/template/defaulttags.py",
+      "django/contrib/admin/helpers.py",
+      "django/contrib/postgres/fields/array.py",
+      "django/template/response.py",
+      "django/core/management/commands/inspectdb.py",
+      "django/contrib/auth/base_user.py",
+      "django/db/models/sql/constants.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/contrib/sessions/backends/base.py",
+      "django/forms/models.py",
+      "django/apps/config.py",
+      "django/db/utils.py",
+      "django/forms/forms.py",
+      "django/http/request.py",
+      "django/contrib/gis/db/backends/postgis/introspection.py",
+      "django/db/models/functions/datetime.py",
+      "django/middleware/cache.py",
+      "django/contrib/admin/templatetags/admin_list.py",
+      "django/contrib/admin/sites.py",
+      "django/db/models/fields/files.py",
+      "django/utils/http.py",
+      "django/core/serializers/xml_serializer.py",
+      "django/apps/registry.py",
+      "django/forms/boundfield.py",
+      "django/db/models/fields/related_lookups.py",
+      "django/db/backends/oracle/introspection.py",
+      "django/core/management/base.py",
+      "django/core/checks/model_checks.py",
+      "django/db/transaction.py",
+      "django/contrib/sessions/backends/file.py",
+      "django/forms/fields.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "docs/conf.py",
+      "django/db/models/functions/text.py",
+      "django/db/backends/mysql/features.py",
+      "django/middleware/http.py",
+      "django/core/serializers/base.py",
+      "django/utils/functional.py",
+      "django/core/serializers/python.py",
+      "django/template/base.py",
+      "django/contrib/auth/admin.py",
+      "django/contrib/postgres/search.py",
+      "django/views/static.py",
+      "django/contrib/gis/db/backends/mysql/operations.py",
+      "django/template/library.py",
+      "django/http/multipartparser.py",
+      "django/forms/formsets.py",
+      "django/utils/text.py",
+      "django/db/backends/sqlite3/base.py",
+      "django/contrib/gis/db/backends/oracle/adapter.py",
+      "django/db/models/fields/related_descriptors.py",
+      "django/contrib/gis/geos/mutable_list.py",
+      "django/contrib/humanize/templatetags/humanize.py",
+      "django/contrib/messages/storage/cookie.py"
+    ],
+    "graph": [
+      "django/db/models/sql/subqueries.py",
+      "django/db/backends/base/base.py",
+      "django/utils/html.py",
+      "django/db/models/sql/compiler.py",
+      "django/db/backends/oracle/operations.py",
+      "django/db/backends/base/features.py",
+      "django/http/response.py",
+      "django/db/backends/sqlite3/introspection.py",
+      "django/db/models/fields/__init__.py",
+      "django/db/backends/base/operations.py",
+      "django/utils/cache.py",
+      "django/urls/resolvers.py",
+      "django/db/models/sql/datastructures.py",
+      "django/db/backends/postgresql/operations.py",
+      "django/utils/translation/trans_real.py",
+      "django/db/models/sql/where.py",
+      "django/contrib/gis/db/models/fields.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/db/models/base.py",
+      "django/core/files/storage.py",
+      "django/db/migrations/recorder.py",
+      "django/db/backends/oracle/base.py",
+      "django/contrib/admin/options.py",
+      "django/template/defaulttags.py",
+      "django/contrib/admin/helpers.py",
+      "django/contrib/postgres/fields/array.py",
+      "django/template/response.py",
+      "django/core/management/commands/inspectdb.py",
+      "django/contrib/auth/base_user.py",
+      "django/db/models/sql/constants.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/contrib/sessions/backends/base.py",
+      "django/forms/models.py",
+      "django/apps/config.py",
+      "django/db/utils.py",
+      "django/forms/forms.py",
+      "django/http/request.py",
+      "django/db/models/functions/datetime.py",
+      "django/middleware/cache.py",
+      "django/contrib/admin/templatetags/admin_list.py",
+      "django/contrib/admin/sites.py",
+      "django/db/models/fields/files.py",
+      "django/utils/http.py",
+      "django/core/serializers/xml_serializer.py",
+      "django/apps/registry.py",
+      "django/forms/boundfield.py",
+      "django/db/models/fields/related_lookups.py",
+      "django/db/backends/oracle/introspection.py",
+      "django/core/management/base.py",
+      "django/core/checks/model_checks.py",
+      "django/db/transaction.py",
+      "django/contrib/sessions/backends/file.py",
+      "django/forms/fields.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "django/db/models/functions/text.py",
+      "django/db/backends/mysql/features.py",
+      "django/middleware/http.py",
+      "django/core/serializers/base.py",
+      "django/utils/functional.py",
+      "django/core/serializers/python.py",
+      "django/template/base.py",
+      "django/contrib/auth/admin.py",
+      "django/contrib/postgres/search.py",
+      "django/views/static.py",
+      "django/contrib/gis/db/backends/mysql/operations.py",
+      "django/template/library.py",
+      "django/http/multipartparser.py",
+      "django/forms/formsets.py",
+      "django/utils/text.py",
+      "django/db/backends/sqlite3/base.py",
+      "django/db/models/fields/related_descriptors.py",
+      "django/contrib/humanize/templatetags/humanize.py",
+      "django/contrib/messages/storage/cookie.py",
+      "django/contrib/sessions/backends/signed_cookies.py",
+      "django/contrib/sitemaps/views.py",
+      "django/views/generic/dates.py",
+      "django/db/migrations/questioner.py",
+      "django/template/defaultfilters.py",
+      "django/views/generic/base.py"
+    ],
+    "functions": [
+      "django/views/decorators/http.py",
+      "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "django/db/models/sql/datastructures.py",
+      "django/middleware/http.py",
+      "django/contrib/gis/geos/polygon.py",
+      "django/db/models/sql/subqueries.py",
+      "django/db/migrations/graph.py",
+      "django/views/static.py",
+      "django/utils/regex_helper.py",
+      "django/utils/translation/trans_real.py",
+      "django/contrib/sites/models.py",
+      "django/contrib/gis/db/backends/postgis/operations.py",
+      "django/contrib/gis/db/backends/spatialite/operations.py",
+      "django/template/defaulttags.py",
+      "django/utils/cache.py",
+      "django/db/models/fields/__init__.py",
+      "django/urls/resolvers.py",
+      "django/utils/html.py",
+      "django/contrib/auth/base_user.py",
+      "django/template/response.py",
+      "django/contrib/gis/db/backends/mysql/operations.py",
+      "django/contrib/postgres/forms/array.py",
+      "django/core/files/storage.py",
+      "django/db/models/fields/related_lookups.py",
+      "django/utils/hashable.py",
+      "django/contrib/postgres/fields/array.py",
+      "django/db/models/enums.py",
+      "django/contrib/admin/helpers.py",
+      "django/contrib/admin/tests.py",
+      "django/forms/utils.py",
+      "django/contrib/auth/admin.py",
+      "django/db/backends/oracle/creation.py",
+      "django/db/models/sql/compiler.py",
+      "django/db/transaction.py",
+      "django/http/request.py",
+      "django/utils/datastructures.py",
+      "django/http/response.py",
+      "django/contrib/gis/db/backends/postgis/introspection.py",
+      "django/db/models/base.py",
+      "django/forms/models.py",
+      "django/core/serializers/base.py",
+      "django/db/utils.py",
+      "django/forms/fields.py",
+      "django/contrib/admin/options.py",
+      "django/forms/widgets.py",
+      "django/core/mail/message.py",
+      "django/views/generic/dates.py",
+      "django/template/defaultfilters.py",
+      "django/db/models/aggregates.py",
+      "django/db/backends/oracle/introspection.py",
+      "django/db/models/functions/datetime.py",
+      "django/contrib/gis/geos/mutable_list.py",
+      "django/db/models/functions/text.py",
+      "django/contrib/admin/sites.py",
+      "django/core/checks/model_checks.py",
+      "django/core/serializers/python.py",
+      "django/contrib/admin/widgets.py",
+      "django/db/migrations/state.py",
+      "django/utils/_os.py",
+      "django/contrib/sites/management.py",
+      "django/utils/module_loading.py",
+      "django/contrib/contenttypes/fields.py",
+      "django/db/backends/base/operations.py",
+      "django/db/migrations/writer.py",
+      "django/core/management/commands/runserver.py",
+      "django/db/backends/postgresql/introspection.py",
+      "django/contrib/postgres/apps.py",
+      "django/contrib/auth/tokens.py",
+      "django/contrib/sessions/backends/base.py",
+      "django/db/backends/base/base.py",
+      "django/db/backends/oracle/operations.py",
+      "django/db/backends/postgresql/operations.py",
+      "django/views/generic/list.py",
+      "django/contrib/sessions/backends/db.py",
+      "django/contrib/admin/views/main.py",
+      "django/apps/config.py",
+      "django/core/serializers/xml_serializer.py",
+      "django/core/management/commands/makemigrations.py",
+      "django/template/library.py",
+      "django/db/backends/oracle/schema.py"
+    ]
+  }
+}

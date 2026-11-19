@@ -1,0 +1,4293 @@
+{
+  "issue": "Unexpected `PolynomialError` when using simple `subs()` for particular expressions\nI am seeing weird behavior with `subs` for particular expressions with hyperbolic sinusoids with piecewise arguments. When applying `subs`, I obtain an unexpected `PolynomialError`. For context, I was umbrella-applying a casting from int to float of all int atoms for a bunch of random expressions before using a tensorflow lambdify to avoid potential tensorflow type errors. You can pretend the expression below has a `+ 1` at the end, but below is the MWE that I could produce.\r\n\r\nSee the expression below, and the conditions in which the exception arises.\r\n\r\nSympy version: 1.8.dev\r\n\r\n```python\r\nfrom sympy import *\r\nfrom sympy.core.cache import clear_cache\r\n\r\nx, y, z = symbols('x y z')\r\n\r\nclear_cache()\r\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\r\n# This works fine\r\nexpr.subs({1: 1.0})\r\n\r\nclear_cache()\r\nx, y, z = symbols('x y z', real=True)\r\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\r\n# This fails with \"PolynomialError: Piecewise generators do not make sense\"\r\nexpr.subs({1: 1.0})  # error\r\n# Now run it again (isympy...) w/o clearing cache and everything works as expected without error\r\nexpr.subs({1: 1.0})\r\n```\r\n\r\nI am not really sure where the issue is, but I think it has something to do with the order of assumptions in this specific type of expression. Here is what I found-\r\n\r\n- The error only (AFAIK) happens with `cosh` or `tanh` in place of `sinh`, otherwise it succeeds\r\n- The error goes away if removing the division by `z`\r\n- The error goes away if removing `exp` (but stays for most unary functions, `sin`, `log`, etc.)\r\n- The error only happens with real symbols for `x` and `y` (`z` does not have to be real)\r\n\r\nNot too sure how to debug this one.\n",
+  "seeds": [
+    "sympy/core/expr.py",
+    "sympy/utilities/lambdify.py",
+    "sympy/core/function.py",
+    "sympy/functions/elementary/hyperbolic.py",
+    "sympy/core/relational.py",
+    "sympy/functions/elementary/piecewise.py",
+    "sympy/core/numbers.py",
+    "sympy/plotting/experimental_lambdify.py",
+    "sympy/solvers/ode/ode.py",
+    "sympy/integrals/meijerint.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "sympy/core/expr.py",
+      "symbols": [
+        "AtomicExpr._eval_is_polynomial",
+        "AtomicExpr.expr_free_symbols",
+        "Expr.__float__",
+        "Expr.__int__"
+      ],
+      "source": "756:         if not diff.is_number:\n757:             if constant is None:\n758:                 # e.g. unless the right simplification is done, a symbolic\n759:                 # zero is possible (see expression of issue 6829: without\n760:                 # simplification constant will be None).\n761:                 return\n762: \n3580:         # Additionally, because hints are only applied once, the expression\n3581:         # may not be expanded all the way.   For example, if mul is applied\n3582:         # before multinomial, x*(x + 1)**2 won't be expanded all the way.  For\n3583:         # now, we just use a special case to make multinomial run before mul,\n3584:         # so that at least polynomials will be expanded all the way.  In the\n3585:         # future, smarter heuristics should be applied.\n3586:         # TODO: Smarter heuristics"
+    },
+    {
+      "path": "sympy/utilities/lambdify.py",
+      "symbols": [
+        "SYMPY",
+        "SYMPY_DEFAULT",
+        "TENSORFLOW",
+        "TENSORFLOW_DEFAULT"
+      ],
+      "source": "289:         Note that the argument order here (variables then expression) is used\n290:         to emulate the Python ``lambda`` keyword. ``lambdify(x, expr)`` works\n291:         (roughly) like ``lambda x: expr``\n292:         (see :ref:`lambdify-how-it-works` below).\n293: \n294:     modules : str, optional\n295:         Specifies the numeric library to use.\n668:     Finally, step 3 is augmented with certain convenience operations, such as\n669:     the addition of a docstring.\n670: \n671:     Understanding how ``lambdify`` works can make it easier to avoid certain\n672:     gotchas when using it. For instance, a common mistake is to create a\n673:     lambdified function for one module (say, NumPy), and pass it objects from\n674:     another (say, a SymPy expression)."
+    },
+    {
+      "path": "sympy/core/function.py",
+      "symbols": [
+        "Subs.expr_free_symbols",
+        "BadArgumentsError",
+        "Subs.expr",
+        "Subs.free_symbols"
+      ],
+      "source": "2627:     >>> (x + y).expand(complex=True)\n2628:     re(x) + re(y) + I*im(x) + I*im(y)\n2629:     >>> cos(x).expand(complex=True)\n2630:     -I*sin(re(x))*sinh(im(x)) + cos(re(x))*cosh(im(x))\n2631: \n2632:     Note that this is just a wrapper around ``as_real_imag()``.  Most objects\n2633:     that wish to redefine ``_eval_expand_complex()`` should consider\n2765: \n2766:     You should only call ``_eval_expand_hint()`` methods directly if you are\n2767:     100% sure that the object has the method, as otherwise you are liable to\n2768:     get unexpected ``AttributeError``s.  Note, again, that you do not need to\n2769:     recursively apply the hint to args of your object: this is handled\n2770:     automatically by ``expand()``.  ``_eval_expand_hint()`` should\n2771:     generally not be used at all outside of an ``_eval_expand_hint()`` method."
+    },
+    {
+      "path": "sympy/functions/elementary/hyperbolic.py",
+      "symbols": [
+        "ReciprocalHyperbolicFunction._eval_is_extended_real",
+        "ReciprocalHyperbolicFunction._eval_rewrite_as_exp",
+        "ReciprocalHyperbolicFunction._eval_rewrite_as_tanh",
+        "ReciprocalHyperbolicFunction.as_real_imag"
+      ],
+      "source": "506:     r\"\"\"\n507:     tanh(x) is the hyperbolic tangent of x.\n508: \n509:     The hyperbolic tangent function is $\\frac{\\sinh(x)}{\\cosh(x)}$.\n510: \n511:     Examples\n512:     ========\n700:     r\"\"\"\n701:     coth(x) is the hyperbolic cotangent of x.\n702: \n703:     The hyperbolic cotangent function is $\\frac{\\cosh(x)}{\\sinh(x)}$.\n704: \n705:     Examples\n706:     ========"
+    },
+    {
+      "path": "sympy/core/relational.py",
+      "symbols": [
+        "Equality.binary_symbols",
+        "Relational.binary_symbols",
+        "Unequality.binary_symbols",
+        "Eq"
+      ],
+      "source": "450:     >>> _.doit()\n451:     False\n452:     >>> Eq(exp(x), exp(x).rewrite(cos))\n453:     Eq(exp(x), sinh(x) + cosh(x))\n454:     >>> simplify(_)\n455:     True\n456: \n984:        raise TypeError.  Thus, creating a chained inequality is not possible.\n985: \n986:            In Python, there is no way to override the ``and`` operator, or to\n987:            control how it short circuits, so it is impossible to make something\n988:            like ``x > y > z`` work.  There was a PEP to change this,\n989:            :pep:`335`, but it was officially closed in March, 2012.\n990: "
+    },
+    {
+      "path": "sympy/functions/elementary/piecewise.py",
+      "symbols": [
+        "Piecewise._eval_subs",
+        "Piecewise.as_expr_set_pairs",
+        "piecewise_simplify_arguments",
+        "ExprCondPair"
+      ],
+      "source": "68:         - The conds are evaluated in turn returning the first that is True.\n69:           If any of the evaluated conds are not determined explicitly False,\n70:           e.g. x < 1, the function is returned in symbolic form.\n71:         - If the function is evaluated at a place where all conditions are False,\n72:           nan will be returned.\n73:         - Pairs where the cond is explicitly False, will be removed.\n74: \n1233:                     other = [ei.subs(*e.args) for ei in other]\n1234:             cond = And(*(eqs + other))\n1235:             args[i] = args[i].func(expr, cond)\n1236:     # See if expressions valid for an Equal expression happens to evaluate\n1237:     # to the same function as in the next piecewise segment, see:\n1238:     # https://github.com/sympy/sympy/issues/8458\n1239:     prevexpr = None"
+    },
+    {
+      "path": "sympy/core/numbers.py",
+      "symbols": [
+        "Exp1.__int__",
+        "Exp1._eval_rewrite_as_sin",
+        "Float.__int__",
+        "One._eval_order"
+      ],
+      "source": "315:     if a < b:\n316:         a, b = b, a\n317: \n318:     # The algorithm works by using one or two digit division\n319:     # whenever possible. The outer loop will replace the\n320:     # pair (a, b) with a pair of shorter consecutive elements\n321:     # of the Euclidean gcd sequence until a and b\n2626:         if expt.is_extended_real is False:\n2627:             return S.NaN\n2628:         # infinities are already handled with pos and neg\n2629:         # tests above; now throw away leading numbers on Mul\n2630:         # exponent\n2631:         coeff, terms = expt.as_coeff_Mul()\n2632:         if coeff.is_negative:"
+    },
+    {
+      "path": "sympy/plotting/experimental_lambdify.py",
+      "symbols": [
+        "Lambdifier.sympy_atoms_namespace",
+        "Lambdifier.sympy_expression_namespace",
+        "experimental_lambdify",
+        "lambdify"
+      ],
+      "source": "297: \n298:     # Functions that are the same in numpy\n299:     numpy_functions_same = [\n300:         'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh', 'exp', 'log',\n301:         'sqrt', 'floor', 'conjugate',\n302:     ]\n303: \n334:     # Functions that are the same in math\n335:     math_functions_same = [\n336:         'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',\n337:         'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',\n338:         'exp', 'log', 'erf', 'sqrt', 'floor', 'factorial', 'gamma',\n339:     ]\n340: "
+    },
+    {
+      "path": "sympy/solvers/ode/ode.py",
+      "symbols": [
+        "_linear_2eq_order1_type6",
+        "_linear_2eq_order1_type7",
+        "_nonlinear_2eq_order1_type1",
+        "_nonlinear_2eq_order1_type2"
+      ],
+      "source": "249: \n250: from sympy.logic.boolalg import (BooleanAtom, BooleanTrue,\n251:                                 BooleanFalse)\n252: from sympy.functions import cos, cosh, exp, im, log, re, sin, sinh, sqrt, \\\n253:     atan2, conjugate, cbrt, besselj, bessely, airyai, airybi\n254: from sympy.functions.combinatorial.factorials import factorial\n255: from sympy.integrals.integrals import Integral, integrate\n781:             S = sols\n782:         elif isinstance(funcarg, (Subs, Derivative)):\n783:             if isinstance(funcarg, Subs):\n784:                 # Make sure it stays a subs. Otherwise subs below will produce\n785:                 # a different looking term.\n786:                 funcarg = funcarg.doit()\n787:             if isinstance(funcarg, Subs):"
+    },
+    {
+      "path": "sympy/integrals/meijerint.py",
+      "symbols": [
+        "_CoeffExpValueError",
+        "_create_lookup_table.make_log1",
+        "_create_lookup_table.make_log2",
+        "_create_lookup_table.make_log3"
+      ],
+      "source": "97:                 return arg <= 0\n98: \n99:     # Section 8.4.2\n100:     from sympy import (gamma, pi, cos, exp, re, sin, sinc, sqrt, sinh, cosh,\n101:                        factorial, log, erf, erfc, erfi, polar_lift)\n102:     # TODO this needs more polar_lift (c/f entry for exp)\n103:     add(Heaviside(t - b)*(t - b)**(a - 1), [a], [], [], [0], t/b,\n1706:         #   (or a similar expression with 1 and 0 exchanged ... pick the one\n1707:         #    which yields a well-defined function)\n1708:         # [R, section 5]\n1709:         # (Note that this dummy will immediately go away again, so we\n1710:         #  can safely pass S.One for ``expr``.)\n1711:         t = _dummy('t', 'meijerint-indefinite', S.One)\n1712: "
+    }
+  ],
+  "cards": [
+    {
+      "path": "sympy/simplify/trigsimp.py",
+      "symbols": [
+        "_is_Expr",
+        "_one",
+        "exptrigsimp.exp_trig",
+        "__trigsimp"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "10: from sympy.functions import sin, cos, exp, cosh, tanh, sinh, tan, cot, coth"
+    },
+    {
+      "path": "sympy/solvers/solveset.py",
+      "symbols": [
+        "NonlinearError",
+        "_SolveTrig1Error",
+        "_invert_real",
+        "_is_finite_with_finite_vars.assumptions"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "542:     >>> _is_function_class_equation(HyperbolicFunction, tanh(x) + sinh(x), x)"
+    },
+    {
+      "path": "sympy/simplify/simplify.py",
+      "symbols": [
+        "_real_to_rational",
+        "clear_coefficients",
+        "dotprodsimp.nonalg_subs_dummies",
+        "nsimplify.nsimplify_real"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "548:     expression. You can avoid this behavior by passing ``doit=False`` as"
+    },
+    {
+      "path": "sympy/core/basic.py",
+      "symbols": [
+        "Basic.expr_free_symbols",
+        "Basic._eval_subs",
+        "Basic._subs",
+        "Basic._subs.fallback"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "332:         from http://docs.python.org/dev/reference/datamodel.html#object.__hash__"
+    },
+    {
+      "path": "sympy/solvers/solvers.py",
+      "symbols": [
+        "_simple_dens",
+        "recast_to_symbols",
+        "solve._has_piecewise",
+        "_invert"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1585:                     # order so something like the following will work now without"
+    },
+    {
+      "path": "sympy/series/gruntz.py",
+      "symbols": [
+        "SubsSet",
+        "SubsSet.__getitem__",
+        "SubsSet.__init__",
+        "SubsSet.__repr__"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "98: [user@localhost]: SYMPY_DEBUG=True ./bin/isympy"
+    },
+    {
+      "path": "sympy/interactive/session.py",
+      "symbols": [
+        "enable_automatic_int_sympification.my_run_cell",
+        "_make_message",
+        "enable_automatic_int_sympification",
+        "enable_automatic_symbols"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "25: just install the 'ipython' package and start isympy again."
+    },
+    {
+      "path": "sympy/integrals/risch.py",
+      "symbols": [
+        "DifferentialExtension._exp_part",
+        "DifferentialExtension._log_part",
+        "NonElementaryIntegralException",
+        "integrate_hyperexponential_polynomial"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "237:                 (sin, cos, cot, tan, sinh, cosh, coth, tanh): exp,"
+    },
+    {
+      "path": "sympy/core/sympify.py",
+      "symbols": [
+        "SympifyError",
+        "SympifyError.__init__",
+        "SympifyError.__str__",
+        "kernS._clear"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "140:     The sympification happens with access to everything that is loaded"
+    },
+    {
+      "path": "isympy.py",
+      "symbols": [
+        "main"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "149:     in the variable SYMPY_DEBUG within isympy."
+    },
+    {
+      "path": "sympy/core/evalf.py",
+      "symbols": [
+        "evalf_log",
+        "evalf_piecewise",
+        "evalf_subs",
+        "DEFAULT_MAXPREC"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1176:             # make sure that the desired precision has been reached, too."
+    },
+    {
+      "path": "sympy/integrals/integrals.py",
+      "symbols": [
+        "Integral.free_symbols",
+        "Integral",
+        "Integral.__getnewargs__",
+        "Integral.__new__"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "746:         # check for regularity conditions (TODO), see issue 4215"
+    },
+    {
+      "path": "sympy/integrals/manualintegrate.py",
+      "symbols": [
+        "ExpRule",
+        "InverseHyperbolicRule",
+        "PiecewiseRule",
+        "_cache_dummy"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "624:         if isinstance(u, (sympy.sin, sympy.cos, sympy.exp, sympy.sinh, sympy.cosh)):"
+    },
+    {
+      "path": "sympy/core/mul.py",
+      "symbols": [
+        "Mul._eval_subs.base_exp",
+        "Mul._eval_is_algebraic_expr",
+        "Mul._eval_is_extended_real",
+        "Mul._eval_is_polynomial"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "491:         # this should only need to run twice; if it fails because"
+    },
+    {
+      "path": "sympy/concrete/summations.py",
+      "symbols": [
+        "Sum._eval_is_extended_real",
+        "Sum.reverse_order",
+        "Sum",
+        "Sum.__new__"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "997:             # Piecewise conditions do not depend on the dummy summation variable,"
+    },
+    {
+      "path": "sympy/codegen/ast.py",
+      "symbols": [
+        "FloatBaseType",
+        "FloatType",
+        "FloatType._check",
+        "FloatType.cast_nocheck"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "210:             raise ValueError(\"Too many arguments (%d), expected at most %d\" % (len(args), len(cls.__slots__)))"
+    },
+    {
+      "path": "sympy/core/compatibility.py",
+      "symbols": [
+        "as_int",
+        "int_info",
+        "NotIterable",
+        "PY3"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "211:     sense. If anything that fails the test below should be included as"
+    },
+    {
+      "path": "sympy/polys/polytools.py",
+      "symbols": [
+        "GroebnerBasis.order",
+        "Poly._eval_subs",
+        "Poly._from_expr",
+        "Poly.as_expr"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "4399:             raise PolynomialError(\"Piecewise generators do not make sense\")"
+    },
+    {
+      "path": "sympy/integrals/transforms.py",
+      "symbols": [
+        "FourierTypeTransform",
+        "FourierTypeTransform._as_integral",
+        "FourierTypeTransform._compute_transform",
+        "FourierTypeTransform.a"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "836:                 exp, gamma, sin, cos, tan, cot, cosh, sinh, tanh,"
+    },
+    {
+      "path": "sympy/stats/rv.py",
+      "symbols": [
+        "RandomDomain.symbols",
+        "RandomIndexedSymbol.free_symbols",
+        "RandomSymbol._eval_is_real",
+        "RandomSymbol.free_symbols"
+      ],
+      "distance": 1,
+      "via": "sympy/core/relational.py",
+      "line": "625:         raise ValueError(\"Expression containing Random Variable expected, not %s\" % (expr))"
+    },
+    {
+      "path": "sympy/simplify/hyperexpand.py",
+      "symbols": [
+        "ReduceOrder",
+        "ReduceOrder.__new__",
+        "ReduceOrder.__str__",
+        "ReduceOrder._meijer"
+      ],
+      "distance": 1,
+      "via": "sympy/solvers/ode/ode.py",
+      "line": "69:         sinh, cosh, Chi, fresnels, fresnelc, polar_lift, exp_polar, floor, ceiling,"
+    },
+    {
+      "path": "sympy/utilities/codegen.py",
+      "symbols": [
+        "CCodeGen._declare_arguments",
+        "CodeGenArgumentListError",
+        "CodeGenArgumentListError.missing_args",
+        "CodeGenError"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "68:   translated into c. ccode(integrate(sin(x)/x, x)) does not make sense."
+    },
+    {
+      "path": "sympy/logic/boolalg.py",
+      "symbols": [
+        "And._eval_subs",
+        "Boolean.binary_symbols",
+        "ITE._eval_rewrite_as_Piecewise",
+        "Or._eval_subs"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "650:                 # We did change something so try again"
+    },
+    {
+      "path": "sympy/functions/special/hyper.py",
+      "symbols": [
+        "HyperRep_log1._expr_big",
+        "HyperRep_log1._expr_big_minus",
+        "HyperRep_log1._expr_small",
+        "HyperRep_log1._expr_small_minus"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "663:         # G(z**(1/r)). I am not sure what its intended use is, but we hijack it"
+    },
+    {
+      "path": "sympy/polys/rootoftools.py",
+      "symbols": [
+        "ComplexRootOf.clear_cache",
+        "ComplexRootOf._eval_is_real",
+        "ComplexRootOf._eval_subs",
+        "ComplexRootOf._real_roots"
+      ],
+      "distance": 1,
+      "via": "sympy/utilities/lambdify.py",
+      "line": "763:         most current values are shown. `clear_cache` will reset all"
+    },
+    {
+      "path": "sympy/core/add.py",
+      "symbols": [
+        "Add._eval_is_algebraic_expr",
+        "Add._eval_is_polynomial",
+        "Add._eval_subs",
+        "Add._matches_simple"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1112:         # We do need to make sure that term[0] stays in position 0, however."
+    },
+    {
+      "path": "sympy/simplify/radsimp.py",
+      "symbols": [
+        "collect.make_expression",
+        "collect.parse_expression",
+        "_split_gcd",
+        "collect"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1050:        This function will also work fine with assumptions:"
+    },
+    {
+      "path": "sympy/core/power.py",
+      "symbols": [
+        "Pow._eval_expand_power_exp",
+        "Pow._eval_is_algebraic._is_one",
+        "Pow._eval_is_algebraic_expr",
+        "Pow._eval_is_extended_real"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1534:         # make sure the expression to be matched is an Expr"
+    },
+    {
+      "path": "sympy/solvers/ode/subscheck.py",
+      "symbols": [
+        "checkodesol",
+        "checksysodesol",
+        "checksysodesol._sympify",
+        "sub_func_doit"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "198:             # Second pass. If we cannot substitute f, try seeing if the nth"
+    },
+    {
+      "path": "sympy/__init__.py",
+      "symbols": [
+        "SYMPY_DEBUG",
+        "__sympy_debug",
+        "__all__"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "117:         LambertW, sinh, cosh, tanh, coth, sech, csch, asinh, acosh, atanh,"
+    },
+    {
+      "path": "sympy/solvers/ode/systems.py",
+      "symbols": [
+        "_first_order_type5_6_subs",
+        "_second_order_subs_type1",
+        "_second_order_subs_type2",
+        "ODEOrderError"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "10: from sympy.functions import (exp, im, cos, sin, re, Piecewise,"
+    },
+    {
+      "path": "sympy/matrices/matrices.py",
+      "symbols": [
+        "MatrixBase.LUdecomposition_Simple",
+        "MatrixBase._eval_matrix_exp_jblock",
+        "MatrixBase._eval_matrix_log_jblock",
+        "MatrixBase.exp"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "540:         # sure all valid combinations work, but everything else fails:"
+    },
+    {
+      "path": "sympy/printing/rust.py",
+      "symbols": [
+        "RustCodePrinter._print_Exp1",
+        "RustCodePrinter._print_Float",
+        "RustCodePrinter._print_Piecewise",
+        "known_functions"
+      ],
+      "distance": 2,
+      "via": "sympy/core/__init__.py",
+      "line": "17: # * generate generic code and use trait to make sure they have specific methods"
+    },
+    {
+      "path": "sympy/printing/codeprinter.py",
+      "symbols": [
+        "AssignmentError",
+        "CodePrinter._get_expression_indices",
+        "CodePrinter._print_Exp1",
+        "CodePrinter"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "313:             # Here we modify Piecewise so each expression is now"
+    },
+    {
+      "path": "sympy/parsing/sympy_parser.py",
+      "symbols": [
+        "_apply_functions",
+        "eval_expr",
+        "parse_expr",
+        "split_symbols"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "375:     For instance, to retain the default behavior but avoid splitting certain"
+    },
+    {
+      "path": "sympy/simplify/fu.py",
+      "symbols": [
+        "trig_split.pow_cos_sin",
+        "CTR1",
+        "CTR2",
+        "CTR3"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "16:     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)"
+    },
+    {
+      "path": "sympy/matrices/eigen.py",
+      "symbols": [
+        "_eigenvects_sympy",
+        "eigenvals_error_message",
+        "_bidiagonal_decmp_hholder",
+        "_bidiagonal_decomposition"
+      ],
+      "distance": 1,
+      "via": "sympy/core/numbers.py",
+      "line": "433:     eigenvectors to avoid calculating them again in functions like"
+    },
+    {
+      "path": "sympy/simplify/gammasimp.py",
+      "symbols": [
+        "_gammasimp",
+        "_gammasimp.rule",
+        "_gammasimp.rule_gamma",
+        "_gammasimp.rule_gamma.explicate"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "23:     The algorithm works by rewriting all gamma functions as expressions"
+    },
+    {
+      "path": "sympy/printing/julia.py",
+      "symbols": [
+        "JuliaCodePrinter._print_Exp1",
+        "JuliaCodePrinter._print_Piecewise",
+        "JuliaCodePrinter",
+        "JuliaCodePrinter.__init__"
+      ],
+      "distance": 1,
+      "via": "sympy/functions/elementary/piecewise.py",
+      "line": "24:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"sech\", \"csch\","
+    },
+    {
+      "path": "sympy/integrals/prde.py",
+      "symbols": [
+        "is_log_deriv_k_t_radical",
+        "is_log_deriv_k_t_radical_in_field",
+        "parametric_log_deriv",
+        "parametric_log_deriv_heu"
+      ],
+      "distance": 2,
+      "via": "sympy/core/__init__.py",
+      "line": "1090:     seeing exactly what elements of k(t) produce u."
+    },
+    {
+      "path": "sympy/core/operations.py",
+      "symbols": [
+        "AssocOp.make_args",
+        "LatticeOp.make_args",
+        "AssocOp",
+        "AssocOp.__new__"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "132:            simply removing one or more args. If, for example, modifications,"
+    },
+    {
+      "path": "sympy/printing/octave.py",
+      "symbols": [
+        "OctaveCodePrinter._one_or_two_reversed_args",
+        "OctaveCodePrinter._print_Exp1",
+        "OctaveCodePrinter._print_Piecewise",
+        "OctaveCodePrinter"
+      ],
+      "distance": 1,
+      "via": "sympy/functions/elementary/piecewise.py",
+      "line": "25:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"csch\", \"sech\","
+    },
+    {
+      "path": "sympy/printing/theanocode.py",
+      "symbols": [
+        "TheanoPrinter._print_Piecewise",
+        "global_cache",
+        "TheanoPrinter",
+        "TheanoPrinter.__init__"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "261:         data type, dimension, and broadcasting behavior of the Theano variables"
+    },
+    {
+      "path": "release/fabfile.py",
+      "symbols": [
+        "get_sympy_short_version",
+        "get_sympy_version",
+        "checkout_cache",
+        "get_previous_version_tag"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "656:     # In particular, it goes back in the tag history and finds the most recent"
+    },
+    {
+      "path": "sympy/printing/rcode.py",
+      "symbols": [
+        "RCodePrinter._print_Exp1",
+        "RCodePrinter._print_Piecewise",
+        "known_functions",
+        "RCodePrinter"
+      ],
+      "distance": 1,
+      "via": "sympy/core/relational.py",
+      "line": "188:         #    # Here we modify Piecewise so each expression is now"
+    },
+    {
+      "path": "sympy/interactive/printing.py",
+      "symbols": [
+        "_init_python_printing",
+        "_init_python_printing._displayhook",
+        "NO_GLOBAL",
+        "_init_ipython_printing"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "131:             except TypeError: #  Old IPython version without color and scale"
+    },
+    {
+      "path": "sympy/functions/special/delta_functions.py",
+      "symbols": [
+        "DiracDelta._eval_rewrite_as_Piecewise",
+        "DiracDelta.is_simple",
+        "Heaviside._eval_rewrite_as_Piecewise",
+        "DiracDelta"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "27:     DiracDelta only makes sense in definite integrals, and in particular,"
+    },
+    {
+      "path": "sympy/printing/fortran.py",
+      "symbols": [
+        "FCodePrinter._print_Float",
+        "FCodePrinter._print_Piecewise",
+        "FCodePrinter._print_Type",
+        "FCodePrinter._print_int"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "254:             raise NotImplementedError(\"Using Piecewise as an expression using \""
+    },
+    {
+      "path": "sympy/assumptions/assume.py",
+      "symbols": [
+        "AssumptionsContext",
+        "AssumptionsContext._sympystr",
+        "AssumptionsContext.add",
+        "AppliedPredicate.arguments"
+      ],
+      "distance": 2,
+      "via": "sympy/core/symbol.py",
+      "line": "42:     AssumptionsContext({Q.real(x)})"
+    },
+    {
+      "path": "sympy/printing/tensorflow.py",
+      "symbols": [
+        "TensorflowPrinter._print_Piecewise",
+        "TensorflowPrinter",
+        "TensorflowPrinter.__init__",
+        "TensorflowPrinter._get_letter_generator_for_einsum"
+      ],
+      "distance": 1,
+      "via": "sympy/utilities/lambdify.py",
+      "line": "144:             tensorflow_piecewise = \"tensorflow.where\""
+    },
+    {
+      "path": "sympy/categories/diagram_drawing.py",
+      "symbols": [
+        "DiagramGrid._sequential_layout.place_objects",
+        "ArrowStringDescription",
+        "ArrowStringDescription.__init__",
+        "ArrowStringDescription.__str__"
+      ],
+      "distance": 2,
+      "via": "sympy/core/__init__.py",
+      "line": "662:         # We now know where to place the other vertex of the"
+    },
+    {
+      "path": "sympy/physics/continuum_mechanics/beam.py",
+      "symbols": [
+        "Beam._handle_end",
+        "Beam.boundary_conditions",
+        "Beam3D.boundary_conditions",
+        "Beam"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "360:         point. There are two simple supports below the beam. One at the end"
+    },
+    {
+      "path": "sympy/printing/jscode.py",
+      "symbols": [
+        "JavascriptCodePrinter._print_Exp1",
+        "JavascriptCodePrinter._print_Piecewise",
+        "known_functions",
+        "JavascriptCodePrinter"
+      ],
+      "distance": 2,
+      "via": "sympy/__init__.py",
+      "line": "150:             raise ValueError(\"All Piecewise expressions must contain an \""
+    },
+    {
+      "path": "sympy/functions/combinatorial/numbers.py",
+      "symbols": [
+        "_AOP_product",
+        "_ITEMS",
+        "_M",
+        "_MultisetHistogram"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "76:     mr functions given in sympy/sympy/ntheory/primetest.py will produce wrong results for each and every"
+    },
+    {
+      "path": "sympy/solvers/bivariate.py",
+      "symbols": [
+        "_solve_lambert._solve_even_degree_expr",
+        "bivariate_type",
+        "bivariate_type.ok",
+        "_filtered_gens"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "203:       be solved before getting here) then log of both sides gives"
+    },
+    {
+      "path": "sympy/matrices/determinant.py",
+      "symbols": [
+        "_adjugate",
+        "_berkowitz_toeplitz_matrix",
+        "_berkowitz_toeplitz_matrix.entry",
+        "_berkowitz_vector"
+      ],
+      "distance": 1,
+      "via": "sympy/core/numbers.py",
+      "line": "258:         without division in the ground domain."
+    },
+    {
+      "path": "sympy/polys/polyroots.py",
+      "symbols": [
+        "_integer_basis",
+        "_inv_totient_estimate",
+        "_quintic_simplify",
+        "_roots_quartic_euler"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "625:             # Again storing away the exact number and using"
+    },
+    {
+      "path": "sympy/utilities/enumerative.py",
+      "symbols": [
+        "MultisetPartitionTraverser",
+        "MultisetPartitionTraverser.__init__",
+        "MultisetPartitionTraverser._initialize_enumeration",
+        "MultisetPartitionTraverser.count_partitions"
+      ],
+      "distance": 2,
+      "via": "sympy/utilities/iterables.py",
+      "line": "1019:         the other hand, the cache built up from one count run can"
+    },
+    {
+      "path": "sympy/utilities/iterables.py",
+      "symbols": [
+        "filter_symbols",
+        "numbered_symbols",
+        "_iproduct2",
+        "_iproduct2.append"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "1281:     obtain lexicographically minimal string/list/tuple, etc."
+    },
+    {
+      "path": "sympy/plotting/plot.py",
+      "symbols": [
+        "check_arguments",
+        "BaseBackend",
+        "BaseBackend.__init__",
+        "BaseBackend.close"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "1600:     #   workaround for `lambdify` in `.experimental_lambdify` fails"
+    },
+    {
+      "path": "sympy/ntheory/factor_.py",
+      "symbols": [
+        "core",
+        "trial_int_msg",
+        "MERSENNES",
+        "MERSENNE_PRIME_EXPONENTS"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "790:     # it looks weird, but it's right: primes run [2, B]"
+    },
+    {
+      "path": "sympy/core/cache.py",
+      "symbols": [
+        "_cache.clear_cache",
+        "clear_cache",
+        "CACHE",
+        "USE_CACHE"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "62:         set environment variable SYMPY_USE_CACHE to 'debug'"
+    },
+    {
+      "path": "sympy/matrices/common.py",
+      "symbols": [
+        "MatrixError",
+        "MatrixOperations._eval_as_real_imag",
+        "MatrixOperations.as_real_imag",
+        "MatrixOperations.subs"
+      ],
+      "distance": 1,
+      "via": "sympy/core/expr.py",
+      "line": "2131:             from applying the product of cycles. The direction how the"
+    },
+    {
+      "path": "sympy/calculus/finite_diff.py",
+      "symbols": [
+        "_as_finite_diff",
+        "apply_finite_diff",
+        "as_finite_diff",
+        "differentiate_finite"
+      ],
+      "distance": 1,
+      "via": "sympy/core/function.py",
+      "line": "254:     Only supply so many points you think makes sense"
+    }
+  ],
+  "distances": {
+    "sympy/core/expr.py": 0,
+    "sympy/utilities/lambdify.py": 0,
+    "sympy/core/function.py": 0,
+    "sympy/functions/elementary/hyperbolic.py": 0,
+    "sympy/core/relational.py": 0,
+    "sympy/functions/elementary/piecewise.py": 0,
+    "sympy/core/numbers.py": 0,
+    "sympy/plotting/experimental_lambdify.py": 0,
+    "sympy/solvers/ode/ode.py": 0,
+    "sympy/integrals/meijerint.py": 0,
+    "sympy/__init__.py": 1,
+    "sympy/algebras/quaternion.py": 1,
+    "sympy/calculus/util.py": 1,
+    "sympy/codegen/ast.py": 1,
+    "sympy/codegen/fnodes.py": 1,
+    "sympy/codegen/rewriting.py": 1,
+    "sympy/combinatorics/free_groups.py": 1,
+    "sympy/combinatorics/permutations.py": 1,
+    "sympy/concrete/expr_with_limits.py": 1,
+    "sympy/core/__init__.py": 1,
+    "sympy/core/add.py": 1,
+    "sympy/core/basic.py": 1,
+    "sympy/core/cache.py": 1,
+    "sympy/core/compatibility.py": 1,
+    "sympy/core/decorators.py": 1,
+    "sympy/core/evalf.py": 1,
+    "sympy/core/exprtools.py": 1,
+    "sympy/core/mod.py": 1,
+    "sympy/core/mul.py": 1,
+    "sympy/core/operations.py": 1,
+    "sympy/core/power.py": 1,
+    "sympy/core/singleton.py": 1,
+    "sympy/core/symbol.py": 1,
+    "sympy/core/sympify.py": 1,
+    "sympy/functions/__init__.py": 1,
+    "sympy/functions/elementary/complexes.py": 1,
+    "sympy/functions/elementary/exponential.py": 1,
+    "sympy/functions/elementary/integers.py": 1,
+    "sympy/functions/elementary/miscellaneous.py": 1,
+    "sympy/functions/elementary/trigonometric.py": 1,
+    "sympy/integrals/__init__.py": 1,
+    "sympy/integrals/integrals.py": 1,
+    "sympy/integrals/manualintegrate.py": 1,
+    "sympy/matrices/common.py": 1,
+    "sympy/matrices/dense.py": 1,
+    "sympy/matrices/expressions/applyfunc.py": 1,
+    "sympy/matrices/expressions/hadamard.py": 1,
+    "sympy/matrices/expressions/matexpr.py": 1,
+    "sympy/matrices/expressions/matpow.py": 1,
+    "sympy/matrices/expressions/trace.py": 1,
+    "sympy/matrices/matrices.py": 1,
+    "sympy/matrices/sparse.py": 1,
+    "sympy/ntheory/factor_.py": 1,
+    "sympy/physics/optics/waves.py": 1,
+    "sympy/physics/units/dimensions.py": 1,
+    "sympy/polys/__init__.py": 1,
+    "sympy/polys/fields.py": 1,
+    "sympy/polys/numberfields.py": 1,
+    "sympy/polys/orderings.py": 1,
+    "sympy/polys/polyerrors.py": 1,
+    "sympy/polys/polytools.py": 1,
+    "sympy/polys/rings.py": 1,
+    "sympy/printing/dot.py": 1,
+    "sympy/printing/precedence.py": 1,
+    "sympy/series/__init__.py": 1,
+    "sympy/series/formal.py": 1,
+    "sympy/series/fourier.py": 1,
+    "sympy/series/gruntz.py": 1,
+    "sympy/series/limits.py": 1,
+    "sympy/series/series_class.py": 1,
+    "sympy/sets/fancysets.py": 1,
+    "sympy/sets/sets.py": 1,
+    "sympy/simplify/__init__.py": 1,
+    "sympy/simplify/combsimp.py": 1,
+    "sympy/simplify/fu.py": 1,
+    "sympy/simplify/gammasimp.py": 1,
+    "sympy/simplify/powsimp.py": 1,
+    "sympy/simplify/radsimp.py": 1,
+    "sympy/simplify/ratsimp.py": 1,
+    "sympy/simplify/simplify.py": 1,
+    "sympy/simplify/trigsimp.py": 1,
+    "sympy/solvers/ode/single.py": 1,
+    "sympy/solvers/solvers.py": 1,
+    "sympy/solvers/solveset.py": 1,
+    "sympy/tensor/array/array_comprehension.py": 1,
+    "sympy/tensor/array/ndim_array.py": 1,
+    "sympy/utilities/iterables.py": 1,
+    "sympy/utilities/misc.py": 1,
+    "sympy/vector/basisdependent.py": 1,
+    "sympy/vector/dyadic.py": 1,
+    "sympy/vector/operators.py": 1,
+    "sympy/vector/vector.py": 1,
+    "examples/advanced/autowrap_integrators.py": 1,
+    "sympy/external/__init__.py": 1,
+    "sympy/matrices/__init__.py": 1,
+    "sympy/plotting/textplot.py": 1,
+    "sympy/polys/rootoftools.py": 1,
+    "sympy/printing/lambdarepr.py": 1,
+    "sympy/printing/numpy.py": 1,
+    "sympy/printing/pycode.py": 1,
+    "sympy/printing/tensorflow.py": 1,
+    "sympy/utilities/__init__.py": 1,
+    "sympy/utilities/autowrap.py": 1,
+    "sympy/utilities/decorator.py": 1,
+    "sympy/utilities/exceptions.py": 1,
+    "sympy/calculus/finite_diff.py": 1,
+    "sympy/codegen/approximations.py": 1,
+    "sympy/codegen/cfunctions.py": 1,
+    "sympy/codegen/numpy_nodes.py": 1,
+    "sympy/codegen/scipy_nodes.py": 1,
+    "sympy/combinatorics/schur_number.py": 1,
+    "sympy/concrete/products.py": 1,
+    "sympy/concrete/summations.py": 1,
+    "sympy/core/assumptions.py": 1,
+    "sympy/core/backend.py": 1,
+    "sympy/core/containers.py": 1,
+    "sympy/core/logic.py": 1,
+    "sympy/core/parameters.py": 1,
+    "sympy/core/rules.py": 1,
+    "sympy/discrete/convolutions.py": 1,
+    "sympy/discrete/transforms.py": 1,
+    "sympy/functions/combinatorial/factorials.py": 1,
+    "sympy/functions/combinatorial/numbers.py": 1,
+    "sympy/functions/special/bessel.py": 1,
+    "sympy/functions/special/beta_functions.py": 1,
+    "sympy/functions/special/delta_functions.py": 1,
+    "sympy/functions/special/elliptic_integrals.py": 1,
+    "sympy/functions/special/error_functions.py": 1,
+    "sympy/functions/special/gamma_functions.py": 1,
+    "sympy/functions/special/hyper.py": 1,
+    "sympy/functions/special/mathieu_functions.py": 1,
+    "sympy/functions/special/polynomials.py": 1,
+    "sympy/functions/special/singularity_functions.py": 1,
+    "sympy/functions/special/spherical_harmonics.py": 1,
+    "sympy/functions/special/tensor_functions.py": 1,
+    "sympy/functions/special/zeta_functions.py": 1,
+    "sympy/integrals/risch.py": 1,
+    "sympy/integrals/transforms.py": 1,
+    "sympy/logic/boolalg.py": 1,
+    "sympy/matrices/decompositions.py": 1,
+    "sympy/matrices/expressions/funcmatrix.py": 1,
+    "sympy/matrices/solvers.py": 1,
+    "sympy/matrices/utilities.py": 1,
+    "sympy/ntheory/residue_ntheory.py": 1,
+    "sympy/parsing/sympy_parser.py": 1,
+    "sympy/physics/vector/printing.py": 1,
+    "sympy/plotting/plot.py": 1,
+    "sympy/polys/polyroots.py": 1,
+    "sympy/printing/__init__.py": 1,
+    "sympy/printing/codeprinter.py": 1,
+    "sympy/printing/fortran.py": 1,
+    "sympy/printing/glsl.py": 1,
+    "sympy/printing/latex.py": 1,
+    "sympy/printing/mathml.py": 1,
+    "sympy/printing/pretty/pretty.py": 1,
+    "sympy/printing/printer.py": 1,
+    "sympy/printing/repr.py": 1,
+    "sympy/series/limitseq.py": 1,
+    "sympy/series/sequences.py": 1,
+    "sympy/sets/conditionset.py": 1,
+    "sympy/sets/handlers/functions.py": 1,
+    "sympy/sets/handlers/intersection.py": 1,
+    "sympy/simplify/cse_main.py": 1,
+    "sympy/simplify/sqrtdenest.py": 1,
+    "sympy/solvers/bivariate.py": 1,
+    "sympy/solvers/deutils.py": 1,
+    "sympy/solvers/diophantine/diophantine.py": 1,
+    "sympy/solvers/inequalities.py": 1,
+    "sympy/solvers/ode/subscheck.py": 1,
+    "sympy/solvers/ode/systems.py": 1,
+    "sympy/solvers/pde.py": 1,
+    "sympy/stats/crv.py": 1,
+    "sympy/tensor/array/__init__.py": 1,
+    "sympy/tensor/array/array_derivatives.py": 1,
+    "sympy/tensor/index_methods.py": 1,
+    "sympy/integrals/rubi/constraints.py": 1,
+    "sympy/integrals/rubi/rules/binomial_products.py": 1,
+    "sympy/integrals/rubi/rules/exponential.py": 1,
+    "sympy/integrals/rubi/rules/hyperbolic.py": 1,
+    "sympy/integrals/rubi/rules/integrand_simplification.py": 1,
+    "sympy/integrals/rubi/rules/inverse_hyperbolic.py": 1,
+    "sympy/integrals/rubi/rules/inverse_trig.py": 1,
+    "sympy/integrals/rubi/rules/linear_products.py": 1,
+    "sympy/integrals/rubi/rules/logarithms.py": 1,
+    "sympy/integrals/rubi/rules/miscellaneous_algebraic.py": 1,
+    "sympy/integrals/rubi/rules/miscellaneous_integration.py": 1,
+    "sympy/integrals/rubi/rules/miscellaneous_trig.py": 1,
+    "sympy/integrals/rubi/rules/piecewise_linear.py": 1,
+    "sympy/integrals/rubi/rules/quadratic_products.py": 1,
+    "sympy/integrals/rubi/rules/secant.py": 1,
+    "sympy/integrals/rubi/rules/sine.py": 1,
+    "sympy/integrals/rubi/rules/special_functions.py": 1,
+    "sympy/integrals/rubi/rules/tangent.py": 1,
+    "sympy/integrals/rubi/rules/trinomial_products.py": 1,
+    "sympy/integrals/rubi/utility_function.py": 1,
+    "sympy/utilities/matchpy_connector.py": 1,
+    "sympy/assumptions/ask.py": 1,
+    "sympy/assumptions/cnf.py": 1,
+    "sympy/assumptions/predicates/common.py": 1,
+    "sympy/assumptions/relation/binrel.py": 1,
+    "sympy/assumptions/relation/equality.py": 1,
+    "sympy/assumptions/wrapper.py": 1,
+    "sympy/concrete/expr_with_intlimits.py": 1,
+    "sympy/geometry/line.py": 1,
+    "sympy/integrals/heurisch.py": 1,
+    "sympy/matrices/expressions/special.py": 1,
+    "sympy/multipledispatch/__init__.py": 1,
+    "sympy/ntheory/elliptic_curve.py": 1,
+    "sympy/plotting/plot_implicit.py": 1,
+    "sympy/printing/c.py": 1,
+    "sympy/printing/rcode.py": 1,
+    "sympy/sets/contains.py": 1,
+    "sympy/sets/handlers/comparison.py": 1,
+    "sympy/sets/handlers/issubset.py": 1,
+    "sympy/solvers/decompogen.py": 1,
+    "sympy/solvers/recurr.py": 1,
+    "sympy/stats/frv.py": 1,
+    "sympy/stats/rv.py": 1,
+    "sympy/stats/stochastic_process_types.py": 1,
+    "sympy/stats/symbolic_probability.py": 1,
+    "sympy/geometry/polygon.py": 1,
+    "sympy/printing/julia.py": 1,
+    "sympy/printing/octave.py": 1,
+    "sympy/assumptions/handlers/calculus.py": 1,
+    "sympy/assumptions/handlers/common.py": 1,
+    "sympy/assumptions/handlers/ntheory.py": 1,
+    "sympy/assumptions/handlers/order.py": 1,
+    "sympy/assumptions/handlers/sets.py": 1,
+    "sympy/assumptions/sathandlers.py": 1,
+    "sympy/combinatorics/homomorphisms.py": 1,
+    "sympy/concrete/guess.py": 1,
+    "sympy/core/benchmarks/bench_numbers.py": 1,
+    "sympy/core/kind.py": 1,
+    "sympy/crypto/crypto.py": 1,
+    "sympy/geometry/ellipse.py": 1,
+    "sympy/geometry/point.py": 1,
+    "sympy/holonomic/holonomic.py": 1,
+    "sympy/matrices/determinant.py": 1,
+    "sympy/matrices/eigen.py": 1,
+    "sympy/matrices/inverse.py": 1,
+    "sympy/ntheory/__init__.py": 1,
+    "sympy/ntheory/continued_fraction.py": 1,
+    "sympy/ntheory/modular.py": 1,
+    "sympy/ntheory/partitions_.py": 1,
+    "sympy/ntheory/qs.py": 1,
+    "sympy/physics/control/lti.py": 1,
+    "sympy/physics/quantum/constants.py": 1,
+    "sympy/physics/quantum/gate.py": 1,
+    "sympy/physics/quantum/grover.py": 1,
+    "sympy/physics/quantum/shor.py": 1,
+    "sympy/physics/units/systems/length_weight_time.py": 1,
+    "sympy/plotting/pygletplot/plot.py": 1,
+    "sympy/plotting/pygletplot/plot_interval.py": 1,
+    "sympy/plotting/pygletplot/plot_modes.py": 1,
+    "sympy/polys/domains/complexfield.py": 1,
+    "sympy/polys/domains/gaussiandomains.py": 1,
+    "sympy/polys/domains/groundtypes.py": 1,
+    "sympy/polys/domains/pythonrational.py": 1,
+    "sympy/polys/domains/realfield.py": 1,
+    "sympy/polys/polyclasses.py": 1,
+    "sympy/polys/polyquinticconst.py": 1,
+    "sympy/polys/ring_series.py": 1,
+    "sympy/printing/maple.py": 1,
+    "sympy/sets/handlers/add.py": 1,
+    "sympy/sets/handlers/power.py": 1,
+    "sympy/core/multidimensional.py": 1,
+    "sympy/series/series.py": 1,
+    "sympy/simplify/hyperexpand.py": 1,
+    "sympy/solvers/__init__.py": 1,
+    "sympy/solvers/ode/__init__.py": 1,
+    "sympy/integrals/meijerint_doc.py": 1,
+    "sympy/utilities/timeutils.py": 1,
+    "bin/coverage_report.py": 2,
+    "bin/sympy_time.py": 2,
+    "bin/sympy_time_cache.py": 2,
+    "doc/api/conf.py": 2,
+    "doc/src/conf.py": 2,
+    "examples/advanced/autowrap_ufuncify.py": 2,
+    "examples/advanced/curvilinear_coordinates.py": 2,
+    "examples/advanced/dense_coding_example.py": 2,
+    "examples/advanced/fem.py": 2,
+    "examples/advanced/gibbs_phenomenon.py": 2,
+    "examples/advanced/grover_example.py": 2,
+    "examples/advanced/hydrogen.py": 2,
+    "examples/advanced/pyglet_plotting.py": 2,
+    "examples/advanced/qft.py": 2,
+    "examples/advanced/relativity.py": 2,
+    "examples/all.py": 2,
+    "examples/beginner/basic.py": 2,
+    "examples/beginner/differentiation.py": 2,
+    "examples/beginner/expansion.py": 2,
+    "examples/beginner/functions.py": 2,
+    "examples/beginner/limits_examples.py": 2,
+    "examples/beginner/plot_examples.py": 2,
+    "examples/beginner/plotting_nice_plot.py": 2,
+    "examples/beginner/precision.py": 2,
+    "examples/beginner/print_pretty.py": 2,
+    "examples/beginner/series.py": 2,
+    "examples/beginner/substitution.py": 2,
+    "examples/intermediate/coupled_cluster.py": 2,
+    "examples/intermediate/differential_equations.py": 2,
+    "examples/intermediate/infinite_1d_box.py": 2,
+    "examples/intermediate/mplot2d.py": 2,
+    "examples/intermediate/mplot3d.py": 2,
+    "examples/intermediate/partial_differential_eqs.py": 2,
+    "examples/intermediate/print_gtk.py": 2,
+    "examples/intermediate/trees.py": 2,
+    "examples/intermediate/vandermonde.py": 2,
+    "isympy.py": 2,
+    "sympy/algebras/__init__.py": 2,
+    "sympy/assumptions/__init__.py": 2,
+    "sympy/assumptions/refine.py": 2,
+    "sympy/assumptions/satask.py": 2,
+    "sympy/benchmarks/bench_meijerint.py": 2,
+    "sympy/benchmarks/bench_symbench.py": 2,
+    "sympy/calculus/__init__.py": 2,
+    "sympy/calculus/euler.py": 2,
+    "sympy/calculus/singularities.py": 2,
+    "sympy/codegen/algorithms.py": 2,
+    "sympy/combinatorics/fp_groups.py": 2,
+    "sympy/combinatorics/pc_groups.py": 2,
+    "sympy/combinatorics/perm_groups.py": 2,
+    "sympy/concrete/__init__.py": 2,
+    "sympy/concrete/delta.py": 2,
+    "sympy/core/trace.py": 2,
+    "sympy/diffgeom/rn.py": 2,
+    "sympy/discrete/__init__.py": 2,
+    "sympy/functions/elementary/benchmarks/bench_exp.py": 2,
+    "sympy/functions/special/benchmarks/bench_special.py": 2,
+    "sympy/functions/special/bsplines.py": 2,
+    "sympy/geometry/__init__.py": 2,
+    "sympy/geometry/curve.py": 2,
+    "sympy/geometry/entity.py": 2,
+    "sympy/geometry/parabola.py": 2,
+    "sympy/geometry/plane.py": 2,
+    "sympy/geometry/util.py": 2,
+    "sympy/holonomic/recurrence.py": 2,
+    "sympy/integrals/benchmarks/bench_integrate.py": 2,
+    "sympy/integrals/benchmarks/bench_trigintegrate.py": 2,
+    "sympy/integrals/rationaltools.py": 2,
+    "sympy/integrals/rde.py": 2,
+    "sympy/integrals/rubi/parsetools/generate_tests.py": 2,
+    "sympy/integrals/rubi/parsetools/parse.py": 2,
+    "sympy/integrals/rubi/rubimain.py": 2,
+    "sympy/integrals/rubi/symbol.py": 2,
+    "sympy/interactive/__init__.py": 2,
+    "sympy/interactive/printing.py": 2,
+    "sympy/interactive/session.py": 2,
+    "sympy/logic/__init__.py": 2,
+    "sympy/logic/algorithms/dpll.py": 2,
+    "sympy/logic/algorithms/dpll2.py": 2,
+    "sympy/matrices/benchmarks/bench_matrix.py": 2,
+    "sympy/matrices/expressions/blockmatrix.py": 2,
+    "sympy/matrices/expressions/determinant.py": 2,
+    "sympy/matrices/expressions/diagonal.py": 2,
+    "sympy/matrices/expressions/factorizations.py": 2,
+    "sympy/matrices/expressions/fourier.py": 2,
+    "sympy/matrices/expressions/matmul.py": 2,
+    "sympy/matrices/expressions/slice.py": 2,
+    "sympy/matrices/expressions/transpose.py": 2,
+    "sympy/matrices/sparsetools.py": 2,
+    "sympy/ntheory/ecm.py": 2,
+    "sympy/ntheory/egyptian_fraction.py": 2,
+    "sympy/ntheory/generate.py": 2,
+    "sympy/ntheory/primetest.py": 2,
+    "sympy/parsing/__init__.py": 2,
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/chaos_pendulum.py": 2,
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/double_pendulum.py": 2,
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/mass_spring_damper.py": 2,
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/non_min_pendulum.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest1.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest10.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest11.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest12.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest2.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest3.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest4.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest5.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest6.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest7.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest8.py": 2,
+    "sympy/parsing/autolev/test-examples/ruletest9.py": 2,
+    "sympy/parsing/c/c_parser.py": 2,
+    "sympy/parsing/fortran/fortran_parser.py": 2,
+    "sympy/parsing/latex/_parse_latex_antlr.py": 2,
+    "sympy/parsing/mathematica.py": 2,
+    "sympy/parsing/maxima.py": 2,
+    "sympy/physics/continuum_mechanics/beam.py": 2,
+    "sympy/physics/hep/gamma_matrices.py": 2,
+    "sympy/physics/hydrogen.py": 2,
+    "sympy/physics/matrices.py": 2,
+    "sympy/physics/mechanics/functions.py": 2,
+    "sympy/physics/mechanics/kane.py": 2,
+    "sympy/physics/mechanics/linearize.py": 2,
+    "sympy/physics/optics/gaussopt.py": 2,
+    "sympy/physics/optics/medium.py": 2,
+    "sympy/physics/optics/polarization.py": 2,
+    "sympy/physics/optics/utils.py": 2,
+    "sympy/physics/paulialgebra.py": 2,
+    "sympy/physics/pring.py": 2,
+    "sympy/physics/quantum/anticommutator.py": 2,
+    "sympy/physics/quantum/boson.py": 2,
+    "sympy/physics/quantum/cartesian.py": 2,
+    "sympy/physics/quantum/cg.py": 2,
+    "sympy/physics/quantum/circuitplot.py": 2,
+    "sympy/physics/quantum/circuitutils.py": 2,
+    "sympy/physics/quantum/commutator.py": 2,
+    "sympy/physics/quantum/density.py": 2,
+    "sympy/physics/quantum/fermion.py": 2,
+    "sympy/physics/quantum/hilbert.py": 2,
+    "sympy/physics/quantum/identitysearch.py": 2,
+    "sympy/physics/quantum/innerproduct.py": 2,
+    "sympy/physics/quantum/matrixcache.py": 2,
+    "sympy/physics/quantum/matrixutils.py": 2,
+    "sympy/physics/quantum/operator.py": 2,
+    "sympy/physics/quantum/operatorordering.py": 2,
+    "sympy/physics/quantum/pauli.py": 2,
+    "sympy/physics/quantum/piab.py": 2,
+    "sympy/physics/quantum/qapply.py": 2,
+    "sympy/physics/quantum/qexpr.py": 2,
+    "sympy/physics/quantum/qft.py": 2,
+    "sympy/physics/quantum/qubit.py": 2,
+    "sympy/physics/quantum/represent.py": 2,
+    "sympy/physics/quantum/sho1d.py": 2,
+    "sympy/physics/quantum/spin.py": 2,
+    "sympy/physics/quantum/state.py": 2,
+    "sympy/physics/quantum/tensorproduct.py": 2,
+    "sympy/physics/secondquant.py": 2,
+    "sympy/physics/units/definitions/unit_definitions.py": 2,
+    "sympy/physics/units/prefixes.py": 2,
+    "sympy/physics/units/quantities.py": 2,
+    "sympy/physics/units/systems/cgs.py": 2,
+    "sympy/physics/units/systems/si.py": 2,
+    "sympy/physics/units/unitsystem.py": 2,
+    "sympy/physics/units/util.py": 2,
+    "sympy/physics/vector/fieldfunctions.py": 2,
+    "sympy/physics/vector/frame.py": 2,
+    "sympy/physics/vector/functions.py": 2,
+    "sympy/physics/vector/vector.py": 2,
+    "sympy/physics/wigner.py": 2,
+    "sympy/plotting/__init__.py": 2,
+    "sympy/plotting/pygletplot/color_scheme.py": 2,
+    "sympy/plotting/pygletplot/plot_mode.py": 2,
+    "sympy/polys/agca/ideals.py": 2,
+    "sympy/polys/agca/modules.py": 2,
+    "sympy/polys/benchmarks/bench_galoispolys.py": 2,
+    "sympy/polys/densebasic.py": 2,
+    "sympy/polys/distributedmodules.py": 2,
+    "sympy/polys/domains/algebraicfield.py": 2,
+    "sympy/polys/domains/quotientring.py": 2,
+    "sympy/polys/factortools.py": 2,
+    "sympy/polys/modulargcd.py": 2,
+    "sympy/polys/monomials.py": 2,
+    "sympy/polys/multivariate_resultants.py": 2,
+    "sympy/polys/orthopolys.py": 2,
+    "sympy/polys/subresultants_qq_zz.py": 2,
+    "sympy/printing/aesaracode.py": 2,
+    "sympy/printing/ccode.py": 2,
+    "sympy/printing/conventions.py": 2,
+    "sympy/printing/cxx.py": 2,
+    "sympy/printing/cxxcode.py": 2,
+    "sympy/printing/fcode.py": 2,
+    "sympy/printing/jscode.py": 2,
+    "sympy/printing/llvmjitcode.py": 2,
+    "sympy/printing/pretty/__init__.py": 2,
+    "sympy/printing/preview.py": 2,
+    "sympy/printing/python.py": 2,
+    "sympy/printing/tableform.py": 2,
+    "sympy/printing/theanocode.py": 2,
+    "sympy/release.py": 2,
+    "sympy/sandbox/indexed_integrals.py": 2,
+    "sympy/series/acceleration.py": 2,
+    "sympy/series/approximants.py": 2,
+    "sympy/series/benchmarks/bench_limit.py": 2,
+    "sympy/series/benchmarks/bench_order.py": 2,
+    "sympy/series/order.py": 2,
+    "sympy/series/residues.py": 2,
+    "sympy/sets/__init__.py": 2,
+    "sympy/sets/handlers/mul.py": 2,
+    "sympy/sets/handlers/union.py": 2,
+    "sympy/simplify/hyperexpand_doc.py": 2,
+    "sympy/solvers/benchmarks/bench_solvers.py": 2,
+    "sympy/solvers/diophantine/__init__.py": 2,
+    "sympy/stats/compound_rv.py": 2,
+    "sympy/stats/crv_types.py": 2,
+    "sympy/stats/drv.py": 2,
+    "sympy/stats/drv_types.py": 2,
+    "sympy/stats/error_prop.py": 2,
+    "sympy/stats/frv_types.py": 2,
+    "sympy/stats/joint_rv.py": 2,
+    "sympy/stats/joint_rv_types.py": 2,
+    "sympy/stats/matrix_distributions.py": 2,
+    "sympy/stats/random_matrix.py": 2,
+    "sympy/stats/random_matrix_models.py": 2,
+    "sympy/stats/rv_interface.py": 2,
+    "sympy/stats/sampling/sample_scipy.py": 2,
+    "sympy/stats/stochastic_process.py": 2,
+    "sympy/stats/symbolic_multivariate_probability.py": 2,
+    "sympy/strategies/util.py": 2,
+    "sympy/tensor/__init__.py": 2,
+    "sympy/tensor/array/arrayop.py": 2,
+    "sympy/tensor/array/dense_ndim_array.py": 2,
+    "sympy/tensor/array/expressions/array_expressions.py": 2,
+    "sympy/tensor/array/expressions/arrayexpr_derivatives.py": 2,
+    "sympy/tensor/array/expressions/conv_array_to_matrix.py": 2,
+    "sympy/tensor/array/expressions/conv_indexed_to_array.py": 2,
+    "sympy/tensor/array/expressions/conv_matrix_to_array.py": 2,
+    "sympy/tensor/array/expressions/utils.py": 2,
+    "sympy/tensor/array/sparse_ndim_array.py": 2,
+    "sympy/tensor/functions.py": 2,
+    "sympy/tensor/indexed.py": 2,
+    "sympy/tensor/tensor.py": 2,
+    "sympy/tensor/toperators.py": 2,
+    "sympy/unify/rewrite.py": 2,
+    "sympy/utilities/codegen.py": 2,
+    "sympy/utilities/source.py": 2,
+    "sympy/vector/coordsysrect.py": 2,
+    "sympy/vector/functions.py": 2,
+    "sympy/vector/implicitregion.py": 2,
+    "sympy/vector/integrals.py": 2,
+    "sympy/vector/orienters.py": 2,
+    "sympy/vector/parametricregion.py": 2,
+    "sympy/codegen/__init__.py": 2,
+    "sympy/codegen/cnodes.py": 2,
+    "sympy/codegen/cxxnodes.py": 2,
+    "sympy/codegen/matrix_nodes.py": 2,
+    "sympy/codegen/futils.py": 2,
+    "sympy/combinatorics/coset_table.py": 2,
+    "sympy/printing/defaults.py": 2,
+    "sympy/utilities/magic.py": 2,
+    "sympy/combinatorics/__init__.py": 2,
+    "sympy/combinatorics/generators.py": 2,
+    "sympy/combinatorics/group_constructs.py": 2,
+    "sympy/combinatorics/named_groups.py": 2,
+    "sympy/combinatorics/tensor_can.py": 2,
+    "sympy/combinatorics/testutil.py": 2,
+    "sympy/combinatorics/util.py": 2,
+    "sympy/matrices/expressions/permutation.py": 2,
+    "sympy/matrices/graph.py": 2,
+    "sympy/printing/str.py": 2,
+    "sympy/abc.py": 2,
+    "sympy/assumptions/handlers/matrices.py": 2,
+    "sympy/categories/baseclasses.py": 2,
+    "sympy/categories/diagram_drawing.py": 2,
+    "sympy/combinatorics/graycode.py": 2,
+    "sympy/combinatorics/partitions.py": 2,
+    "sympy/combinatorics/polyhedron.py": 2,
+    "sympy/combinatorics/prufer.py": 2,
+    "sympy/combinatorics/subsets.py": 2,
+    "sympy/concrete/gosper.py": 2,
+    "sympy/core/benchmarks/bench_arit.py": 2,
+    "sympy/core/benchmarks/bench_assumptions.py": 2,
+    "sympy/core/benchmarks/bench_basic.py": 2,
+    "sympy/core/benchmarks/bench_expand.py": 2,
+    "sympy/core/benchmarks/bench_sympify.py": 2,
+    "sympy/diffgeom/diffgeom.py": 2,
+    "sympy/discrete/recurrences.py": 2,
+    "sympy/holonomic/linearsolver.py": 2,
+    "sympy/integrals/deltafunctions.py": 2,
+    "sympy/integrals/intpoly.py": 2,
+    "sympy/integrals/prde.py": 2,
+    "sympy/integrals/quadrature.py": 2,
+    "sympy/integrals/singularityfunctions.py": 2,
+    "sympy/integrals/trigonometry.py": 2,
+    "sympy/liealgebras/cartan_type.py": 2,
+    "sympy/logic/utilities/dimacs.py": 2,
+    "sympy/matrices/expressions/adjoint.py": 2,
+    "sympy/matrices/expressions/dotproduct.py": 2,
+    "sympy/matrices/expressions/inverse.py": 2,
+    "sympy/matrices/expressions/kronecker.py": 2,
+    "sympy/matrices/expressions/matadd.py": 2,
+    "sympy/matrices/immutable.py": 2,
+    "sympy/physics/mechanics/models.py": 2,
+    "sympy/physics/qho_1d.py": 2,
+    "sympy/physics/quantum/dagger.py": 2,
+    "sympy/physics/sho.py": 2,
+    "sympy/plotting/pygletplot/plot_axes.py": 2,
+    "sympy/plotting/pygletplot/plot_curve.py": 2,
+    "sympy/plotting/pygletplot/plot_mode_base.py": 2,
+    "sympy/plotting/pygletplot/plot_surface.py": 2,
+    "sympy/plotting/pygletplot/util.py": 2,
+    "sympy/polys/constructor.py": 2,
+    "sympy/polys/dispersion.py": 2,
+    "sympy/polys/domains/domain.py": 2,
+    "sympy/polys/domains/expressiondomain.py": 2,
+    "sympy/polys/partfrac.py": 2,
+    "sympy/polys/polyfuncs.py": 2,
+    "sympy/polys/polyoptions.py": 2,
+    "sympy/polys/polyutils.py": 2,
+    "sympy/polys/rationaltools.py": 2,
+    "sympy/polys/specialpolys.py": 2,
+    "sympy/printing/mathematica.py": 2,
+    "sympy/printing/rust.py": 2,
+    "sympy/sets/ordinals.py": 2,
+    "sympy/sets/setexpr.py": 2,
+    "sympy/simplify/cse_opts.py": 2,
+    "sympy/simplify/epathtools.py": 2,
+    "sympy/simplify/traversaltools.py": 2,
+    "sympy/solvers/polysys.py": 2,
+    "sympy/unify/usympy.py": 2,
+    "sympy/vector/deloperator.py": 2,
+    "sympy/vector/scalar.py": 2,
+    "sympy/matrices/expressions/__init__.py": 2,
+    "sympy/polys/matrices/linsolve.py": 2,
+    "sympy/core/_print_helpers.py": 2,
+    "sympy/parsing/ast_parser.py": 2,
+    "sympy/vector/point.py": 2,
+    "sympy/assumptions/ask_generated.py": 2,
+    "sympy/assumptions/facts.py": 2,
+    "examples/advanced/pidigits.py": 2,
+    "sympy/external/gmpy.py": 2,
+    "sympy/logic/inference.py": 2,
+    "sympy/ntheory/bbp_pi.py": 2,
+    "sympy/ntheory/digits.py": 2,
+    "sympy/ntheory/multinomial.py": 2,
+    "sympy/plotting/pygletplot/plot_window.py": 2,
+    "sympy/polys/domains/old_polynomialring.py": 2,
+    "sympy/polys/galoistools.py": 2,
+    "sympy/sets/powerset.py": 2,
+    "sympy/utilities/memoization.py": 2,
+    "sympy/physics/vector/dyadic.py": 2,
+    "sympy/core/coreerrors.py": 2,
+    "sympy/multipledispatch/dispatcher.py": 2,
+    "sympy/matrices/densesolve.py": 2,
+    "sympy/core/core.py": 2,
+    "sympy/matrices/expressions/companion.py": 2,
+    "sympy/assumptions/assume.py": 2,
+    "sympy/polys/groebnertools.py": 2,
+    "sympy/polys/matrices/eigen.py": 2,
+    "examples/intermediate/sample.py": 2,
+    "sympy/holonomic/numerical.py": 2,
+    "sympy/matrices/expressions/sets.py": 2,
+    "sympy/polys/matrices/domainmatrix.py": 2,
+    "sympy/series/aseries.py": 2,
+    "sympy/printing/pretty/stringpict.py": 2,
+    "sympy/strategies/core.py": 2,
+    "sympy/polys/matrices/exceptions.py": 2,
+    "sympy/matrices/normalforms.py": 2,
+    "sympy/polys/polymatrix.py": 2,
+    "sympy/strategies/__init__.py": 2,
+    "sympy/strategies/traverse.py": 2,
+    "sympy/matrices/reductions.py": 2,
+    "sympy/matrices/subspaces.py": 2,
+    "sympy/physics/optics/__init__.py": 2,
+    "sympy/physics/units/__init__.py": 2,
+    "sympy/polys/domains/__init__.py": 2,
+    "sympy/polys/benchmarks/bench_solvers.py": 2,
+    "sympy/polys/domains/domainelement.py": 2,
+    "sympy/polys/domains/fractionfield.py": 2,
+    "sympy/polys/domains/polynomialring.py": 2,
+    "sympy/polys/densetools.py": 2,
+    "sympy/polys/agca/extensions.py": 2,
+    "sympy/polys/agca/homomorphisms.py": 2,
+    "sympy/polys/densearith.py": 2,
+    "sympy/polys/domains/compositedomain.py": 2,
+    "sympy/polys/domains/field.py": 2,
+    "sympy/polys/domains/finitefield.py": 2,
+    "sympy/polys/domains/gmpyintegerring.py": 2,
+    "sympy/polys/domains/gmpyrationalfield.py": 2,
+    "sympy/polys/domains/integerring.py": 2,
+    "sympy/polys/domains/modularinteger.py": 2,
+    "sympy/polys/domains/old_fractionfield.py": 2,
+    "sympy/polys/domains/pythonintegerring.py": 2,
+    "sympy/polys/domains/pythonrationalfield.py": 2,
+    "sympy/polys/domains/rationalfield.py": 2,
+    "sympy/polys/domains/ring.py": 2,
+    "sympy/polys/euclidtools.py": 2,
+    "sympy/polys/heuristicgcd.py": 2,
+    "sympy/polys/rootisolation.py": 2,
+    "sympy/polys/solvers.py": 2,
+    "sympy/polys/sqfreetools.py": 2,
+    "sympy/polys/fglmtools.py": 2,
+    "sympy/polys/benchmarks/bench_groebnertools.py": 2,
+    "sympy/polys/compatibility.py": 2,
+    "sympy/strategies/tree.py": 2,
+    "sympy/plotting/intervalmath/interval_arithmetic.py": 2,
+    "sympy/tensor/array/mutable_ndim_array.py": 2,
+    "bin/mailmap_update.py": 2,
+    "sympy/physics/mechanics/lagrange.py": 2,
+    "sympy/strategies/rl.py": 2,
+    "sympy/unify/core.py": 2,
+    "sympy/utilities/enumerative.py": 2,
+    "bin/authors_update.py": 2,
+    "bin/coverage_doctest.py": 2,
+    "sympy/parsing/latex/_build_latex_antlr.py": 2,
+    "sympy/vector/__init__.py": 2,
+    "sympy/external/importtools.py": 2,
+    "sympy/parsing/autolev/__init__.py": 2,
+    "sympy/parsing/autolev/_listener_autolev_antlr.py": 2,
+    "sympy/parsing/autolev/_parse_autolev_antlr.py": 2,
+    "sympy/parsing/latex/__init__.py": 2,
+    "sympy/parsing/sym_expr.py": 2,
+    "sympy/plotting/intervalmath/lib_interval.py": 2,
+    "sympy/stats/sampling/sample_numpy.py": 2,
+    "sympy/stats/sampling/sample_pymc3.py": 2,
+    "sympy/codegen/pyutils.py": 2,
+    "setup.py": 2,
+    "sympy/polys/domains/characteristiczero.py": 2,
+    "sympy/polys/domains/gmpyfinitefield.py": 2,
+    "sympy/polys/domains/mpelements.py": 2,
+    "sympy/polys/domains/pythonfinitefield.py": 2,
+    "sympy/polys/domains/simpledomain.py": 2,
+    "sympy/plotting/pygletplot/__init__.py": 2,
+    "sympy/utilities/mathml/__init__.py": 2,
+    "sympy/codegen/array_utils.py": 2,
+    "sympy/interactive/ipythonprinting.py": 2,
+    "sympy/matrices/densearith.py": 2,
+    "sympy/matrices/densetools.py": 2,
+    "sympy/physics/gaussopt.py": 2,
+    "sympy/physics/mechanics/particle.py": 2,
+    "sympy/physics/mechanics/rigidbody.py": 2,
+    "sympy/printing/pretty/pretty_symbology.py": 2,
+    "sympy/utilities/benchmarking.py": 2,
+    "sympy/utilities/pytest.py": 2,
+    "sympy/utilities/quality_unicode.py": 2,
+    "sympy/utilities/randtest.py": 2,
+    "sympy/utilities/runtests.py": 2,
+    "sympy/utilities/tmpfiles.py": 2,
+    "sympy/core/facts.py": 2,
+    "sympy/liealgebras/root_system.py": 2,
+    "sympy/liealgebras/type_a.py": 2,
+    "sympy/liealgebras/type_b.py": 2,
+    "sympy/liealgebras/type_c.py": 2,
+    "sympy/liealgebras/type_d.py": 2,
+    "sympy/liealgebras/type_e.py": 2,
+    "sympy/liealgebras/type_f.py": 2,
+    "sympy/liealgebras/type_g.py": 2,
+    "sympy/liealgebras/weyl_group.py": 2,
+    "sympy/physics/mechanics/body.py": 2,
+    "sympy/physics/mechanics/system.py": 2,
+    "sympy/plotting/intervalmath/interval_membership.py": 2,
+    "sympy/benchmarks/bench_discrete_log.py": 2,
+    "sympy/physics/vector/__init__.py": 2,
+    "sympy/printing/gtk.py": 2,
+    "sympy/printing/tree.py": 2,
+    "sympy/categories/__init__.py": 2,
+    "sympy/core/alphabets.py": 2,
+    "sympy/physics/control/__init__.py": 2,
+    "sympy/assumptions/predicates/matrices.py": 2,
+    "sympy/assumptions/predicates/sets.py": 2,
+    "sympy/logic/algorithms/pycosat_wrapper.py": 2,
+    "sympy/assumptions/relation/__init__.py": 2,
+    "sympy/geometry/exceptions.py": 2,
+    "sympy/assumptions/predicates/calculus.py": 2,
+    "sympy/assumptions/predicates/ntheory.py": 2,
+    "sympy/assumptions/predicates/order.py": 2,
+    "sympy/multipledispatch/core.py": 2,
+    "sympy/plotting/intervalmath/__init__.py": 2,
+    "sympy/codegen/cutils.py": 2,
+    "sympy/stats/__init__.py": 2,
+    "sympy/assumptions/handlers/__init__.py": 2,
+    "sympy/crypto/__init__.py": 2,
+    "sympy/holonomic/__init__.py": 2,
+    "sympy/holonomic/holonomicerrors.py": 2,
+    "sympy/polys/matrices/__init__.py": 2,
+    "sympy/physics/quantum/__init__.py": 2,
+    "sympy/physics/quantum/qasm.py": 2,
+    "sympy/physics/units/definitions/__init__.py": 2,
+    "sympy/physics/units/definitions/dimension_definitions.py": 2,
+    "sympy/physics/units/systems/mks.py": 2,
+    "sympy/plotting/pygletplot/plot_object.py": 2,
+    "sympy/external/pythonmpq.py": 2
+  },
+  "parent": {
+    "sympy/__init__.py": "sympy/core/expr.py",
+    "sympy/algebras/quaternion.py": "sympy/core/expr.py",
+    "sympy/calculus/util.py": "sympy/core/expr.py",
+    "sympy/codegen/ast.py": "sympy/core/expr.py",
+    "sympy/codegen/fnodes.py": "sympy/core/expr.py",
+    "sympy/codegen/rewriting.py": "sympy/core/expr.py",
+    "sympy/combinatorics/free_groups.py": "sympy/core/expr.py",
+    "sympy/combinatorics/permutations.py": "sympy/core/expr.py",
+    "sympy/concrete/expr_with_limits.py": "sympy/core/expr.py",
+    "sympy/core/__init__.py": "sympy/core/expr.py",
+    "sympy/core/add.py": "sympy/core/expr.py",
+    "sympy/core/basic.py": "sympy/core/expr.py",
+    "sympy/core/cache.py": "sympy/core/expr.py",
+    "sympy/core/compatibility.py": "sympy/core/expr.py",
+    "sympy/core/decorators.py": "sympy/core/expr.py",
+    "sympy/core/evalf.py": "sympy/core/expr.py",
+    "sympy/core/exprtools.py": "sympy/core/expr.py",
+    "sympy/core/mod.py": "sympy/core/expr.py",
+    "sympy/core/mul.py": "sympy/core/expr.py",
+    "sympy/core/operations.py": "sympy/core/expr.py",
+    "sympy/core/power.py": "sympy/core/expr.py",
+    "sympy/core/singleton.py": "sympy/core/expr.py",
+    "sympy/core/symbol.py": "sympy/core/expr.py",
+    "sympy/core/sympify.py": "sympy/core/expr.py",
+    "sympy/functions/__init__.py": "sympy/core/expr.py",
+    "sympy/functions/elementary/complexes.py": "sympy/core/expr.py",
+    "sympy/functions/elementary/exponential.py": "sympy/core/expr.py",
+    "sympy/functions/elementary/integers.py": "sympy/core/expr.py",
+    "sympy/functions/elementary/miscellaneous.py": "sympy/core/expr.py",
+    "sympy/functions/elementary/trigonometric.py": "sympy/core/expr.py",
+    "sympy/integrals/__init__.py": "sympy/core/expr.py",
+    "sympy/integrals/integrals.py": "sympy/core/expr.py",
+    "sympy/integrals/manualintegrate.py": "sympy/core/expr.py",
+    "sympy/matrices/common.py": "sympy/core/expr.py",
+    "sympy/matrices/dense.py": "sympy/core/expr.py",
+    "sympy/matrices/expressions/applyfunc.py": "sympy/core/expr.py",
+    "sympy/matrices/expressions/hadamard.py": "sympy/core/expr.py",
+    "sympy/matrices/expressions/matexpr.py": "sympy/core/expr.py",
+    "sympy/matrices/expressions/matpow.py": "sympy/core/expr.py",
+    "sympy/matrices/expressions/trace.py": "sympy/core/expr.py",
+    "sympy/matrices/matrices.py": "sympy/core/expr.py",
+    "sympy/matrices/sparse.py": "sympy/core/expr.py",
+    "sympy/ntheory/factor_.py": "sympy/core/expr.py",
+    "sympy/physics/optics/waves.py": "sympy/core/expr.py",
+    "sympy/physics/units/dimensions.py": "sympy/core/expr.py",
+    "sympy/polys/__init__.py": "sympy/core/expr.py",
+    "sympy/polys/fields.py": "sympy/core/expr.py",
+    "sympy/polys/numberfields.py": "sympy/core/expr.py",
+    "sympy/polys/orderings.py": "sympy/core/expr.py",
+    "sympy/polys/polyerrors.py": "sympy/core/expr.py",
+    "sympy/polys/polytools.py": "sympy/core/expr.py",
+    "sympy/polys/rings.py": "sympy/core/expr.py",
+    "sympy/printing/dot.py": "sympy/core/expr.py",
+    "sympy/printing/precedence.py": "sympy/core/expr.py",
+    "sympy/series/__init__.py": "sympy/core/expr.py",
+    "sympy/series/formal.py": "sympy/core/expr.py",
+    "sympy/series/fourier.py": "sympy/core/expr.py",
+    "sympy/series/gruntz.py": "sympy/core/expr.py",
+    "sympy/series/limits.py": "sympy/core/expr.py",
+    "sympy/series/series_class.py": "sympy/core/expr.py",
+    "sympy/sets/fancysets.py": "sympy/core/expr.py",
+    "sympy/sets/sets.py": "sympy/core/expr.py",
+    "sympy/simplify/__init__.py": "sympy/core/expr.py",
+    "sympy/simplify/combsimp.py": "sympy/core/expr.py",
+    "sympy/simplify/fu.py": "sympy/core/expr.py",
+    "sympy/simplify/gammasimp.py": "sympy/core/expr.py",
+    "sympy/simplify/powsimp.py": "sympy/core/expr.py",
+    "sympy/simplify/radsimp.py": "sympy/core/expr.py",
+    "sympy/simplify/ratsimp.py": "sympy/core/expr.py",
+    "sympy/simplify/simplify.py": "sympy/core/expr.py",
+    "sympy/simplify/trigsimp.py": "sympy/core/expr.py",
+    "sympy/solvers/ode/single.py": "sympy/core/expr.py",
+    "sympy/solvers/solvers.py": "sympy/core/expr.py",
+    "sympy/solvers/solveset.py": "sympy/core/expr.py",
+    "sympy/tensor/array/array_comprehension.py": "sympy/core/expr.py",
+    "sympy/tensor/array/ndim_array.py": "sympy/core/expr.py",
+    "sympy/utilities/iterables.py": "sympy/core/expr.py",
+    "sympy/utilities/misc.py": "sympy/core/expr.py",
+    "sympy/vector/basisdependent.py": "sympy/core/expr.py",
+    "sympy/vector/dyadic.py": "sympy/core/expr.py",
+    "sympy/vector/operators.py": "sympy/core/expr.py",
+    "sympy/vector/vector.py": "sympy/core/expr.py",
+    "examples/advanced/autowrap_integrators.py": "sympy/utilities/lambdify.py",
+    "sympy/external/__init__.py": "sympy/utilities/lambdify.py",
+    "sympy/matrices/__init__.py": "sympy/utilities/lambdify.py",
+    "sympy/plotting/textplot.py": "sympy/utilities/lambdify.py",
+    "sympy/polys/rootoftools.py": "sympy/utilities/lambdify.py",
+    "sympy/printing/lambdarepr.py": "sympy/utilities/lambdify.py",
+    "sympy/printing/numpy.py": "sympy/utilities/lambdify.py",
+    "sympy/printing/pycode.py": "sympy/utilities/lambdify.py",
+    "sympy/printing/tensorflow.py": "sympy/utilities/lambdify.py",
+    "sympy/utilities/__init__.py": "sympy/utilities/lambdify.py",
+    "sympy/utilities/autowrap.py": "sympy/utilities/lambdify.py",
+    "sympy/utilities/decorator.py": "sympy/utilities/lambdify.py",
+    "sympy/utilities/exceptions.py": "sympy/utilities/lambdify.py",
+    "sympy/calculus/finite_diff.py": "sympy/core/function.py",
+    "sympy/codegen/approximations.py": "sympy/core/function.py",
+    "sympy/codegen/cfunctions.py": "sympy/core/function.py",
+    "sympy/codegen/numpy_nodes.py": "sympy/core/function.py",
+    "sympy/codegen/scipy_nodes.py": "sympy/core/function.py",
+    "sympy/combinatorics/schur_number.py": "sympy/core/function.py",
+    "sympy/concrete/products.py": "sympy/core/function.py",
+    "sympy/concrete/summations.py": "sympy/core/function.py",
+    "sympy/core/assumptions.py": "sympy/core/function.py",
+    "sympy/core/backend.py": "sympy/core/function.py",
+    "sympy/core/containers.py": "sympy/core/function.py",
+    "sympy/core/logic.py": "sympy/core/function.py",
+    "sympy/core/parameters.py": "sympy/core/function.py",
+    "sympy/core/rules.py": "sympy/core/function.py",
+    "sympy/discrete/convolutions.py": "sympy/core/function.py",
+    "sympy/discrete/transforms.py": "sympy/core/function.py",
+    "sympy/functions/combinatorial/factorials.py": "sympy/core/function.py",
+    "sympy/functions/combinatorial/numbers.py": "sympy/core/function.py",
+    "sympy/functions/special/bessel.py": "sympy/core/function.py",
+    "sympy/functions/special/beta_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/delta_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/elliptic_integrals.py": "sympy/core/function.py",
+    "sympy/functions/special/error_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/gamma_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/hyper.py": "sympy/core/function.py",
+    "sympy/functions/special/mathieu_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/polynomials.py": "sympy/core/function.py",
+    "sympy/functions/special/singularity_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/spherical_harmonics.py": "sympy/core/function.py",
+    "sympy/functions/special/tensor_functions.py": "sympy/core/function.py",
+    "sympy/functions/special/zeta_functions.py": "sympy/core/function.py",
+    "sympy/integrals/risch.py": "sympy/core/function.py",
+    "sympy/integrals/transforms.py": "sympy/core/function.py",
+    "sympy/logic/boolalg.py": "sympy/core/function.py",
+    "sympy/matrices/decompositions.py": "sympy/core/function.py",
+    "sympy/matrices/expressions/funcmatrix.py": "sympy/core/function.py",
+    "sympy/matrices/solvers.py": "sympy/core/function.py",
+    "sympy/matrices/utilities.py": "sympy/core/function.py",
+    "sympy/ntheory/residue_ntheory.py": "sympy/core/function.py",
+    "sympy/parsing/sympy_parser.py": "sympy/core/function.py",
+    "sympy/physics/vector/printing.py": "sympy/core/function.py",
+    "sympy/plotting/plot.py": "sympy/core/function.py",
+    "sympy/polys/polyroots.py": "sympy/core/function.py",
+    "sympy/printing/__init__.py": "sympy/core/function.py",
+    "sympy/printing/codeprinter.py": "sympy/core/function.py",
+    "sympy/printing/fortran.py": "sympy/core/function.py",
+    "sympy/printing/glsl.py": "sympy/core/function.py",
+    "sympy/printing/latex.py": "sympy/core/function.py",
+    "sympy/printing/mathml.py": "sympy/core/function.py",
+    "sympy/printing/pretty/pretty.py": "sympy/core/function.py",
+    "sympy/printing/printer.py": "sympy/core/function.py",
+    "sympy/printing/repr.py": "sympy/core/function.py",
+    "sympy/series/limitseq.py": "sympy/core/function.py",
+    "sympy/series/sequences.py": "sympy/core/function.py",
+    "sympy/sets/conditionset.py": "sympy/core/function.py",
+    "sympy/sets/handlers/functions.py": "sympy/core/function.py",
+    "sympy/sets/handlers/intersection.py": "sympy/core/function.py",
+    "sympy/simplify/cse_main.py": "sympy/core/function.py",
+    "sympy/simplify/sqrtdenest.py": "sympy/core/function.py",
+    "sympy/solvers/bivariate.py": "sympy/core/function.py",
+    "sympy/solvers/deutils.py": "sympy/core/function.py",
+    "sympy/solvers/diophantine/diophantine.py": "sympy/core/function.py",
+    "sympy/solvers/inequalities.py": "sympy/core/function.py",
+    "sympy/solvers/ode/subscheck.py": "sympy/core/function.py",
+    "sympy/solvers/ode/systems.py": "sympy/core/function.py",
+    "sympy/solvers/pde.py": "sympy/core/function.py",
+    "sympy/stats/crv.py": "sympy/core/function.py",
+    "sympy/tensor/array/__init__.py": "sympy/core/function.py",
+    "sympy/tensor/array/array_derivatives.py": "sympy/core/function.py",
+    "sympy/tensor/index_methods.py": "sympy/core/function.py",
+    "sympy/integrals/rubi/constraints.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/binomial_products.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/exponential.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/hyperbolic.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/integrand_simplification.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/inverse_hyperbolic.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/inverse_trig.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/linear_products.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/logarithms.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/miscellaneous_algebraic.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/miscellaneous_integration.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/miscellaneous_trig.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/piecewise_linear.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/quadratic_products.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/secant.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/sine.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/special_functions.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/tangent.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/rules/trinomial_products.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/integrals/rubi/utility_function.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/utilities/matchpy_connector.py": "sympy/functions/elementary/hyperbolic.py",
+    "sympy/assumptions/ask.py": "sympy/core/relational.py",
+    "sympy/assumptions/cnf.py": "sympy/core/relational.py",
+    "sympy/assumptions/predicates/common.py": "sympy/core/relational.py",
+    "sympy/assumptions/relation/binrel.py": "sympy/core/relational.py",
+    "sympy/assumptions/relation/equality.py": "sympy/core/relational.py",
+    "sympy/assumptions/wrapper.py": "sympy/core/relational.py",
+    "sympy/concrete/expr_with_intlimits.py": "sympy/core/relational.py",
+    "sympy/geometry/line.py": "sympy/core/relational.py",
+    "sympy/integrals/heurisch.py": "sympy/core/relational.py",
+    "sympy/matrices/expressions/special.py": "sympy/core/relational.py",
+    "sympy/multipledispatch/__init__.py": "sympy/core/relational.py",
+    "sympy/ntheory/elliptic_curve.py": "sympy/core/relational.py",
+    "sympy/plotting/plot_implicit.py": "sympy/core/relational.py",
+    "sympy/printing/c.py": "sympy/core/relational.py",
+    "sympy/printing/rcode.py": "sympy/core/relational.py",
+    "sympy/sets/contains.py": "sympy/core/relational.py",
+    "sympy/sets/handlers/comparison.py": "sympy/core/relational.py",
+    "sympy/sets/handlers/issubset.py": "sympy/core/relational.py",
+    "sympy/solvers/decompogen.py": "sympy/core/relational.py",
+    "sympy/solvers/recurr.py": "sympy/core/relational.py",
+    "sympy/stats/frv.py": "sympy/core/relational.py",
+    "sympy/stats/rv.py": "sympy/core/relational.py",
+    "sympy/stats/stochastic_process_types.py": "sympy/core/relational.py",
+    "sympy/stats/symbolic_probability.py": "sympy/core/relational.py",
+    "sympy/geometry/polygon.py": "sympy/functions/elementary/piecewise.py",
+    "sympy/printing/julia.py": "sympy/functions/elementary/piecewise.py",
+    "sympy/printing/octave.py": "sympy/functions/elementary/piecewise.py",
+    "sympy/assumptions/handlers/calculus.py": "sympy/core/numbers.py",
+    "sympy/assumptions/handlers/common.py": "sympy/core/numbers.py",
+    "sympy/assumptions/handlers/ntheory.py": "sympy/core/numbers.py",
+    "sympy/assumptions/handlers/order.py": "sympy/core/numbers.py",
+    "sympy/assumptions/handlers/sets.py": "sympy/core/numbers.py",
+    "sympy/assumptions/sathandlers.py": "sympy/core/numbers.py",
+    "sympy/combinatorics/homomorphisms.py": "sympy/core/numbers.py",
+    "sympy/concrete/guess.py": "sympy/core/numbers.py",
+    "sympy/core/benchmarks/bench_numbers.py": "sympy/core/numbers.py",
+    "sympy/core/kind.py": "sympy/core/numbers.py",
+    "sympy/crypto/crypto.py": "sympy/core/numbers.py",
+    "sympy/geometry/ellipse.py": "sympy/core/numbers.py",
+    "sympy/geometry/point.py": "sympy/core/numbers.py",
+    "sympy/holonomic/holonomic.py": "sympy/core/numbers.py",
+    "sympy/matrices/determinant.py": "sympy/core/numbers.py",
+    "sympy/matrices/eigen.py": "sympy/core/numbers.py",
+    "sympy/matrices/inverse.py": "sympy/core/numbers.py",
+    "sympy/ntheory/__init__.py": "sympy/core/numbers.py",
+    "sympy/ntheory/continued_fraction.py": "sympy/core/numbers.py",
+    "sympy/ntheory/modular.py": "sympy/core/numbers.py",
+    "sympy/ntheory/partitions_.py": "sympy/core/numbers.py",
+    "sympy/ntheory/qs.py": "sympy/core/numbers.py",
+    "sympy/physics/control/lti.py": "sympy/core/numbers.py",
+    "sympy/physics/quantum/constants.py": "sympy/core/numbers.py",
+    "sympy/physics/quantum/gate.py": "sympy/core/numbers.py",
+    "sympy/physics/quantum/grover.py": "sympy/core/numbers.py",
+    "sympy/physics/quantum/shor.py": "sympy/core/numbers.py",
+    "sympy/physics/units/systems/length_weight_time.py": "sympy/core/numbers.py",
+    "sympy/plotting/pygletplot/plot.py": "sympy/core/numbers.py",
+    "sympy/plotting/pygletplot/plot_interval.py": "sympy/core/numbers.py",
+    "sympy/plotting/pygletplot/plot_modes.py": "sympy/core/numbers.py",
+    "sympy/polys/domains/complexfield.py": "sympy/core/numbers.py",
+    "sympy/polys/domains/gaussiandomains.py": "sympy/core/numbers.py",
+    "sympy/polys/domains/groundtypes.py": "sympy/core/numbers.py",
+    "sympy/polys/domains/pythonrational.py": "sympy/core/numbers.py",
+    "sympy/polys/domains/realfield.py": "sympy/core/numbers.py",
+    "sympy/polys/polyclasses.py": "sympy/core/numbers.py",
+    "sympy/polys/polyquinticconst.py": "sympy/core/numbers.py",
+    "sympy/polys/ring_series.py": "sympy/core/numbers.py",
+    "sympy/printing/maple.py": "sympy/core/numbers.py",
+    "sympy/sets/handlers/add.py": "sympy/core/numbers.py",
+    "sympy/sets/handlers/power.py": "sympy/core/numbers.py",
+    "sympy/core/multidimensional.py": "sympy/solvers/ode/ode.py",
+    "sympy/series/series.py": "sympy/solvers/ode/ode.py",
+    "sympy/simplify/hyperexpand.py": "sympy/solvers/ode/ode.py",
+    "sympy/solvers/__init__.py": "sympy/solvers/ode/ode.py",
+    "sympy/solvers/ode/__init__.py": "sympy/solvers/ode/ode.py",
+    "sympy/integrals/meijerint_doc.py": "sympy/integrals/meijerint.py",
+    "sympy/utilities/timeutils.py": "sympy/integrals/meijerint.py",
+    "bin/coverage_report.py": "sympy/__init__.py",
+    "bin/sympy_time.py": "sympy/__init__.py",
+    "bin/sympy_time_cache.py": "sympy/__init__.py",
+    "doc/api/conf.py": "sympy/__init__.py",
+    "doc/src/conf.py": "sympy/__init__.py",
+    "examples/advanced/autowrap_ufuncify.py": "sympy/__init__.py",
+    "examples/advanced/curvilinear_coordinates.py": "sympy/__init__.py",
+    "examples/advanced/dense_coding_example.py": "sympy/__init__.py",
+    "examples/advanced/fem.py": "sympy/__init__.py",
+    "examples/advanced/gibbs_phenomenon.py": "sympy/__init__.py",
+    "examples/advanced/grover_example.py": "sympy/__init__.py",
+    "examples/advanced/hydrogen.py": "sympy/__init__.py",
+    "examples/advanced/pyglet_plotting.py": "sympy/__init__.py",
+    "examples/advanced/qft.py": "sympy/__init__.py",
+    "examples/advanced/relativity.py": "sympy/__init__.py",
+    "examples/all.py": "sympy/__init__.py",
+    "examples/beginner/basic.py": "sympy/__init__.py",
+    "examples/beginner/differentiation.py": "sympy/__init__.py",
+    "examples/beginner/expansion.py": "sympy/__init__.py",
+    "examples/beginner/functions.py": "sympy/__init__.py",
+    "examples/beginner/limits_examples.py": "sympy/__init__.py",
+    "examples/beginner/plot_examples.py": "sympy/__init__.py",
+    "examples/beginner/plotting_nice_plot.py": "sympy/__init__.py",
+    "examples/beginner/precision.py": "sympy/__init__.py",
+    "examples/beginner/print_pretty.py": "sympy/__init__.py",
+    "examples/beginner/series.py": "sympy/__init__.py",
+    "examples/beginner/substitution.py": "sympy/__init__.py",
+    "examples/intermediate/coupled_cluster.py": "sympy/__init__.py",
+    "examples/intermediate/differential_equations.py": "sympy/__init__.py",
+    "examples/intermediate/infinite_1d_box.py": "sympy/__init__.py",
+    "examples/intermediate/mplot2d.py": "sympy/__init__.py",
+    "examples/intermediate/mplot3d.py": "sympy/__init__.py",
+    "examples/intermediate/partial_differential_eqs.py": "sympy/__init__.py",
+    "examples/intermediate/print_gtk.py": "sympy/__init__.py",
+    "examples/intermediate/trees.py": "sympy/__init__.py",
+    "examples/intermediate/vandermonde.py": "sympy/__init__.py",
+    "isympy.py": "sympy/__init__.py",
+    "sympy/algebras/__init__.py": "sympy/__init__.py",
+    "sympy/assumptions/__init__.py": "sympy/__init__.py",
+    "sympy/assumptions/refine.py": "sympy/__init__.py",
+    "sympy/assumptions/satask.py": "sympy/__init__.py",
+    "sympy/benchmarks/bench_meijerint.py": "sympy/__init__.py",
+    "sympy/benchmarks/bench_symbench.py": "sympy/__init__.py",
+    "sympy/calculus/__init__.py": "sympy/__init__.py",
+    "sympy/calculus/euler.py": "sympy/__init__.py",
+    "sympy/calculus/singularities.py": "sympy/__init__.py",
+    "sympy/codegen/algorithms.py": "sympy/__init__.py",
+    "sympy/combinatorics/fp_groups.py": "sympy/__init__.py",
+    "sympy/combinatorics/pc_groups.py": "sympy/__init__.py",
+    "sympy/combinatorics/perm_groups.py": "sympy/__init__.py",
+    "sympy/concrete/__init__.py": "sympy/__init__.py",
+    "sympy/concrete/delta.py": "sympy/__init__.py",
+    "sympy/core/trace.py": "sympy/__init__.py",
+    "sympy/diffgeom/rn.py": "sympy/__init__.py",
+    "sympy/discrete/__init__.py": "sympy/__init__.py",
+    "sympy/functions/elementary/benchmarks/bench_exp.py": "sympy/__init__.py",
+    "sympy/functions/special/benchmarks/bench_special.py": "sympy/__init__.py",
+    "sympy/functions/special/bsplines.py": "sympy/__init__.py",
+    "sympy/geometry/__init__.py": "sympy/__init__.py",
+    "sympy/geometry/curve.py": "sympy/__init__.py",
+    "sympy/geometry/entity.py": "sympy/__init__.py",
+    "sympy/geometry/parabola.py": "sympy/__init__.py",
+    "sympy/geometry/plane.py": "sympy/__init__.py",
+    "sympy/geometry/util.py": "sympy/__init__.py",
+    "sympy/holonomic/recurrence.py": "sympy/__init__.py",
+    "sympy/integrals/benchmarks/bench_integrate.py": "sympy/__init__.py",
+    "sympy/integrals/benchmarks/bench_trigintegrate.py": "sympy/__init__.py",
+    "sympy/integrals/rationaltools.py": "sympy/__init__.py",
+    "sympy/integrals/rde.py": "sympy/__init__.py",
+    "sympy/integrals/rubi/parsetools/generate_tests.py": "sympy/__init__.py",
+    "sympy/integrals/rubi/parsetools/parse.py": "sympy/__init__.py",
+    "sympy/integrals/rubi/rubimain.py": "sympy/__init__.py",
+    "sympy/integrals/rubi/symbol.py": "sympy/__init__.py",
+    "sympy/interactive/__init__.py": "sympy/__init__.py",
+    "sympy/interactive/printing.py": "sympy/__init__.py",
+    "sympy/interactive/session.py": "sympy/__init__.py",
+    "sympy/logic/__init__.py": "sympy/__init__.py",
+    "sympy/logic/algorithms/dpll.py": "sympy/__init__.py",
+    "sympy/logic/algorithms/dpll2.py": "sympy/__init__.py",
+    "sympy/matrices/benchmarks/bench_matrix.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/blockmatrix.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/determinant.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/diagonal.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/factorizations.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/fourier.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/matmul.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/slice.py": "sympy/__init__.py",
+    "sympy/matrices/expressions/transpose.py": "sympy/__init__.py",
+    "sympy/matrices/sparsetools.py": "sympy/__init__.py",
+    "sympy/ntheory/ecm.py": "sympy/__init__.py",
+    "sympy/ntheory/egyptian_fraction.py": "sympy/__init__.py",
+    "sympy/ntheory/generate.py": "sympy/__init__.py",
+    "sympy/ntheory/primetest.py": "sympy/__init__.py",
+    "sympy/parsing/__init__.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/chaos_pendulum.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/double_pendulum.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/mass_spring_damper.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/pydy-example-repo/non_min_pendulum.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest1.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest10.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest11.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest12.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest2.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest3.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest4.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest5.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest6.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest7.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest8.py": "sympy/__init__.py",
+    "sympy/parsing/autolev/test-examples/ruletest9.py": "sympy/__init__.py",
+    "sympy/parsing/c/c_parser.py": "sympy/__init__.py",
+    "sympy/parsing/fortran/fortran_parser.py": "sympy/__init__.py",
+    "sympy/parsing/latex/_parse_latex_antlr.py": "sympy/__init__.py",
+    "sympy/parsing/mathematica.py": "sympy/__init__.py",
+    "sympy/parsing/maxima.py": "sympy/__init__.py",
+    "sympy/physics/continuum_mechanics/beam.py": "sympy/__init__.py",
+    "sympy/physics/hep/gamma_matrices.py": "sympy/__init__.py",
+    "sympy/physics/hydrogen.py": "sympy/__init__.py",
+    "sympy/physics/matrices.py": "sympy/__init__.py",
+    "sympy/physics/mechanics/functions.py": "sympy/__init__.py",
+    "sympy/physics/mechanics/kane.py": "sympy/__init__.py",
+    "sympy/physics/mechanics/linearize.py": "sympy/__init__.py",
+    "sympy/physics/optics/gaussopt.py": "sympy/__init__.py",
+    "sympy/physics/optics/medium.py": "sympy/__init__.py",
+    "sympy/physics/optics/polarization.py": "sympy/__init__.py",
+    "sympy/physics/optics/utils.py": "sympy/__init__.py",
+    "sympy/physics/paulialgebra.py": "sympy/__init__.py",
+    "sympy/physics/pring.py": "sympy/__init__.py",
+    "sympy/physics/quantum/anticommutator.py": "sympy/__init__.py",
+    "sympy/physics/quantum/boson.py": "sympy/__init__.py",
+    "sympy/physics/quantum/cartesian.py": "sympy/__init__.py",
+    "sympy/physics/quantum/cg.py": "sympy/__init__.py",
+    "sympy/physics/quantum/circuitplot.py": "sympy/__init__.py",
+    "sympy/physics/quantum/circuitutils.py": "sympy/__init__.py",
+    "sympy/physics/quantum/commutator.py": "sympy/__init__.py",
+    "sympy/physics/quantum/density.py": "sympy/__init__.py",
+    "sympy/physics/quantum/fermion.py": "sympy/__init__.py",
+    "sympy/physics/quantum/hilbert.py": "sympy/__init__.py",
+    "sympy/physics/quantum/identitysearch.py": "sympy/__init__.py",
+    "sympy/physics/quantum/innerproduct.py": "sympy/__init__.py",
+    "sympy/physics/quantum/matrixcache.py": "sympy/__init__.py",
+    "sympy/physics/quantum/matrixutils.py": "sympy/__init__.py",
+    "sympy/physics/quantum/operator.py": "sympy/__init__.py",
+    "sympy/physics/quantum/operatorordering.py": "sympy/__init__.py",
+    "sympy/physics/quantum/pauli.py": "sympy/__init__.py",
+    "sympy/physics/quantum/piab.py": "sympy/__init__.py",
+    "sympy/physics/quantum/qapply.py": "sympy/__init__.py",
+    "sympy/physics/quantum/qexpr.py": "sympy/__init__.py",
+    "sympy/physics/quantum/qft.py": "sympy/__init__.py",
+    "sympy/physics/quantum/qubit.py": "sympy/__init__.py",
+    "sympy/physics/quantum/represent.py": "sympy/__init__.py",
+    "sympy/physics/quantum/sho1d.py": "sympy/__init__.py",
+    "sympy/physics/quantum/spin.py": "sympy/__init__.py",
+    "sympy/physics/quantum/state.py": "sympy/__init__.py",
+    "sympy/physics/quantum/tensorproduct.py": "sympy/__init__.py",
+    "sympy/physics/secondquant.py": "sympy/__init__.py",
+    "sympy/physics/units/definitions/unit_definitions.py": "sympy/__init__.py",
+    "sympy/physics/units/prefixes.py": "sympy/__init__.py",
+    "sympy/physics/units/quantities.py": "sympy/__init__.py",
+    "sympy/physics/units/systems/cgs.py": "sympy/__init__.py",
+    "sympy/physics/units/systems/si.py": "sympy/__init__.py",
+    "sympy/physics/units/unitsystem.py": "sympy/__init__.py",
+    "sympy/physics/units/util.py": "sympy/__init__.py",
+    "sympy/physics/vector/fieldfunctions.py": "sympy/__init__.py",
+    "sympy/physics/vector/frame.py": "sympy/__init__.py",
+    "sympy/physics/vector/functions.py": "sympy/__init__.py",
+    "sympy/physics/vector/vector.py": "sympy/__init__.py",
+    "sympy/physics/wigner.py": "sympy/__init__.py",
+    "sympy/plotting/__init__.py": "sympy/__init__.py",
+    "sympy/plotting/pygletplot/color_scheme.py": "sympy/__init__.py",
+    "sympy/plotting/pygletplot/plot_mode.py": "sympy/__init__.py",
+    "sympy/polys/agca/ideals.py": "sympy/__init__.py",
+    "sympy/polys/agca/modules.py": "sympy/__init__.py",
+    "sympy/polys/benchmarks/bench_galoispolys.py": "sympy/__init__.py",
+    "sympy/polys/densebasic.py": "sympy/__init__.py",
+    "sympy/polys/distributedmodules.py": "sympy/__init__.py",
+    "sympy/polys/domains/algebraicfield.py": "sympy/__init__.py",
+    "sympy/polys/domains/quotientring.py": "sympy/__init__.py",
+    "sympy/polys/factortools.py": "sympy/__init__.py",
+    "sympy/polys/modulargcd.py": "sympy/__init__.py",
+    "sympy/polys/monomials.py": "sympy/__init__.py",
+    "sympy/polys/multivariate_resultants.py": "sympy/__init__.py",
+    "sympy/polys/orthopolys.py": "sympy/__init__.py",
+    "sympy/polys/subresultants_qq_zz.py": "sympy/__init__.py",
+    "sympy/printing/aesaracode.py": "sympy/__init__.py",
+    "sympy/printing/ccode.py": "sympy/__init__.py",
+    "sympy/printing/conventions.py": "sympy/__init__.py",
+    "sympy/printing/cxx.py": "sympy/__init__.py",
+    "sympy/printing/cxxcode.py": "sympy/__init__.py",
+    "sympy/printing/fcode.py": "sympy/__init__.py",
+    "sympy/printing/jscode.py": "sympy/__init__.py",
+    "sympy/printing/llvmjitcode.py": "sympy/__init__.py",
+    "sympy/printing/pretty/__init__.py": "sympy/__init__.py",
+    "sympy/printing/preview.py": "sympy/__init__.py",
+    "sympy/printing/python.py": "sympy/__init__.py",
+    "sympy/printing/tableform.py": "sympy/__init__.py",
+    "sympy/printing/theanocode.py": "sympy/__init__.py",
+    "sympy/release.py": "sympy/__init__.py",
+    "sympy/sandbox/indexed_integrals.py": "sympy/__init__.py",
+    "sympy/series/acceleration.py": "sympy/__init__.py",
+    "sympy/series/approximants.py": "sympy/__init__.py",
+    "sympy/series/benchmarks/bench_limit.py": "sympy/__init__.py",
+    "sympy/series/benchmarks/bench_order.py": "sympy/__init__.py",
+    "sympy/series/order.py": "sympy/__init__.py",
+    "sympy/series/residues.py": "sympy/__init__.py",
+    "sympy/sets/__init__.py": "sympy/__init__.py",
+    "sympy/sets/handlers/mul.py": "sympy/__init__.py",
+    "sympy/sets/handlers/union.py": "sympy/__init__.py",
+    "sympy/simplify/hyperexpand_doc.py": "sympy/__init__.py",
+    "sympy/solvers/benchmarks/bench_solvers.py": "sympy/__init__.py",
+    "sympy/solvers/diophantine/__init__.py": "sympy/__init__.py",
+    "sympy/stats/compound_rv.py": "sympy/__init__.py",
+    "sympy/stats/crv_types.py": "sympy/__init__.py",
+    "sympy/stats/drv.py": "sympy/__init__.py",
+    "sympy/stats/drv_types.py": "sympy/__init__.py",
+    "sympy/stats/error_prop.py": "sympy/__init__.py",
+    "sympy/stats/frv_types.py": "sympy/__init__.py",
+    "sympy/stats/joint_rv.py": "sympy/__init__.py",
+    "sympy/stats/joint_rv_types.py": "sympy/__init__.py",
+    "sympy/stats/matrix_distributions.py": "sympy/__init__.py",
+    "sympy/stats/random_matrix.py": "sympy/__init__.py",
+    "sympy/stats/random_matrix_models.py": "sympy/__init__.py",
+    "sympy/stats/rv_interface.py": "sympy/__init__.py",
+    "sympy/stats/sampling/sample_scipy.py": "sympy/__init__.py",
+    "sympy/stats/stochastic_process.py": "sympy/__init__.py",
+    "sympy/stats/symbolic_multivariate_probability.py": "sympy/__init__.py",
+    "sympy/strategies/util.py": "sympy/__init__.py",
+    "sympy/tensor/__init__.py": "sympy/__init__.py",
+    "sympy/tensor/array/arrayop.py": "sympy/__init__.py",
+    "sympy/tensor/array/dense_ndim_array.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/array_expressions.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/arrayexpr_derivatives.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/conv_array_to_matrix.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/conv_indexed_to_array.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/conv_matrix_to_array.py": "sympy/__init__.py",
+    "sympy/tensor/array/expressions/utils.py": "sympy/__init__.py",
+    "sympy/tensor/array/sparse_ndim_array.py": "sympy/__init__.py",
+    "sympy/tensor/functions.py": "sympy/__init__.py",
+    "sympy/tensor/indexed.py": "sympy/__init__.py",
+    "sympy/tensor/tensor.py": "sympy/__init__.py",
+    "sympy/tensor/toperators.py": "sympy/__init__.py",
+    "sympy/unify/rewrite.py": "sympy/__init__.py",
+    "sympy/utilities/codegen.py": "sympy/__init__.py",
+    "sympy/utilities/source.py": "sympy/__init__.py",
+    "sympy/vector/coordsysrect.py": "sympy/__init__.py",
+    "sympy/vector/functions.py": "sympy/__init__.py",
+    "sympy/vector/implicitregion.py": "sympy/__init__.py",
+    "sympy/vector/integrals.py": "sympy/__init__.py",
+    "sympy/vector/orienters.py": "sympy/__init__.py",
+    "sympy/vector/parametricregion.py": "sympy/__init__.py",
+    "sympy/codegen/__init__.py": "sympy/codegen/ast.py",
+    "sympy/codegen/cnodes.py": "sympy/codegen/ast.py",
+    "sympy/codegen/cxxnodes.py": "sympy/codegen/ast.py",
+    "sympy/codegen/matrix_nodes.py": "sympy/codegen/ast.py",
+    "sympy/codegen/futils.py": "sympy/codegen/fnodes.py",
+    "sympy/combinatorics/coset_table.py": "sympy/combinatorics/free_groups.py",
+    "sympy/printing/defaults.py": "sympy/combinatorics/free_groups.py",
+    "sympy/utilities/magic.py": "sympy/combinatorics/free_groups.py",
+    "sympy/combinatorics/__init__.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/generators.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/group_constructs.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/named_groups.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/tensor_can.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/testutil.py": "sympy/combinatorics/permutations.py",
+    "sympy/combinatorics/util.py": "sympy/combinatorics/permutations.py",
+    "sympy/matrices/expressions/permutation.py": "sympy/combinatorics/permutations.py",
+    "sympy/matrices/graph.py": "sympy/combinatorics/permutations.py",
+    "sympy/printing/str.py": "sympy/combinatorics/permutations.py",
+    "sympy/abc.py": "sympy/core/__init__.py",
+    "sympy/assumptions/handlers/matrices.py": "sympy/core/__init__.py",
+    "sympy/categories/baseclasses.py": "sympy/core/__init__.py",
+    "sympy/categories/diagram_drawing.py": "sympy/core/__init__.py",
+    "sympy/combinatorics/graycode.py": "sympy/core/__init__.py",
+    "sympy/combinatorics/partitions.py": "sympy/core/__init__.py",
+    "sympy/combinatorics/polyhedron.py": "sympy/core/__init__.py",
+    "sympy/combinatorics/prufer.py": "sympy/core/__init__.py",
+    "sympy/combinatorics/subsets.py": "sympy/core/__init__.py",
+    "sympy/concrete/gosper.py": "sympy/core/__init__.py",
+    "sympy/core/benchmarks/bench_arit.py": "sympy/core/__init__.py",
+    "sympy/core/benchmarks/bench_assumptions.py": "sympy/core/__init__.py",
+    "sympy/core/benchmarks/bench_basic.py": "sympy/core/__init__.py",
+    "sympy/core/benchmarks/bench_expand.py": "sympy/core/__init__.py",
+    "sympy/core/benchmarks/bench_sympify.py": "sympy/core/__init__.py",
+    "sympy/diffgeom/diffgeom.py": "sympy/core/__init__.py",
+    "sympy/discrete/recurrences.py": "sympy/core/__init__.py",
+    "sympy/holonomic/linearsolver.py": "sympy/core/__init__.py",
+    "sympy/integrals/deltafunctions.py": "sympy/core/__init__.py",
+    "sympy/integrals/intpoly.py": "sympy/core/__init__.py",
+    "sympy/integrals/prde.py": "sympy/core/__init__.py",
+    "sympy/integrals/quadrature.py": "sympy/core/__init__.py",
+    "sympy/integrals/singularityfunctions.py": "sympy/core/__init__.py",
+    "sympy/integrals/trigonometry.py": "sympy/core/__init__.py",
+    "sympy/liealgebras/cartan_type.py": "sympy/core/__init__.py",
+    "sympy/logic/utilities/dimacs.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/adjoint.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/dotproduct.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/inverse.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/kronecker.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/matadd.py": "sympy/core/__init__.py",
+    "sympy/matrices/immutable.py": "sympy/core/__init__.py",
+    "sympy/physics/mechanics/models.py": "sympy/core/__init__.py",
+    "sympy/physics/qho_1d.py": "sympy/core/__init__.py",
+    "sympy/physics/quantum/dagger.py": "sympy/core/__init__.py",
+    "sympy/physics/sho.py": "sympy/core/__init__.py",
+    "sympy/plotting/pygletplot/plot_axes.py": "sympy/core/__init__.py",
+    "sympy/plotting/pygletplot/plot_curve.py": "sympy/core/__init__.py",
+    "sympy/plotting/pygletplot/plot_mode_base.py": "sympy/core/__init__.py",
+    "sympy/plotting/pygletplot/plot_surface.py": "sympy/core/__init__.py",
+    "sympy/plotting/pygletplot/util.py": "sympy/core/__init__.py",
+    "sympy/polys/constructor.py": "sympy/core/__init__.py",
+    "sympy/polys/dispersion.py": "sympy/core/__init__.py",
+    "sympy/polys/domains/domain.py": "sympy/core/__init__.py",
+    "sympy/polys/domains/expressiondomain.py": "sympy/core/__init__.py",
+    "sympy/polys/partfrac.py": "sympy/core/__init__.py",
+    "sympy/polys/polyfuncs.py": "sympy/core/__init__.py",
+    "sympy/polys/polyoptions.py": "sympy/core/__init__.py",
+    "sympy/polys/polyutils.py": "sympy/core/__init__.py",
+    "sympy/polys/rationaltools.py": "sympy/core/__init__.py",
+    "sympy/polys/specialpolys.py": "sympy/core/__init__.py",
+    "sympy/printing/mathematica.py": "sympy/core/__init__.py",
+    "sympy/printing/rust.py": "sympy/core/__init__.py",
+    "sympy/sets/ordinals.py": "sympy/core/__init__.py",
+    "sympy/sets/setexpr.py": "sympy/core/__init__.py",
+    "sympy/simplify/cse_opts.py": "sympy/core/__init__.py",
+    "sympy/simplify/epathtools.py": "sympy/core/__init__.py",
+    "sympy/simplify/traversaltools.py": "sympy/core/__init__.py",
+    "sympy/solvers/polysys.py": "sympy/core/__init__.py",
+    "sympy/unify/usympy.py": "sympy/core/__init__.py",
+    "sympy/vector/deloperator.py": "sympy/core/__init__.py",
+    "sympy/vector/scalar.py": "sympy/core/__init__.py",
+    "sympy/matrices/expressions/__init__.py": "sympy/core/add.py",
+    "sympy/polys/matrices/linsolve.py": "sympy/core/add.py",
+    "sympy/core/_print_helpers.py": "sympy/core/basic.py",
+    "sympy/parsing/ast_parser.py": "sympy/core/basic.py",
+    "sympy/vector/point.py": "sympy/core/basic.py",
+    "sympy/assumptions/ask_generated.py": "sympy/core/cache.py",
+    "sympy/assumptions/facts.py": "sympy/core/cache.py",
+    "examples/advanced/pidigits.py": "sympy/core/compatibility.py",
+    "sympy/external/gmpy.py": "sympy/core/compatibility.py",
+    "sympy/logic/inference.py": "sympy/core/compatibility.py",
+    "sympy/ntheory/bbp_pi.py": "sympy/core/compatibility.py",
+    "sympy/ntheory/digits.py": "sympy/core/compatibility.py",
+    "sympy/ntheory/multinomial.py": "sympy/core/compatibility.py",
+    "sympy/plotting/pygletplot/plot_window.py": "sympy/core/compatibility.py",
+    "sympy/polys/domains/old_polynomialring.py": "sympy/core/compatibility.py",
+    "sympy/polys/galoistools.py": "sympy/core/compatibility.py",
+    "sympy/sets/powerset.py": "sympy/core/decorators.py",
+    "sympy/utilities/memoization.py": "sympy/core/decorators.py",
+    "sympy/physics/vector/dyadic.py": "sympy/core/evalf.py",
+    "sympy/core/coreerrors.py": "sympy/core/exprtools.py",
+    "sympy/multipledispatch/dispatcher.py": "sympy/core/operations.py",
+    "sympy/matrices/densesolve.py": "sympy/core/power.py",
+    "sympy/core/core.py": "sympy/core/singleton.py",
+    "sympy/matrices/expressions/companion.py": "sympy/core/singleton.py",
+    "sympy/assumptions/assume.py": "sympy/core/symbol.py",
+    "sympy/polys/groebnertools.py": "sympy/core/symbol.py",
+    "sympy/polys/matrices/eigen.py": "sympy/core/symbol.py",
+    "examples/intermediate/sample.py": "sympy/core/sympify.py",
+    "sympy/holonomic/numerical.py": "sympy/core/sympify.py",
+    "sympy/matrices/expressions/sets.py": "sympy/core/sympify.py",
+    "sympy/polys/matrices/domainmatrix.py": "sympy/core/sympify.py",
+    "sympy/series/aseries.py": "sympy/core/sympify.py",
+    "sympy/printing/pretty/stringpict.py": "sympy/functions/elementary/complexes.py",
+    "sympy/strategies/core.py": "sympy/integrals/manualintegrate.py",
+    "sympy/polys/matrices/exceptions.py": "sympy/matrices/common.py",
+    "sympy/matrices/normalforms.py": "sympy/matrices/dense.py",
+    "sympy/polys/polymatrix.py": "sympy/matrices/dense.py",
+    "sympy/strategies/__init__.py": "sympy/matrices/expressions/hadamard.py",
+    "sympy/strategies/traverse.py": "sympy/matrices/expressions/matexpr.py",
+    "sympy/matrices/reductions.py": "sympy/matrices/matrices.py",
+    "sympy/matrices/subspaces.py": "sympy/matrices/matrices.py",
+    "sympy/physics/optics/__init__.py": "sympy/physics/optics/waves.py",
+    "sympy/physics/units/__init__.py": "sympy/physics/optics/waves.py",
+    "sympy/polys/domains/__init__.py": "sympy/polys/__init__.py",
+    "sympy/polys/benchmarks/bench_solvers.py": "sympy/polys/fields.py",
+    "sympy/polys/domains/domainelement.py": "sympy/polys/fields.py",
+    "sympy/polys/domains/fractionfield.py": "sympy/polys/fields.py",
+    "sympy/polys/domains/polynomialring.py": "sympy/polys/fields.py",
+    "sympy/polys/densetools.py": "sympy/polys/numberfields.py",
+    "sympy/polys/agca/extensions.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/agca/homomorphisms.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/densearith.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/compositedomain.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/field.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/finitefield.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/gmpyintegerring.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/gmpyrationalfield.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/integerring.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/modularinteger.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/old_fractionfield.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/pythonintegerring.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/pythonrationalfield.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/rationalfield.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/domains/ring.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/euclidtools.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/heuristicgcd.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/rootisolation.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/solvers.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/sqfreetools.py": "sympy/polys/polyerrors.py",
+    "sympy/polys/fglmtools.py": "sympy/polys/polytools.py",
+    "sympy/polys/benchmarks/bench_groebnertools.py": "sympy/polys/rings.py",
+    "sympy/polys/compatibility.py": "sympy/polys/rings.py",
+    "sympy/strategies/tree.py": "sympy/simplify/fu.py",
+    "sympy/plotting/intervalmath/interval_arithmetic.py": "sympy/simplify/simplify.py",
+    "sympy/tensor/array/mutable_ndim_array.py": "sympy/tensor/array/ndim_array.py",
+    "bin/mailmap_update.py": "sympy/utilities/iterables.py",
+    "sympy/physics/mechanics/lagrange.py": "sympy/utilities/iterables.py",
+    "sympy/strategies/rl.py": "sympy/utilities/iterables.py",
+    "sympy/unify/core.py": "sympy/utilities/iterables.py",
+    "sympy/utilities/enumerative.py": "sympy/utilities/iterables.py",
+    "bin/authors_update.py": "sympy/utilities/misc.py",
+    "bin/coverage_doctest.py": "sympy/utilities/misc.py",
+    "sympy/parsing/latex/_build_latex_antlr.py": "sympy/utilities/misc.py",
+    "sympy/vector/__init__.py": "sympy/vector/basisdependent.py",
+    "sympy/external/importtools.py": "sympy/external/__init__.py",
+    "sympy/parsing/autolev/__init__.py": "sympy/external/__init__.py",
+    "sympy/parsing/autolev/_listener_autolev_antlr.py": "sympy/external/__init__.py",
+    "sympy/parsing/autolev/_parse_autolev_antlr.py": "sympy/external/__init__.py",
+    "sympy/parsing/latex/__init__.py": "sympy/external/__init__.py",
+    "sympy/parsing/sym_expr.py": "sympy/external/__init__.py",
+    "sympy/plotting/intervalmath/lib_interval.py": "sympy/external/__init__.py",
+    "sympy/stats/sampling/sample_numpy.py": "sympy/external/__init__.py",
+    "sympy/stats/sampling/sample_pymc3.py": "sympy/external/__init__.py",
+    "sympy/codegen/pyutils.py": "sympy/printing/pycode.py",
+    "setup.py": "sympy/utilities/__init__.py",
+    "sympy/polys/domains/characteristiczero.py": "sympy/utilities/__init__.py",
+    "sympy/polys/domains/gmpyfinitefield.py": "sympy/utilities/__init__.py",
+    "sympy/polys/domains/mpelements.py": "sympy/utilities/__init__.py",
+    "sympy/polys/domains/pythonfinitefield.py": "sympy/utilities/__init__.py",
+    "sympy/polys/domains/simpledomain.py": "sympy/utilities/__init__.py",
+    "sympy/plotting/pygletplot/__init__.py": "sympy/utilities/decorator.py",
+    "sympy/utilities/mathml/__init__.py": "sympy/utilities/decorator.py",
+    "sympy/codegen/array_utils.py": "sympy/utilities/exceptions.py",
+    "sympy/interactive/ipythonprinting.py": "sympy/utilities/exceptions.py",
+    "sympy/matrices/densearith.py": "sympy/utilities/exceptions.py",
+    "sympy/matrices/densetools.py": "sympy/utilities/exceptions.py",
+    "sympy/physics/gaussopt.py": "sympy/utilities/exceptions.py",
+    "sympy/physics/mechanics/particle.py": "sympy/utilities/exceptions.py",
+    "sympy/physics/mechanics/rigidbody.py": "sympy/utilities/exceptions.py",
+    "sympy/printing/pretty/pretty_symbology.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/benchmarking.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/pytest.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/quality_unicode.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/randtest.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/runtests.py": "sympy/utilities/exceptions.py",
+    "sympy/utilities/tmpfiles.py": "sympy/utilities/exceptions.py",
+    "sympy/core/facts.py": "sympy/core/assumptions.py",
+    "sympy/liealgebras/root_system.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_a.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_b.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_c.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_d.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_e.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_f.py": "sympy/core/backend.py",
+    "sympy/liealgebras/type_g.py": "sympy/core/backend.py",
+    "sympy/liealgebras/weyl_group.py": "sympy/core/backend.py",
+    "sympy/physics/mechanics/body.py": "sympy/core/backend.py",
+    "sympy/physics/mechanics/system.py": "sympy/core/backend.py",
+    "sympy/plotting/intervalmath/interval_membership.py": "sympy/core/logic.py",
+    "sympy/benchmarks/bench_discrete_log.py": "sympy/ntheory/residue_ntheory.py",
+    "sympy/physics/vector/__init__.py": "sympy/physics/vector/printing.py",
+    "sympy/printing/gtk.py": "sympy/printing/__init__.py",
+    "sympy/printing/tree.py": "sympy/printing/__init__.py",
+    "sympy/categories/__init__.py": "sympy/printing/latex.py",
+    "sympy/core/alphabets.py": "sympy/printing/latex.py",
+    "sympy/physics/control/__init__.py": "sympy/printing/latex.py",
+    "sympy/assumptions/predicates/matrices.py": "sympy/assumptions/ask.py",
+    "sympy/assumptions/predicates/sets.py": "sympy/assumptions/ask.py",
+    "sympy/logic/algorithms/pycosat_wrapper.py": "sympy/assumptions/cnf.py",
+    "sympy/assumptions/relation/__init__.py": "sympy/assumptions/relation/binrel.py",
+    "sympy/geometry/exceptions.py": "sympy/geometry/line.py",
+    "sympy/assumptions/predicates/calculus.py": "sympy/multipledispatch/__init__.py",
+    "sympy/assumptions/predicates/ntheory.py": "sympy/multipledispatch/__init__.py",
+    "sympy/assumptions/predicates/order.py": "sympy/multipledispatch/__init__.py",
+    "sympy/multipledispatch/core.py": "sympy/multipledispatch/__init__.py",
+    "sympy/plotting/intervalmath/__init__.py": "sympy/plotting/plot_implicit.py",
+    "sympy/codegen/cutils.py": "sympy/printing/c.py",
+    "sympy/stats/__init__.py": "sympy/stats/stochastic_process_types.py",
+    "sympy/assumptions/handlers/__init__.py": "sympy/assumptions/handlers/common.py",
+    "sympy/crypto/__init__.py": "sympy/crypto/crypto.py",
+    "sympy/holonomic/__init__.py": "sympy/holonomic/holonomic.py",
+    "sympy/holonomic/holonomicerrors.py": "sympy/holonomic/holonomic.py",
+    "sympy/polys/matrices/__init__.py": "sympy/matrices/eigen.py",
+    "sympy/physics/quantum/__init__.py": "sympy/physics/quantum/constants.py",
+    "sympy/physics/quantum/qasm.py": "sympy/physics/quantum/gate.py",
+    "sympy/physics/units/definitions/__init__.py": "sympy/physics/units/systems/length_weight_time.py",
+    "sympy/physics/units/definitions/dimension_definitions.py": "sympy/physics/units/systems/length_weight_time.py",
+    "sympy/physics/units/systems/mks.py": "sympy/physics/units/systems/length_weight_time.py",
+    "sympy/plotting/pygletplot/plot_object.py": "sympy/plotting/pygletplot/plot.py",
+    "sympy/external/pythonmpq.py": "sympy/polys/domains/pythonrational.py"
+  },
+  "function_keys_top400": [
+    [
+      "sympy/utilities/lambdify.py",
+      "lambdify"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "_meijerint_indefinite_1"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "trigsimp_groebner"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.nseries"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "simplify"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "_make_message"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.atoms"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.replace"
+    ],
+    [
+      "sympy/series/gruntz.py",
+      "mrv"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_constant"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_is_lambert"
+    ],
+    [
+      "sympy/core/function.py",
+      "expand"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "clear_coefficients"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.round"
+    ],
+    [
+      "sympy/core/evalf.py",
+      "EvalfMixin.evalf"
+    ],
+    [
+      "release/fabfile.py",
+      "get_previous_version_tag"
+    ],
+    [
+      "sympy/core/sympify.py",
+      "kernS"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "_trigpats"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "constant_renumber"
+    ],
+    [
+      "sympy/polys/polytools.py",
+      "terms_gcd"
+    ],
+    [
+      "isympy.py",
+      "main"
+    ],
+    [
+      "sympy/integrals/manualintegrate.py",
+      "manual_subs"
+    ],
+    [
+      "sympy/simplify/gammasimp.py",
+      "gammasimp"
+    ],
+    [
+      "sympy/interactive/printing.py",
+      "_init_ipython_printing._matplotlib_wrapper"
+    ],
+    [
+      "sympy/printing/tensorflow.py",
+      "TensorflowPrinter._print_Piecewise"
+    ],
+    [
+      "sympy/concrete/summations.py",
+      "eval_sum_direct"
+    ],
+    [
+      "sympy/simplify/combsimp.py",
+      "combsimp"
+    ],
+    [
+      "sympy/integrals/integrals.py",
+      "Integral._eval_integral"
+    ],
+    [
+      "sympy/solvers/solvers.py",
+      "nsolve"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "enable_automatic_symbols"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.getn"
+    ],
+    [
+      "sympy/physics/quantum/qasm.py",
+      "trim"
+    ],
+    [
+      "sympy/simplify/radsimp.py",
+      "collect"
+    ],
+    [
+      "sympy/parsing/sympy_parser.py",
+      "parse_expr"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "exptrigsimp"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "trigsimp_groebner.analyse_gens"
+    ],
+    [
+      "sympy/core/numbers.py",
+      "igcd_lehmer"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "solve_ics"
+    ],
+    [
+      "sympy/concrete/delta.py",
+      "_extract_delta"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.aseries"
+    ],
+    [
+      "sympy/simplify/fu.py",
+      "hyper_as_trig"
+    ],
+    [
+      "sympy/plotting/pygletplot/color_scheme.py",
+      "ColorScheme._interpret_args"
+    ],
+    [
+      "sympy/integrals/risch.py",
+      "as_poly_1t"
+    ],
+    [
+      "sympy/printing/codeprinter.py",
+      "CodePrinter._print_Assignment"
+    ],
+    [
+      "sympy/physics/secondquant.py",
+      "substitute_dummies"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "piecewise_simplify"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_is_function_class_equation"
+    ],
+    [
+      "sympy/printing/julia.py",
+      "JuliaCodePrinter._print_Assignment"
+    ],
+    [
+      "sympy/printing/octave.py",
+      "OctaveCodePrinter._print_Assignment"
+    ],
+    [
+      "sympy/printing/rcode.py",
+      "RCodePrinter._print_Assignment"
+    ],
+    [
+      "sympy/integrals/integrals.py",
+      "Integral.__new__"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "SubstForHyperbolic"
+    ],
+    [
+      "sympy/utilities/codegen.py",
+      "make_routine"
+    ],
+    [
+      "sympy/solvers/decompogen.py",
+      "decompogen"
+    ],
+    [
+      "sympy/series/gruntz.py",
+      "rewrite"
+    ],
+    [
+      "sympy/matrices/matrices.py",
+      "MatrixCalculus.jacobian"
+    ],
+    [
+      "release/authors.py",
+      "get_previous_version_tag"
+    ],
+    [
+      "sympy/solvers/solvers.py",
+      "_solve"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "init_session"
+    ],
+    [
+      "sympy/core/relational.py",
+      "is_ge"
+    ],
+    [
+      "sympy/printing/glsl.py",
+      "glsl_code"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "sample_iter"
+    ],
+    [
+      "sympy/integrals/manualintegrate.py",
+      "manualintegrate"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_meromorphic"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_invert"
+    ],
+    [
+      "sympy/solvers/solvers.py",
+      "solve"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.equals"
+    ],
+    [
+      "sympy/polys/polytools.py",
+      "Poly.nroots"
+    ],
+    [
+      "sympy/integrals/transforms.py",
+      "_inverse_laplace_transform"
+    ],
+    [
+      "sympy/printing/fortran.py",
+      "FCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/solvers/ode/subscheck.py",
+      "checkodesol"
+    ],
+    [
+      "sympy/printing/codeprinter.py",
+      "ccode"
+    ],
+    [
+      "sympy/solvers/solvers.py",
+      "checksol"
+    ],
+    [
+      "sympy/core/compatibility.py",
+      "is_sequence"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.expand"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_solve_trig1"
+    ],
+    [
+      "sympy/assumptions/refine.py",
+      "refine"
+    ],
+    [
+      "sympy/core/sympify.py",
+      "_sympify"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "TrigReduce"
+    ],
+    [
+      "sympy/codegen/ast.py",
+      "Type.cast_check"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "pspace"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "Piecewise._handle_irel"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "FunctionOfTanhWeight"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_solve_trig2"
+    ],
+    [
+      "sympy/core/decorators.py",
+      "sympify_method_args"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "nonlinsolve"
+    ],
+    [
+      "sympy/printing/rcode.py",
+      "rcode"
+    ],
+    [
+      "sympy/utilities/lambdify.py",
+      "_import"
+    ],
+    [
+      "sympy/integrals/prde.py",
+      "is_log_deriv_k_t_radical"
+    ],
+    [
+      "sympy/core/sympify.py",
+      "sympify"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "meijerint_inversion"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "odesimp"
+    ],
+    [
+      "sympy/simplify/fu.py",
+      "_osbornei"
+    ],
+    [
+      "sympy/codegen/ast.py",
+      "Type.from_expr"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_polynomial"
+    ],
+    [
+      "sympy/core/parameters.py",
+      "_exp_is_pow"
+    ],
+    [
+      "sympy/plotting/plot_implicit.py",
+      "plot_implicit"
+    ],
+    [
+      "sympy/codegen/ast.py",
+      "FloatType.decimal_dig"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic._subs"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "Piecewise.as_expr_set_pairs"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.as_independent"
+    ],
+    [
+      "sympy/calculus/singularities.py",
+      "singularities"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "FunctionOfCoshQ"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_number"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "separatevars"
+    ],
+    [
+      "sympy/integrals/manualintegrate.py",
+      "integral_steps"
+    ],
+    [
+      "sympy/printing/python.py",
+      "python"
+    ],
+    [
+      "sympy/core/evalf.py",
+      "evalf_piecewise"
+    ],
+    [
+      "sympy/core/cache.py",
+      "__cacheit_debug"
+    ],
+    [
+      "sympy/simplify/hyperexpand.py",
+      "_hyperexpand"
+    ],
+    [
+      "sympy/utilities/lambdify.py",
+      "_imp_namespace"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "Piecewise.eval"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr._eval_interval"
+    ],
+    [
+      "sympy/printing/codeprinter.py",
+      "fcode"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.point_cflexure"
+    ],
+    [
+      "sympy/printing/theanocode.py",
+      "theano_code"
+    ],
+    [
+      "sympy/core/mul.py",
+      "_eval_subs.base_exp"
+    ],
+    [
+      "sympy/categories/diagram_drawing.py",
+      "XypicDiagramDrawer._process_loop_morphism"
+    ],
+    [
+      "sympy/simplify/fu.py",
+      "_osborne"
+    ],
+    [
+      "sympy/integrals/prde.py",
+      "is_deriv_k"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "solveset"
+    ],
+    [
+      "sympy/series/gruntz.py",
+      "calculate_series"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.__int__"
+    ],
+    [
+      "sympy/concrete/summations.py",
+      "eval_sum_symbolic"
+    ],
+    [
+      "sympy/core/relational.py",
+      "is_eq"
+    ],
+    [
+      "release/fabfile.py",
+      "get_sympy_version"
+    ],
+    [
+      "sympy/functions/special/hyper.py",
+      "meijerg._eval_evalf"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.subs"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "trigsimp_groebner.build_ideal"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_algebraic_expr"
+    ],
+    [
+      "sympy/series/formal.py",
+      "simpleDE"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "meijerint_definite"
+    ],
+    [
+      "sympy/printing/julia.py",
+      "JuliaCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/polys/polytools.py",
+      "factor"
+    ],
+    [
+      "sympy/functions/combinatorial/numbers.py",
+      "_nT"
+    ],
+    [
+      "sympy/tensor/index_methods.py",
+      "get_indices"
+    ],
+    [
+      "sympy/printing/maple.py",
+      "MapleCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "FunctionOfHyperbolicQ"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "__trigsimp"
+    ],
+    [
+      "sympy/printing/octave.py",
+      "OctaveCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/core/add.py",
+      "Add.flatten"
+    ],
+    [
+      "sympy/printing/rust.py",
+      "rust_code"
+    ],
+    [
+      "sympy/polys/fields.py",
+      "sfield"
+    ],
+    [
+      "sympy/concrete/delta.py",
+      "deltasummation"
+    ],
+    [
+      "sympy/plotting/experimental_lambdify.py",
+      "lambdify.__call__"
+    ],
+    [
+      "sympy/solvers/bivariate.py",
+      "_mostfunc"
+    ],
+    [
+      "sympy/interactive/printing.py",
+      "_init_ipython_printing"
+    ],
+    [
+      "sympy/printing/jscode.py",
+      "jscode"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "FunctionOfSinhQ"
+    ],
+    [
+      "sympy/core/compatibility.py",
+      "iterable"
+    ],
+    [
+      "sympy/integrals/rationaltools.py",
+      "ratint"
+    ],
+    [
+      "sympy/core/mul.py",
+      "Mul.as_content_primitive"
+    ],
+    [
+      "sympy/polys/specialpolys.py",
+      "random_poly"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "homogeneous_order"
+    ],
+    [
+      "sympy/printing/repr.py",
+      "ReprPrinter._print_Mul"
+    ],
+    [
+      "sympy/plotting/experimental_lambdify.py",
+      "Lambdifier.sympy_atoms_namespace"
+    ],
+    [
+      "sympy/matrices/eigen.py",
+      "_is_diagonalizable"
+    ],
+    [
+      "sympy/integrals/risch.py",
+      "DifferentialExtension.__init__"
+    ],
+    [
+      "sympy/core/evalf.py",
+      "_create_evalf_table"
+    ],
+    [
+      "sympy/printing/rust.py",
+      "RustCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/plotting/experimental_lambdify.py",
+      "Lambdifier.__init__"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.slope"
+    ],
+    [
+      "sympy/printing/glsl.py",
+      "GLSLPrinter._print_Piecewise"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.series"
+    ],
+    [
+      "sympy/core/compatibility.py",
+      "as_int"
+    ],
+    [
+      "sympy/printing/mathml.py",
+      "MathMLContentPrinter._print_Piecewise"
+    ],
+    [
+      "sympy/logic/boolalg.py",
+      "BooleanFunction._eval_derivative"
+    ],
+    [
+      "sympy/physics/quantum/represent.py",
+      "_sympy_to_scalar"
+    ],
+    [
+      "sympy/geometry/ellipse.py",
+      "Ellipse.random_point"
+    ],
+    [
+      "sympy/functions/special/delta_functions.py",
+      "Heaviside._eval_rewrite_as_SingularityFunction"
+    ],
+    [
+      "sympy/solvers/recurr.py",
+      "rsolve_ratio"
+    ],
+    [
+      "sympy/solvers/bivariate.py",
+      "_lambert"
+    ],
+    [
+      "sympy/functions/elementary/miscellaneous.py",
+      "real_root"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "nsimplify"
+    ],
+    [
+      "sympy/holonomic/holonomic.py",
+      "from_hyper"
+    ],
+    [
+      "sympy/core/cache.py",
+      "__cacheit"
+    ],
+    [
+      "sympy/core/numbers.py",
+      "Integer.__new__"
+    ],
+    [
+      "sympy/printing/jscode.py",
+      "JavascriptCodePrinter._print_Piecewise"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "dsolve"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "_value_check"
+    ],
+    [
+      "sympy/printing/llvmjitcode.py",
+      "llvm_callable"
+    ],
+    [
+      "sympy/polys/polytools.py",
+      "cancel"
+    ],
+    [
+      "sympy/simplify/hyperexpand.py",
+      "_meijergexpand"
+    ],
+    [
+      "sympy/simplify/cse_main.py",
+      "tree_cse"
+    ],
+    [
+      "sympy/core/exprtools.py",
+      "factor_terms"
+    ],
+    [
+      "sympy/integrals/risch.py",
+      "DifferentialExtension._rewrite_exps_pows"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "HyperbolicQ"
+    ],
+    [
+      "sympy/plotting/textplot.py",
+      "textplot_str"
+    ],
+    [
+      "sympy/physics/vector/frame.py",
+      "ReferenceFrame.orientnew"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr._random"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.match"
+    ],
+    [
+      "sympy/functions/special/delta_functions.py",
+      "DiracDelta._eval_expand_diracdelta"
+    ],
+    [
+      "sympy/core/mul.py",
+      "Mul.flatten"
+    ],
+    [
+      "sympy/functions/special/bsplines.py",
+      "_ivl"
+    ],
+    [
+      "sympy/printing/c.py",
+      "C89CodePrinter._print_Piecewise"
+    ],
+    [
+      "release/fabfile.py",
+      "test_pypi"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "sample_iter.return_generator_finite"
+    ],
+    [
+      "sympy/integrals/manualintegrate.py",
+      "_parts_rule"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "_undetermined_coefficients_match._test_term"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "check_linear_2eq_order1"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.plot_deflection"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "random_symbols"
+    ],
+    [
+      "sympy/physics/quantum/tensorproduct.py",
+      "tensor_product_simp"
+    ],
+    [
+      "sympy/functions/special/delta_functions.py",
+      "DiracDelta._eval_rewrite_as_SingularityFunction"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.plot_slope"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "_split_mul"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "dotprodsimp"
+    ],
+    [
+      "sympy/printing/theanocode.py",
+      "theano_function"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "logcombine"
+    ],
+    [
+      "sympy/core/function.py",
+      "Function._eval_nseries"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "_undetermined_coefficients_match"
+    ],
+    [
+      "sympy/functions/special/bsplines.py",
+      "bspline_basis"
+    ],
+    [
+      "sympy/plotting/intervalmath/lib_interval.py",
+      "tanh"
+    ],
+    [
+      "sympy/solvers/solvers.py",
+      "solve_linear"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "besselsimp"
+    ],
+    [
+      "sympy/core/operations.py",
+      "AssocOp._matches_commutative"
+    ],
+    [
+      "sympy/matrices/determinant.py",
+      "_find_reasonable_pivot"
+    ],
+    [
+      "sympy/polys/rootoftools.py",
+      "ComplexRootOf.clear_cache"
+    ],
+    [
+      "sympy/printing/rust.py",
+      "RustCodePrinter._print_caller_var"
+    ],
+    [
+      "sympy/integrals/manualintegrate.py",
+      "find_substitutions.test_subterm"
+    ],
+    [
+      "sympy/calculus/finite_diff.py",
+      "differentiate_finite"
+    ],
+    [
+      "sympy/utilities/decorator.py",
+      "public"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.as_content_primitive"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "piecewise_simplify_arguments"
+    ],
+    [
+      "sympy/printing/str.py",
+      "StrPrinter._print_Pow"
+    ],
+    [
+      "sympy/printing/c.py",
+      "C89CodePrinter._print_sinc"
+    ],
+    [
+      "sympy/printing/rcode.py",
+      "RCodePrinter._print_sinc"
+    ],
+    [
+      "sympy/polys/rings.py",
+      "_parse_symbols"
+    ],
+    [
+      "sympy/printing/tensorflow.py",
+      "TensorflowPrinter._print_Pow"
+    ],
+    [
+      "sympy/assumptions/handlers/ntheory.py",
+      "_PrimePredicate_number"
+    ],
+    [
+      "sympy/calculus/finite_diff.py",
+      "apply_finite_diff"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.deflection"
+    ],
+    [
+      "sympy/core/power.py",
+      "Pow._eval_nseries"
+    ],
+    [
+      "sympy/core/function.py",
+      "count_ops"
+    ],
+    [
+      "sympy/integrals/integrals.py",
+      "integrate"
+    ],
+    [
+      "sympy/printing/theanocode.py",
+      "TheanoPrinter.doprint"
+    ],
+    [
+      "sympy/plotting/plot.py",
+      "plot_parametric"
+    ],
+    [
+      "sympy/integrals/trigonometry.py",
+      "trigintegrate"
+    ],
+    [
+      "sympy/printing/aesaracode.py",
+      "aesara_code"
+    ],
+    [
+      "sympy/integrals/rationaltools.py",
+      "log_to_real"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "enable_automatic_int_sympification.my_run_cell"
+    ],
+    [
+      "sympy/integrals/integrals.py",
+      "Integral.doit"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "_rewrite_single"
+    ],
+    [
+      "sympy/calculus/util.py",
+      "periodicity"
+    ],
+    [
+      "sympy/external/importtools.py",
+      "import_module"
+    ],
+    [
+      "sympy/ntheory/primetest.py",
+      "isprime"
+    ],
+    [
+      "sympy/solvers/recurr.py",
+      "rsolve"
+    ],
+    [
+      "sympy/plotting/intervalmath/lib_interval.py",
+      "cosh"
+    ],
+    [
+      "sympy/simplify/cse_main.py",
+      "cse"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "_match_div_rewrite"
+    ],
+    [
+      "sympy/utilities/codegen.py",
+      "CodeGen.routine"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.plot_bending_moment"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.plot_shear_force"
+    ],
+    [
+      "sympy/integrals/integrals.py",
+      "Integral.transform"
+    ],
+    [
+      "sympy/physics/vector/frame.py",
+      "ReferenceFrame.orient"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "density"
+    ],
+    [
+      "sympy/solvers/inequalities.py",
+      "_solve_inequality"
+    ],
+    [
+      "sympy/plotting/intervalmath/lib_interval.py",
+      "sinh"
+    ],
+    [
+      "sympy/core/evalf.py",
+      "hypsum"
+    ],
+    [
+      "sympy/ntheory/factor_.py",
+      "pollard_pm1"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "sample_iter.return_generator_infinite"
+    ],
+    [
+      "sympy/assumptions/ask.py",
+      "ask"
+    ],
+    [
+      "sympy/unify/rewrite.py",
+      "rewriterule"
+    ],
+    [
+      "sympy/calculus/finite_diff.py",
+      "finite_diff_weights"
+    ],
+    [
+      "sympy/integrals/heurisch.py",
+      "heurisch_wrapper"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "classify_ode"
+    ],
+    [
+      "sympy/printing/aesaracode.py",
+      "AesaraPrinter.doprint"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "substitution._check_exclude"
+    ],
+    [
+      "sympy/functions/elementary/complexes.py",
+      "Abs.eval"
+    ],
+    [
+      "sympy/logic/boolalg.py",
+      "_finger"
+    ],
+    [
+      "sympy/core/cache.py",
+      "__cacheit_debug.func_wrapper"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "enable_automatic_int_sympification"
+    ],
+    [
+      "sympy/solvers/bivariate.py",
+      "bivariate_type"
+    ],
+    [
+      "sympy/core/function.py",
+      "Function.class_key"
+    ],
+    [
+      "sympy/series/formal.py",
+      "hyper_algorithm"
+    ],
+    [
+      "sympy/simplify/ratsimp.py",
+      "ratsimpmodprime"
+    ],
+    [
+      "sympy/series/residues.py",
+      "residue"
+    ],
+    [
+      "sympy/core/power.py",
+      "Pow._eval_expand_multinomial"
+    ],
+    [
+      "sympy/solvers/bivariate.py",
+      "_solve_lambert"
+    ],
+    [
+      "sympy/integrals/transforms.py",
+      "_mellin_transform"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "_nonlinear_2eq_order1_type2"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "trigsimp"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "meijerint_indefinite"
+    ],
+    [
+      "sympy/printing/aesaracode.py",
+      "aesara_function"
+    ],
+    [
+      "sympy/core/exprtools.py",
+      "_monotonic_sign"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "ode_nth_linear_euler_eq_nonhomogeneous_undetermined_coefficients"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_transolve"
+    ],
+    [
+      "sympy/physics/secondquant.py",
+      "evaluate_deltas"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "rubi_test"
+    ],
+    [
+      "sympy/polys/monomials.py",
+      "Monomial.as_expr"
+    ],
+    [
+      "sympy/integrals/heurisch.py",
+      "heurisch"
+    ],
+    [
+      "sympy/stats/stochastic_process_types.py",
+      "_SubstituteRV._rvindexed_subs"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Basic.rewrite"
+    ],
+    [
+      "sympy/parsing/sym_expr.py",
+      "SymPyExpression.convert_to_python"
+    ],
+    [
+      "sympy/core/assumptions.py",
+      "check_assumptions"
+    ],
+    [
+      "sympy/simplify/cse_main.py",
+      "opt_cse"
+    ],
+    [
+      "examples/advanced/autowrap_integrators.py",
+      "main"
+    ],
+    [
+      "sympy/plotting/experimental_lambdify.py",
+      "Lambdifier.str2tree"
+    ],
+    [
+      "sympy/assumptions/satask.py",
+      "satask"
+    ],
+    [
+      "sympy/holonomic/holonomic.py",
+      "expr_to_holonomic"
+    ],
+    [
+      "sympy/solvers/bivariate.py",
+      "_solve_lambert._solve_even_degree_expr"
+    ],
+    [
+      "sympy/polys/rings.py",
+      "sring"
+    ],
+    [
+      "sympy/physics/mechanics/functions.py",
+      "msubs"
+    ],
+    [
+      "examples/advanced/autowrap_ufuncify.py",
+      "main"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "trigsimp_old"
+    ],
+    [
+      "sympy/core/mul.py",
+      "Mul._eval_nseries"
+    ],
+    [
+      "sympy/utilities/misc.py",
+      "debug_decorator"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "constantsimp"
+    ],
+    [
+      "sympy/functions/combinatorial/numbers.py",
+      "euler.eval"
+    ],
+    [
+      "sympy/integrals/intpoly.py",
+      "plot_polynomial"
+    ],
+    [
+      "sympy/utilities/codegen.py",
+      "Routine.__init__"
+    ],
+    [
+      "sympy/physics/units/util.py",
+      "check_dimensions"
+    ],
+    [
+      "sympy/polys/specialpolys.py",
+      "symmetric_poly"
+    ],
+    [
+      "sympy/interactive/ipythonprinting.py",
+      "load_ipython_extension"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_solve_exponential"
+    ],
+    [
+      "sympy/utilities/iterables.py",
+      "generate_bell"
+    ],
+    [
+      "sympy/simplify/powsimp.py",
+      "powsimp"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "ode_nth_linear_constant_coeff_undetermined_coefficients"
+    ],
+    [
+      "sympy/stats/joint_rv_types.py",
+      "GeneralizedMultivariateLogGamma"
+    ],
+    [
+      "sympy/core/symbol.py",
+      "_symbol"
+    ],
+    [
+      "sympy/core/basic.py",
+      "Atom._sorted_args"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam._handle_end"
+    ],
+    [
+      "sympy/integrals/transforms.py",
+      "InverseMellinTransform._compute_transform"
+    ],
+    [
+      "sympy/series/limits.py",
+      "Limit.doit"
+    ],
+    [
+      "sympy/solvers/deutils.py",
+      "_preprocess"
+    ],
+    [
+      "sympy/parsing/sympy_parser.py",
+      "implicit_multiplication"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr.is_rational_function"
+    ],
+    [
+      "sympy/plotting/plot_implicit.py",
+      "ImplicitSeries.get_raster"
+    ],
+    [
+      "sympy/polys/subresultants_qq_zz.py",
+      "quo_z"
+    ],
+    [
+      "sympy/physics/quantum/state.py",
+      "Wavefunction.normalize"
+    ],
+    [
+      "sympy/utilities/decorator.py",
+      "threaded"
+    ],
+    [
+      "sympy/utilities/decorator.py",
+      "xthreaded"
+    ],
+    [
+      "sympy/assumptions/refine.py",
+      "refine_Pow"
+    ],
+    [
+      "sympy/core/function.py",
+      "expand_power_base"
+    ],
+    [
+      "release/fabfile.py",
+      "gitrepos"
+    ],
+    [
+      "sympy/integrals/transforms.py",
+      "_rewrite_gamma"
+    ],
+    [
+      "sympy/plotting/plot.py",
+      "plot"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "_linear_2eq_order1_type7"
+    ],
+    [
+      "sympy/stats/frv_types.py",
+      "DieDistribution.pmf"
+    ],
+    [
+      "sympy/integrals/heurisch.py",
+      "heurisch._integrate"
+    ],
+    [
+      "sympy/solvers/ode/ode.py",
+      "ode_nth_linear_constant_coeff_variation_of_parameters"
+    ],
+    [
+      "sympy/core/compatibility.py",
+      "default_sort_key"
+    ],
+    [
+      "sympy/polys/polyutils.py",
+      "_nsort"
+    ],
+    [
+      "sympy/functions/elementary/hyperbolic.py",
+      "tanh.as_real_imag"
+    ],
+    [
+      "sympy/simplify/trigsimp.py",
+      "exptrigsimp.f"
+    ],
+    [
+      "sympy/printing/julia.py",
+      "julia_code"
+    ],
+    [
+      "sympy/diffgeom/diffgeom.py",
+      "contravariant_order"
+    ],
+    [
+      "sympy/printing/str.py",
+      "StrPrinter._print_Mul"
+    ],
+    [
+      "sympy/parsing/latex/_build_latex_antlr.py",
+      "check_antlr_version"
+    ],
+    [
+      "sympy/matrices/determinant.py",
+      "_minor_submatrix"
+    ],
+    [
+      "sympy/printing/latex.py",
+      "latex"
+    ],
+    [
+      "sympy/functions/elementary/piecewise.py",
+      "Piecewise.piecewise_integrate"
+    ],
+    [
+      "sympy/functions/special/bsplines.py",
+      "_add_splines"
+    ],
+    [
+      "sympy/polys/polyutils.py",
+      "_parallel_dict_from_expr_if_gens"
+    ],
+    [
+      "sympy/polys/numberfields.py",
+      "minimal_polynomial"
+    ],
+    [
+      "sympy/diffgeom/diffgeom.py",
+      "covariant_order"
+    ],
+    [
+      "sympy/polys/polytools.py",
+      "real_roots"
+    ],
+    [
+      "sympy/plotting/plot.py",
+      "plot3d_parametric_line"
+    ],
+    [
+      "sympy/plotting/plot.py",
+      "check_arguments"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "_masked"
+    ],
+    [
+      "sympy/external/pythonmpq.py",
+      "PythonMPQ.__new__"
+    ],
+    [
+      "sympy/core/numbers.py",
+      "mod_inverse"
+    ],
+    [
+      "sympy/parsing/c/c_parser.py",
+      "CCodeConverter.transform_unexposed_expr"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam._draw_load"
+    ],
+    [
+      "sympy/functions/special/zeta_functions.py",
+      "polylog.eval"
+    ],
+    [
+      "sympy/discrete/recurrences.py",
+      "linrec"
+    ],
+    [
+      "sympy/solvers/solveset.py",
+      "substitution"
+    ],
+    [
+      "sympy/core/expr.py",
+      "Expr._eval_is_extended_positive_negative"
+    ],
+    [
+      "sympy/printing/octave.py",
+      "octave_code"
+    ],
+    [
+      "sympy/interactive/session.py",
+      "enable_automatic_symbols._handler"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "_create_lookup_table"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.apply_load"
+    ],
+    [
+      "sympy/functions/elementary/exponential.py",
+      "log._eval_nseries"
+    ],
+    [
+      "sympy/integrals/rubi/utility_function.py",
+      "OddHyperbolicPowerQ"
+    ],
+    [
+      "sympy/physics/continuum_mechanics/beam.py",
+      "Beam.remove_load"
+    ],
+    [
+      "sympy/integrals/deltafunctions.py",
+      "change_mul"
+    ],
+    [
+      "sympy/solvers/ode/subscheck.py",
+      "checksysodesol"
+    ],
+    [
+      "sympy/integrals/meijerint.py",
+      "_is_analytic"
+    ],
+    [
+      "sympy/integrals/prde.py",
+      "is_log_deriv_k_t_radical_in_field"
+    ],
+    [
+      "sympy/core/function.py",
+      "expand_complex"
+    ],
+    [
+      "sympy/combinatorics/perm_groups.py",
+      "PermutationGroup.make_perm"
+    ],
+    [
+      "sympy/assumptions/handlers/sets.py",
+      "_"
+    ],
+    [
+      "sympy/simplify/cse_main.py",
+      "reps_toposort"
+    ],
+    [
+      "sympy/polys/polyutils.py",
+      "_dict_from_expr"
+    ],
+    [
+      "sympy/concrete/summations.py",
+      "Sum.euler_maclaurin"
+    ],
+    [
+      "sympy/integrals/risch.py",
+      "risch_integrate"
+    ],
+    [
+      "release/fabfile.py",
+      "test_tarball"
+    ],
+    [
+      "sympy/simplify/simplify.py",
+      "nc_simplify"
+    ],
+    [
+      "sympy/polys/specialpolys.py",
+      "cyclotomic_poly"
+    ],
+    [
+      "sympy/core/operations.py",
+      "AssocOp.__new__"
+    ],
+    [
+      "sympy/core/function.py",
+      "Function._eval_as_leading_term"
+    ],
+    [
+      "sympy/functions/special/hyper.py",
+      "meijerg._diff_wrt_parameter"
+    ],
+    [
+      "sympy/solvers/inequalities.py",
+      "solve_univariate_inequality"
+    ],
+    [
+      "sympy/core/power.py",
+      "integer_nthroot"
+    ],
+    [
+      "sympy/assumptions/satask.py",
+      "get_relevant_clsfacts"
+    ],
+    [
+      "sympy/stats/rv.py",
+      "rv_subs"
+    ],
+    [
+      "sympy/concrete/expr_with_intlimits.py",
+      "ExprWithIntLimits.reorder"
+    ],
+    [
+      "sympy/logic/boolalg.py",
+      "Boolean.as_set"
+    ],
+    [
+      "sympy/concrete/expr_with_limits.py",
+      "ExprWithLimits._eval_subs"
+    ],
+    [
+      "sympy/interactive/printing.py",
+      "init_printing"
+    ]
+  ],
+  "retrieval_routes": {
+    "tail": [
+      "sympy/core/basic.py",
+      "sympy/solvers/solvers.py",
+      "isympy.py",
+      "sympy/solvers/solveset.py",
+      "sympy/codegen/ast.py",
+      "sympy/core/mul.py",
+      "sympy/simplify/simplify.py",
+      "sympy/series/gruntz.py",
+      "sympy/integrals/risch.py",
+      "sympy/functions/special/hyper.py",
+      "sympy/simplify/trigsimp.py",
+      "sympy/core/operations.py",
+      "sympy/core/power.py",
+      "sympy/printing/tensorflow.py",
+      "sympy/integrals/transforms.py",
+      "sympy/integrals/manualintegrate.py",
+      "sympy/interactive/session.py",
+      "sympy/solvers/ode/systems.py",
+      "sympy/core/sympify.py",
+      "sympy/integrals/integrals.py",
+      "sympy/series/order.py",
+      "sympy/stats/rv.py",
+      "sympy/polys/polytools.py",
+      "sympy/polys/rootoftools.py",
+      "sympy/core/evalf.py",
+      "sympy/concrete/expr_with_limits.py",
+      "sympy/simplify/hyperexpand.py",
+      "sympy/core/compatibility.py",
+      "sympy/functions/special/error_functions.py",
+      "sympy/functions/elementary/trigonometric.py",
+      "sympy/logic/boolalg.py",
+      "sympy/concrete/summations.py",
+      "sympy/core/cache.py",
+      "sympy/assumptions/assume.py",
+      "sympy/assumptions/handlers/common.py",
+      "sympy/functions/elementary/exponential.py",
+      "sympy/core/add.py",
+      "sympy/matrices/expressions/matexpr.py",
+      "sympy/utilities/codegen.py",
+      "sympy/__init__.py"
+    ],
+    "content": [
+      "sympy/solvers/solvers.py",
+      "sympy/simplify/trigsimp.py",
+      "sympy/solvers/solveset.py",
+      "sympy/simplify/simplify.py",
+      "sympy/series/gruntz.py",
+      "sympy/integrals/risch.py",
+      "sympy/core/basic.py",
+      "sympy/integrals/integrals.py",
+      "sympy/core/sympify.py",
+      "sympy/interactive/session.py",
+      "sympy/core/evalf.py",
+      "sympy/core/mul.py",
+      "release/fabfile.py",
+      "sympy/integrals/manualintegrate.py",
+      "sympy/core/compatibility.py",
+      "sympy/concrete/summations.py",
+      "sympy/polys/rootoftools.py",
+      "isympy.py",
+      "sympy/solvers/ode/subscheck.py",
+      "sympy/__init__.py",
+      "sympy/logic/boolalg.py",
+      "sympy/simplify/radsimp.py",
+      "sympy/codegen/ast.py",
+      "sympy/simplify/hyperexpand.py",
+      "sympy/printing/rust.py",
+      "sympy/integrals/transforms.py",
+      "sympy/utilities/codegen.py",
+      "sympy/matrices/determinant.py",
+      "sympy/stats/rv.py",
+      "sympy/core/power.py",
+      "sympy/matrices/eigen.py",
+      "sympy/polys/polyroots.py",
+      "sympy/matrices/matrices.py",
+      "sympy/polys/polytools.py",
+      "sympy/utilities/enumerative.py",
+      "sympy/utilities/iterables.py",
+      "sympy/solvers/ode/systems.py",
+      "sympy/plotting/plot.py",
+      "sympy/functions/special/delta_functions.py",
+      "sympy/ntheory/factor_.py",
+      "sympy/functions/special/hyper.py",
+      "sympy/printing/theanocode.py",
+      "sympy/integrals/prde.py",
+      "sympy/matrices/common.py",
+      "sympy/core/add.py",
+      "sympy/printing/codeprinter.py",
+      "sympy/calculus/finite_diff.py",
+      "sympy/polys/ring_series.py",
+      "sympy/utilities/matchpy_connector.py",
+      "sympy/simplify/fu.py",
+      "sympy/parsing/sympy_parser.py",
+      "sympy/categories/diagram_drawing.py",
+      "sympy/printing/julia.py",
+      "sympy/printing/octave.py",
+      "sympy/printing/fortran.py",
+      "sympy/printing/rcode.py",
+      "sympy/core/symbol.py",
+      "sympy/printing/aesaracode.py",
+      "sympy/printing/c.py",
+      "sympy/integrals/heurisch.py",
+      "sympy/physics/continuum_mechanics/beam.py",
+      "sympy/printing/latex.py",
+      "sympy/assumptions/assume.py",
+      "sympy/polys/subresultants_qq_zz.py",
+      "sympy/simplify/gammasimp.py",
+      "sympy/sets/sets.py",
+      "examples/advanced/autowrap_integrators.py",
+      "sympy/functions/special/bsplines.py",
+      "sympy/diffgeom/diffgeom.py",
+      "sympy/concrete/products.py",
+      "sympy/functions/elementary/complexes.py",
+      "sympy/printing/jscode.py",
+      "sympy/matrices/dense.py",
+      "sympy/solvers/bivariate.py",
+      "sympy/core/operations.py",
+      "sympy/combinatorics/permutations.py",
+      "sympy/functions/combinatorial/numbers.py",
+      "sympy/interactive/printing.py",
+      "sympy/printing/printer.py",
+      "sympy/core/singleton.py"
+    ],
+    "graph": [
+      "sympy/solvers/solvers.py",
+      "sympy/simplify/trigsimp.py",
+      "sympy/solvers/solveset.py",
+      "sympy/simplify/simplify.py",
+      "sympy/series/gruntz.py",
+      "sympy/integrals/risch.py",
+      "sympy/core/basic.py",
+      "sympy/integrals/integrals.py",
+      "sympy/core/sympify.py",
+      "sympy/interactive/session.py",
+      "sympy/core/evalf.py",
+      "sympy/core/mul.py",
+      "sympy/integrals/manualintegrate.py",
+      "sympy/core/compatibility.py",
+      "sympy/concrete/summations.py",
+      "sympy/polys/rootoftools.py",
+      "isympy.py",
+      "sympy/solvers/ode/subscheck.py",
+      "sympy/__init__.py",
+      "sympy/logic/boolalg.py",
+      "sympy/simplify/radsimp.py",
+      "sympy/codegen/ast.py",
+      "sympy/simplify/hyperexpand.py",
+      "sympy/printing/rust.py",
+      "sympy/integrals/transforms.py",
+      "sympy/utilities/codegen.py",
+      "sympy/matrices/determinant.py",
+      "sympy/stats/rv.py",
+      "sympy/core/power.py",
+      "sympy/matrices/eigen.py",
+      "sympy/polys/polyroots.py",
+      "sympy/matrices/matrices.py",
+      "sympy/polys/polytools.py",
+      "sympy/utilities/enumerative.py",
+      "sympy/utilities/iterables.py",
+      "sympy/solvers/ode/systems.py",
+      "sympy/plotting/plot.py",
+      "sympy/functions/special/delta_functions.py",
+      "sympy/ntheory/factor_.py",
+      "sympy/functions/special/hyper.py",
+      "sympy/printing/theanocode.py",
+      "sympy/integrals/prde.py",
+      "sympy/matrices/common.py",
+      "sympy/core/add.py",
+      "sympy/printing/codeprinter.py",
+      "sympy/calculus/finite_diff.py",
+      "sympy/polys/ring_series.py",
+      "sympy/utilities/matchpy_connector.py",
+      "sympy/simplify/fu.py",
+      "sympy/parsing/sympy_parser.py",
+      "sympy/categories/diagram_drawing.py",
+      "sympy/printing/julia.py",
+      "sympy/printing/octave.py",
+      "sympy/printing/fortran.py",
+      "sympy/printing/rcode.py",
+      "sympy/core/symbol.py",
+      "sympy/printing/aesaracode.py",
+      "sympy/printing/c.py",
+      "sympy/integrals/heurisch.py",
+      "sympy/physics/continuum_mechanics/beam.py",
+      "sympy/printing/latex.py",
+      "sympy/assumptions/assume.py",
+      "sympy/polys/subresultants_qq_zz.py",
+      "sympy/simplify/gammasimp.py",
+      "sympy/sets/sets.py",
+      "examples/advanced/autowrap_integrators.py",
+      "sympy/functions/special/bsplines.py",
+      "sympy/diffgeom/diffgeom.py",
+      "sympy/concrete/products.py",
+      "sympy/functions/elementary/complexes.py",
+      "sympy/printing/jscode.py",
+      "sympy/matrices/dense.py",
+      "sympy/solvers/bivariate.py",
+      "sympy/core/operations.py",
+      "sympy/combinatorics/permutations.py",
+      "sympy/functions/combinatorial/numbers.py",
+      "sympy/interactive/printing.py",
+      "sympy/printing/printer.py",
+      "sympy/core/singleton.py",
+      "sympy/concrete/guess.py"
+    ],
+    "functions": [
+      "sympy/simplify/trigsimp.py",
+      "sympy/simplify/simplify.py",
+      "sympy/interactive/session.py",
+      "sympy/core/basic.py",
+      "sympy/series/gruntz.py",
+      "sympy/solvers/solveset.py",
+      "sympy/core/evalf.py",
+      "release/fabfile.py",
+      "sympy/core/sympify.py",
+      "sympy/polys/polytools.py",
+      "isympy.py",
+      "sympy/integrals/manualintegrate.py",
+      "sympy/simplify/gammasimp.py",
+      "sympy/interactive/printing.py",
+      "sympy/printing/tensorflow.py",
+      "sympy/concrete/summations.py",
+      "sympy/simplify/combsimp.py",
+      "sympy/integrals/integrals.py",
+      "sympy/solvers/solvers.py",
+      "sympy/physics/quantum/qasm.py",
+      "sympy/simplify/radsimp.py",
+      "sympy/parsing/sympy_parser.py",
+      "sympy/concrete/delta.py",
+      "sympy/simplify/fu.py",
+      "sympy/plotting/pygletplot/color_scheme.py",
+      "sympy/integrals/risch.py",
+      "sympy/printing/codeprinter.py",
+      "sympy/physics/secondquant.py",
+      "sympy/printing/julia.py",
+      "sympy/printing/octave.py",
+      "sympy/printing/rcode.py",
+      "sympy/integrals/rubi/utility_function.py",
+      "sympy/utilities/codegen.py",
+      "sympy/solvers/decompogen.py",
+      "sympy/matrices/matrices.py",
+      "release/authors.py",
+      "sympy/printing/glsl.py",
+      "sympy/stats/rv.py",
+      "sympy/integrals/transforms.py",
+      "sympy/printing/fortran.py",
+      "sympy/solvers/ode/subscheck.py",
+      "sympy/core/compatibility.py",
+      "sympy/assumptions/refine.py",
+      "sympy/codegen/ast.py",
+      "sympy/core/decorators.py",
+      "sympy/integrals/prde.py",
+      "sympy/core/parameters.py",
+      "sympy/plotting/plot_implicit.py",
+      "sympy/calculus/singularities.py",
+      "sympy/printing/python.py",
+      "sympy/core/cache.py",
+      "sympy/simplify/hyperexpand.py",
+      "sympy/physics/continuum_mechanics/beam.py",
+      "sympy/printing/theanocode.py",
+      "sympy/core/mul.py",
+      "sympy/categories/diagram_drawing.py",
+      "sympy/functions/special/hyper.py",
+      "sympy/series/formal.py",
+      "sympy/functions/combinatorial/numbers.py",
+      "sympy/tensor/index_methods.py",
+      "sympy/printing/maple.py",
+      "sympy/core/add.py",
+      "sympy/printing/rust.py",
+      "sympy/polys/fields.py",
+      "sympy/solvers/bivariate.py",
+      "sympy/printing/jscode.py",
+      "sympy/integrals/rationaltools.py",
+      "sympy/polys/specialpolys.py",
+      "sympy/printing/repr.py",
+      "sympy/matrices/eigen.py",
+      "sympy/printing/mathml.py",
+      "sympy/logic/boolalg.py",
+      "sympy/physics/quantum/represent.py",
+      "sympy/geometry/ellipse.py",
+      "sympy/functions/special/delta_functions.py",
+      "sympy/solvers/recurr.py",
+      "sympy/functions/elementary/miscellaneous.py",
+      "sympy/holonomic/holonomic.py",
+      "sympy/printing/llvmjitcode.py",
+      "sympy/simplify/cse_main.py"
+    ]
+  }
+}

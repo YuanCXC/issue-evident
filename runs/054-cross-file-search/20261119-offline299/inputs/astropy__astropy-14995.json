@@ -1,0 +1,1530 @@
+{
+  "issue": "In v5.3, NDDataRef mask propagation fails when one of the operand does not have a mask\n### Description\n\nThis applies to v5.3. \r\n\r\nIt looks like when one of the operand does not have a mask, the mask propagation when doing arithmetic, in particular with `handle_mask=np.bitwise_or` fails.  This is not a problem in v5.2.\r\n\r\nI don't know enough about how all that works, but it seems from the error that the operand without a mask is set as a mask of None's and then the bitwise_or tries to operate on an integer and a None and fails.\n\n### Expected behavior\n\nWhen one of the operand does not have mask, the mask that exists should just be copied over to the output.  Or whatever was done in that situation in v5.2 where there's no problem.\n\n### How to Reproduce\n\nThis is with v5.3.   With v5.2, there are no errors.\r\n\r\n```\r\n>>> import numpy as np\r\n>>> from astropy.nddata import NDDataRef\r\n\r\n>>> array = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]])\r\n>>> mask = np.array([[0, 1, 64], [8, 0, 1], [2, 1, 0]])\r\n\r\n>>> nref_nomask = NDDataRef(array)\r\n>>> nref_mask = NDDataRef(array, mask=mask)\r\n\r\n# multiply no mask by constant (no mask * no mask)\r\n>>> nref_nomask.multiply(1., handle_mask=np.bitwise_or).mask   # returns nothing, no mask,  OK\r\n\r\n# multiply no mask by itself (no mask * no mask)\r\n>>> nref_nomask.multiply(nref_nomask, handle_mask=np.bitwise_or).mask # return nothing, no mask, OK\r\n\r\n# multiply mask by constant (mask * no mask)\r\n>>> nref_mask.multiply(1., handle_mask=np.bitwise_or).mask\r\n...\r\nTypeError: unsupported operand type(s) for |: 'int' and 'NoneType'\r\n\r\n# multiply mask by itself (mask * mask)\r\n>>> nref_mask.multiply(nref_mask, handle_mask=np.bitwise_or).mask\r\narray([[ 0,  1, 64],\r\n       [ 8,  0,  1],\r\n       [ 2,  1,  0]])\r\n\r\n# multiply mask by no mask (mask * no mask)\r\n>>> nref_mask.multiply(nref_nomask, handle_mask=np.bitwise_or).mask\r\n...\r\nTypeError: unsupported operand type(s) for |: 'int' and 'NoneType'\r\n```\r\n\n\n### Versions\n\n>>> import sys; print(\"Python\", sys.version)\r\nPython 3.10.11 | packaged by conda-forge | (main, May 10 2023, 19:07:22) [Clang 14.0.6 ]\r\n>>> import astropy; print(\"astropy\", astropy.__version__)\r\nastropy 5.3\r\n>>> import numpy; print(\"Numpy\", numpy.__version__)\r\nNumpy 1.24.3\r\n>>> import erfa; print(\"pyerfa\", erfa.__version__)\r\npyerfa 2.0.0.3\r\n>>> import scipy; print(\"Scipy\", scipy.__version__)\r\nScipy 1.10.1\r\n>>> import matplotlib; print(\"Matplotlib\", matplotlib.__version__)\r\nMatplotlib 3.7.1\r\n\n",
+  "seeds": [
+    "astropy/nddata/nduncertainty.py",
+    "astropy/nddata/mixins/ndarithmetic.py",
+    "astropy/nddata/nddata.py",
+    "astropy/nddata/compat.py",
+    "astropy/nddata/ccddata.py",
+    "astropy/nddata/bitmask.py",
+    "astropy/nddata/mixins/ndslicing.py",
+    "astropy/nddata/nddata_withmixins.py",
+    "astropy/utils/data_info.py",
+    "astropy/table/table.py"
+  ],
+  "seed_evidence": [
+    {
+      "path": "astropy/nddata/nduncertainty.py",
+      "symbols": [
+        "NDUncertainty._data_unit_to_uncertainty_unit",
+        "NDUncertainty._propagate_multiply",
+        "NDUncertainty.array",
+        "NDUncertainty.array"
+      ],
+      "source": "148:             unit = deepcopy(unit)\n149: \n150:         self.array = array\n151:         self.parent_nddata = None  # no associated NDData - until it is set!\n152: \n153:     @property\n154:     @abstractmethod\n343:             `numpy.true_divide` (or `numpy.divide`).\n344: \n345:         other_nddata : `NDData` instance\n346:             The second operand in the arithmetic operation.\n347: \n348:         result_data : `~astropy.units.Quantity` or ndarray\n349:             The result of the arithmetic operations on the data."
+    },
+    {
+      "path": "astropy/nddata/mixins/ndarithmetic.py",
+      "symbols": [
+        "NDArithmeticMixin._arithmetic_data",
+        "NDArithmeticMixin._arithmetic_mask",
+        "NDArithmeticMixin.multiply",
+        "NDArithmeticMixin"
+      ],
+      "source": "482:                 operation, operand, result, correlation, **axis_kwarg\n483:             )\n484: \n485:     def _arithmetic_mask(self, operation, operand, handle_mask, axis=None, **kwds):\n486:         \"\"\"\n487:         Calculate the resulting mask.\n488: \n719: \n720:         # At this point operand, operand2, kwargs and cls are determined.\n721:         if operand2 is not None and not issubclass(\n722:             operand2.__class__, NDArithmeticMixin\n723:         ):\n724:             # Let's try to convert operand2 to the class of operand to allow for\n725:             # arithmetic operations with numbers, lists, numpy arrays, numpy masked"
+    },
+    {
+      "path": "astropy/nddata/nddata.py",
+      "symbols": [
+        "NDData.mask",
+        "NDData.mask",
+        "NDData",
+        "NDData.__init__"
+      ],
+      "source": "24: class NDData(NDDataBase):\n25:     \"\"\"\n26:     A container for `numpy.ndarray`-based datasets, using the\n27:     `~astropy.nddata.NDDataBase` interface.\n28: \n29:     The key distinction from raw `numpy.ndarray` is the presence of\n30:     additional metadata such as uncertainty, mask, unit, a coordinate system\n93:     ``data`` in a `NDData` object can be accessed through the `data`\n94:     attribute::\n95: \n96:         >>> from astropy.nddata import NDData\n97:         >>> nd = NDData([1,2,3])\n98:         >>> nd.data\n99:         array([1, 2, 3])"
+    },
+    {
+      "path": "astropy/nddata/compat.py",
+      "symbols": [
+        "NDDataArray.mask",
+        "NDDataArray.mask",
+        "NDDataArray",
+        "NDDataArray.__array__"
+      ],
+      "source": "159:     # Implement mask in a way that converts nicely to a numpy masked array\n160:     @property\n161:     def mask(self):\n162:         if self._mask is np.ma.nomask:\n163:             return None\n164:         else:\n165:             return self._mask\n177:                 self._mask = mask\n178:         else:\n179:             # internal representation should be one numpy understands\n180:             self._mask = np.ma.nomask\n181: \n182:     @property\n183:     def shape(self):"
+    },
+    {
+      "path": "astropy/nddata/ccddata.py",
+      "symbols": [
+        "CCDData",
+        "CCDData.__init__",
+        "CCDData._insert_in_metadata_fits_safe",
+        "CCDData._slice_wcs"
+      ],
+      "source": "61:             _config_ccd_requires_unit = True\n62:             return result.__class__(result)\n63: \n64:         inner.__doc__ = f\"See `astropy.nddata.NDArithmeticMixin.{func.__name__}`.\"\n65:         return sharedmethod(inner)\n66: \n67:     return decorator\n451: \n452:     add = _arithmetic(np.add)(NDDataArray.add)\n453:     subtract = _arithmetic(np.subtract)(NDDataArray.subtract)\n454:     multiply = _arithmetic(np.multiply)(NDDataArray.multiply)\n455:     divide = _arithmetic(np.true_divide)(NDDataArray.divide)\n456: \n457:     def _insert_in_metadata_fits_safe(self, key, value):"
+    },
+    {
+      "path": "astropy/nddata/bitmask.py",
+      "symbols": [
+        "_MAX_UINT_TYPE",
+        "_is_int",
+        "bitfield_to_boolean_mask",
+        "BitFlag"
+      ],
+      "source": "536: \n537:         | Alternatively, ``ignore_flags`` may be a string of comma- or\n538:           ``'+'``(or ``'|'``)-separated list of integer bit flags that should\n539:           be added (bitwise OR) together to create an integer bit mask.\n540:           For example, both ``'4,8'``, ``'4|8'``, and ``'4+8'`` are equivalent\n541:           and indicate that bit flags 4 and 8 in the input ``bitfield``\n542:           array should be ignored when generating boolean mask.\n701:     ignore_mask = ignore_mask & _SUPPORTED_FLAGS\n702: \n703:     # invert the \"ignore\" mask:\n704:     ignore_mask = np.bitwise_not(\n705:         ignore_mask, dtype=bitfield.dtype.type, casting=\"unsafe\"\n706:     )\n707: "
+    },
+    {
+      "path": "astropy/nddata/mixins/ndslicing.py",
+      "symbols": [
+        "NDSlicingMixin._handle_wcs_slicing_error",
+        "NDSlicingMixin._slice_mask",
+        "NDSlicingMixin",
+        "NDSlicingMixin.__getitem__"
+      ],
+      "source": "20: \n21:     Examples\n22:     --------\n23:     Using this Mixin with `~astropy.nddata.NDData`:\n24: \n25:         >>> from astropy.nddata import NDData, NDSlicingMixin\n26:         >>> class NDDataSliceable(NDSlicingMixin, NDData):\n36: \n37:         >>> import numpy as np\n38:         >>> mask = np.array([True, False, True, True, False])\n39:         >>> nd2 = NDDataSliceable(nd, mask=mask)\n40:         >>> nd2slc = nd2[1:3]\n41:         >>> nd2slc[nd2slc.mask]\n42:         NDDataSliceable([3])"
+    },
+    {
+      "path": "astropy/nddata/nddata_withmixins.py",
+      "symbols": [
+        "NDDataRef",
+        "__all__"
+      ],
+      "source": "37:     The mixins allow operation that are not possible with `NDData` or\n38:     `NDDataBase`, i.e. simple arithmetic::\n39: \n40:         >>> from astropy.nddata import NDDataRef, StdDevUncertainty\n41:         >>> import numpy as np\n42: \n43:         >>> data = np.ones((3,3), dtype=float)\n65:         >>> ndd4.uncertainty.array  # doctest: +FLOAT_CMP\n66:         array([1.41421356, 1.41421356, 1.41421356])\n67: \n68:     See `NDSlicingMixin` for a description how slicing works (which attributes)\n69:     are sliced.\n70:     \"\"\"\n71: "
+    },
+    {
+      "path": "astropy/utils/data_info.py",
+      "symbols": [
+        "DataInfo.__set__",
+        "BaseColumnInfo.__set__",
+        "DataInfo",
+        "DataInfo.__call__"
+      ],
+      "source": "345:                 \"\"\"\\\n346: failed to access \"info\" attribute on a temporary object.\n347: \n348: It looks like you have done something like ``col[3:5].info`` or\n349: ``col.quantity.info``, i.e.  you accessed ``info`` from a temporary slice\n350: object that only exists momentarily.  This has failed because the reference to\n351: that temporary object is now lost.  Instead force a permanent reference (e.g.\n711:         cols : list\n712:             List of input Table column objects\n713:         metadata_conflicts : str ('warn'|'error'|'silent')\n714:             How to handle metadata conflicts\n715:         name : str\n716:             Output column name\n717:         attrs : list"
+    },
+    {
+      "path": "astropy/table/table.py",
+      "symbols": [
+        "Table._set_col_parent_table_and_mask",
+        "PprintIncludeExclude.__set__",
+        "PprintIncludeExclude.set",
+        "PprintIncludeExclude.set._Context"
+      ],
+      "source": "66:   an object into the columns dict since an existing column may\n67:   be part of another Table and have parent_table set to point at that\n68:   table.  Dropping that column into `columns` of this Table will cause\n69:   a problem for the old one so the column object needs to be copied (but\n70:   not necessarily the data).\n71: \n72:   Currently replace_column is always making a copy of both object and\n572:     structure of the table by adding or removing columns, or adding new\n573:     rows of data.  In addition table and column metadata are fully supported.\n574: \n575:     `~astropy.table.Table` differs from `~astropy.nddata.NDData` by the\n576:     assumption that the input data consists of columns of homogeneous data,\n577:     where each column has a unique identifier and may contain additional\n578:     metadata such as the data unit, format, and description."
+    }
+  ],
+  "cards": [
+    {
+      "path": "astropy/time/core.py",
+      "symbols": [
+        "OperandTypeError",
+        "OperandTypeError.__init__",
+        "ScaleValueError",
+        "Time.__array_function__"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "3273:             \"Unsupported operand type(s){}: '{}' and '{}'\".format("
+    },
+    {
+      "path": "astropy/io/fits/util.py",
+      "symbols": [
+        "_array_to_file_like",
+        "_array_from_file",
+        "_array_to_file",
+        "_convert_array"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "655:         # Slower version for Numpy versions without nditer;"
+    },
+    {
+      "path": "astropy/table/column.py",
+      "symbols": [
+        "_convert_sequence_data_to_array",
+        "BaseColumn.__array_finalize__",
+        "BaseColumn.__array_wrap__",
+        "BaseColumn.data"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "106:     column data shape.  The ``mask`` looks like a normal numpy array but an"
+    },
+    {
+      "path": "astropy/utils/masked/core.py",
+      "symbols": [
+        "Masked._get_data_and_mask",
+        "Masked._set_mask",
+        "MaskedNDArray",
+        "MaskedNDArray.__array_finalize__"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "152:                 # Just hope that MaskedNDArray can handle it."
+    },
+    {
+      "path": "astropy/units/quantity.py",
+      "symbols": [
+        "SpecificTypeQuantity._set_unit",
+        "Quantity.__array_finalize__",
+        "Quantity.__array_function__",
+        "Quantity.__array_ufunc__"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "736:             # For given Quantity output, just set the unit. We know the unit"
+    },
+    {
+      "path": "astropy/modeling/fitting.py",
+      "symbols": [
+        "UnsupportedConstraintError",
+        "ModelLinearityError",
+        "ModelsError",
+        "NonFiniteValueError"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "1024:                         # Make sure the mask is an array, not just nomask:"
+    },
+    {
+      "path": "astropy/nddata/decorators.py",
+      "symbols": [
+        "support_nddata",
+        "support_nddata.support_nddata_decorator",
+        "support_nddata.support_nddata_decorator.wrapper",
+        "SUPPORTED_PROPERTIES"
+      ],
+      "distance": 1,
+      "via": "astropy/nddata/nddata.py",
+      "line": "12: from .nddata import NDData"
+    },
+    {
+      "path": "astropy/io/votable/tree.py",
+      "symbols": [
+        "CooSys",
+        "CooSys.ID",
+        "CooSys.ID",
+        "CooSys.__init__"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "2360:         *array*: A Numpy masked array of the data itself, where each"
+    },
+    {
+      "path": "astropy/time/formats.py",
+      "symbols": [
+        "AstropyDatetimeLeapSecondWarning",
+        "TimeAstropyTime",
+        "TimeAstropyTime.__new__",
+        "TimeBesselianEpoch._check_val_type"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "1574:         # See note about ufunc type resolver in pyerfa/erfa/ufunc.c.templ."
+    },
+    {
+      "path": "astropy/convolution/convolve.py",
+      "symbols": [
+        "BOUNDARY_OPTIONS",
+        "__doctest_requires__",
+        "_copy_input_if_needed",
+        "_good_range"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "157:         3-dimensional array.  If an `~astropy.nddata.NDData`, the ``mask`` of"
+    },
+    {
+      "path": "astropy/utils/iers/iers.py",
+      "symbols": [
+        "IERSRangeError",
+        "INTERPOLATE_ERROR",
+        "LeapSeconds.from_erfa",
+        "LeapSeconds.update_erfa_leap_seconds"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "961:     To temporarily use the IERS-B file packaged with astropy::"
+    },
+    {
+      "path": "astropy/coordinates/sky_coordinate.py",
+      "symbols": [
+        "SkyCoord.representation_type",
+        "SkyCoord.representation_type",
+        "SkyCoordInfo._repr_data",
+        "SkyCoordInfo.new_like"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "781:                 new_obstime = None  # we don't actually know the initial obstime"
+    },
+    {
+      "path": "astropy/io/fits/column.py",
+      "symbols": [
+        "Column._convert_to_valid_data_type",
+        "ASCII2NUMPY",
+        "ColDefs._init_from_array",
+        "Column.array"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "2181:             output[..., j] = np.bitwise_and(input[..., i], pow2[j - i * 8])"
+    },
+    {
+      "path": "astropy/utils/data.py",
+      "symbols": [
+        "_NOTHING",
+        "get_pkg_data_contents",
+        "get_pkg_data_filename",
+        "get_pkg_data_filenames"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "1909:     whichever is not None, should resolve this particular problem."
+    },
+    {
+      "path": "astropy/coordinates/earth.py",
+      "symbols": [
+        "EarthLocation.__array_finalize__",
+        "EarthLocationInfo.new_like",
+        "EarthLocation",
+        "EarthLocation.__getitem__"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "528:         from the data file packaged with astropy.  Subsequent calls will use the"
+    },
+    {
+      "path": "astropy/io/ascii/core.py",
+      "symbols": [
+        "BaseData._set_col_formats",
+        "BaseData._set_fill_values",
+        "BaseData._set_masks",
+        "IntType"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/exceptions.py",
+      "line": "1342:         # know about number of data columns for auto-column name generation and Data may"
+    },
+    {
+      "path": "astropy/wcs/wcs.py",
+      "symbols": [
+        "WCS._array_converter",
+        "WCS._array_converter._return_list_of_arrays",
+        "WCS._array_converter._return_single_array",
+        "WCS._write_sip_kw.write_array"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "743:         # Nothing to be done if axes don't use SIP distortion parameters"
+    },
+    {
+      "path": "astropy/config/configuration.py",
+      "symbols": [
+        "ConfigItem.__set__",
+        "ConfigItem.set",
+        "ConfigItem.set_temp",
+        "ConfigNamespace.set_temp"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "890:             \"The configuration file already exists and seems to \""
+    },
+    {
+      "path": "astropy/modeling/core.py",
+      "symbols": [
+        "CompoundModel.without_units_for_data",
+        "Model.without_units_for_data",
+        "CompoundModel._parameter_units_for_data_units",
+        "CompoundModel._set_sub_models_and_parameter_units"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "71:     Returns a function that evaluates a given Python arithmetic operator"
+    },
+    {
+      "path": "astropy/io/fits/hdu/base.py",
+      "symbols": [
+        "NonstandardExtHDU.data",
+        "_BaseHDU._data_loaded",
+        "_BaseHDU._from_data",
+        "_BaseHDU._get_raw_data"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "674:         same, but the details of writing the data array itself can vary between"
+    },
+    {
+      "path": "astropy/coordinates/baseframe.py",
+      "symbols": [
+        "BaseCoordinateFrame.replicate_without_data",
+        "BaseCoordinateFrame._data_repr",
+        "BaseCoordinateFrame._infer_data",
+        "BaseCoordinateFrame.data"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "1187:                         # Some special-casing to treat a situation where the"
+    },
+    {
+      "path": "astropy/units/quantity_helper/function_helpers.py",
+      "symbols": [
+        "ARRAY_FUNCTION_ENABLED",
+        "UNSUPPORTED_FUNCTIONS",
+        "apply_over_axes",
+        "array2string"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "995:     # array2string breaks on quantities as it tries to turn individual"
+    },
+    {
+      "path": "astropy/units/core.py",
+      "symbols": [
+        "UnitTypeError",
+        "Unit._from_physical_type_id",
+        "UnitBase._get_physical_type_id",
+        "UnitBase._get_units_with_same_physical_type"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "1135:         # of a particular unit, without checking whether it's already in"
+    },
+    {
+      "path": "astropy/utils/console.py",
+      "symbols": [
+        "ProgressBar._handle_resize",
+        "_IPython",
+        "_IPython.OutStream",
+        "_IPython.get_ipython"
+      ],
+      "distance": 1,
+      "via": "astropy/table/table.py",
+      "line": "349:             # versions; if this fails try creating a writer using the locale's"
+    },
+    {
+      "path": "astropy/io/fits/fitsrec.py",
+      "symbols": [
+        "_UnicodeArrayEncodeError",
+        "_UnicodeArrayEncodeError.__init__",
+        "FITS_rec.__array_finalize__",
+        "FITS_rec._get_heap_data"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "906:         # otherwise) should \"know\" what type they are already and how to handle"
+    },
+    {
+      "path": "astropy/nddata/utils.py",
+      "symbols": [
+        "NoOverlapError",
+        "PartialOverlapError",
+        "add_array",
+        "extract_array"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "224:     >>> from astropy.nddata.utils import extract_array"
+    },
+    {
+      "path": "astropy/modeling/parameters.py",
+      "symbols": [
+        "InputParameterError",
+        "Parameter.__array__",
+        "Parameter.__set_name__",
+        "Parameter._set_unit"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "63:             f\"Don't know how to convert parameter of {type(value)} to float\""
+    },
+    {
+      "path": "astropy/utils/shapes.py",
+      "symbols": [
+        "ShapedLikeNDArray",
+        "ShapedLikeNDArray.__array_function__",
+        "ShapedLikeNDArray.__bool__",
+        "ShapedLikeNDArray.__getitem__"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "36:     other arrays.  For other classes, `~astropy.utils.shapes.ShapedLikeNDArray`"
+    },
+    {
+      "path": "astropy/modeling/functional_models.py",
+      "symbols": [
+        "Multiply._parameter_units_for_data_units",
+        "AiryDisk2D._parameter_units_for_data_units",
+        "Box1D._parameter_units_for_data_units",
+        "Box2D._parameter_units_for_data_units"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "2963:             # scipy function cannot handle Quantity, so turn into array."
+    },
+    {
+      "path": "astropy/stats/funcs.py",
+      "symbols": [
+        "_scipy_kraft_burrows_nousek",
+        "_scipy_kraft_burrows_nousek.eqn7",
+        "_scipy_kraft_burrows_nousek.eqn8",
+        "_scipy_kraft_burrows_nousek.eqn9_left"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "1073:     about N > 100 (the exact limit depends on details of how scipy was"
+    },
+    {
+      "path": "astropy/extern/configobj/configobj.py",
+      "symbols": [
+        "ConfigObj._handle_error",
+        "BOM_SET",
+        "ConfigObj._handle_bom",
+        "ConfigObj._handle_comment"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "1892:         \"\"\"Extract the value, where we are in a multiline situation.\"\"\""
+    },
+    {
+      "path": "astropy/io/fits/convenience.py",
+      "symbols": [
+        "__all__",
+        "_get_file_mode",
+        "_getext",
+        "_makehdu"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "490:         # Import is done here, in order to avoid it at build time as erfa is not"
+    },
+    {
+      "path": "docs/conf.py",
+      "symbols": [
+        "__minimum_python_version__",
+        "IGNORE_OUTPUT",
+        "REMOTE_DATA",
+        "min_versions"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "103:         \"pyerfa\": (\"https://pyerfa.readthedocs.io/en/stable/\", None),"
+    },
+    {
+      "path": "astropy/utils/masked/function_helpers.py",
+      "symbols": [
+        "MaskedFormat.from_data",
+        "UNSUPPORTED_FUNCTIONS",
+        "_array2string",
+        "_get_data_and_masks"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/masked/__init__.py",
+      "line": "62: These are for more complicated versions where the numpy function itself"
+    },
+    {
+      "path": "astropy/io/ascii/ecsv.py",
+      "symbols": [
+        "EcsvData._set_fill_values",
+        "ECSV_VERSION",
+        "Ecsv.update_table_data",
+        "EcsvData"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "324:                     # decoding works. Delete `col.mask` so that later code in"
+    },
+    {
+      "path": "astropy/io/fits/hdu/image.py",
+      "symbols": [
+        "_ImageBaseHDU._convert_pseudo_integer",
+        "_ImageBaseHDU._get_scaled_image_data",
+        "_ImageBaseHDU.data",
+        "_ImageBaseHDU.data"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "918:             # First handle the special case where the data is unsigned integer"
+    },
+    {
+      "path": "astropy/cosmology/flrw/base.py",
+      "symbols": [
+        "FLRW.Ok",
+        "FLRW.Ok0",
+        "FLRW",
+        "FLRW.H"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "548:         if self._Ok0 == 0:  # Common enough to be worth checking explicitly"
+    },
+    {
+      "path": "astropy/io/ascii/ui.py",
+      "symbols": [
+        "set_guess",
+        "_GUESS",
+        "_expand_user_if_path",
+        "_get_fast_reader_dict"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/exceptions.py",
+      "line": "219:         \"\"\"Check if ``val`` is an instance of ``cls`` or \"seems\" like one:"
+    },
+    {
+      "path": "astropy/table/serialize.py",
+      "symbols": [
+        "SerializedColumn",
+        "SerializedColumn.shape",
+        "SerializedColumnInfo",
+        "SerializedColumnInfo._represent_as_dict"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "311:                 \"or more Column subclasses. This looks like a mixin class \""
+    },
+    {
+      "path": "astropy/extern/ply/yacc.py",
+      "symbols": [
+        "VersionError",
+        "Grammar.set_precedence",
+        "Grammar.set_start",
+        "GrammarError"
+      ],
+      "distance": null,
+      "via": null,
+      "line": "1669:     # This function looks at the various parsing rules and tries to detect"
+    },
+    {
+      "path": "astropy/io/fits/hdu/compressed.py",
+      "symbols": [
+        "CompImageHDU._scale_data",
+        "CompImageHDU._update_compressed_data",
+        "CompImageHDU._update_header_data",
+        "CompImageHDU.compressed_data"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "1532:                 np.multiply(data, self._orig_bscale, data)"
+    },
+    {
+      "path": "astropy/time/utils.py",
+      "symbols": [
+        "_enough_decimal_places",
+        "bytes_to_twoval",
+        "bytes_to_twoval1",
+        "day_frac"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "4: In particular, routines to do basic arithmetic on numbers represented by two"
+    },
+    {
+      "path": "astropy/io/fits/header.py",
+      "symbols": [
+        "Header._set_slice",
+        "Header.data_size",
+        "Header.data_size_padded",
+        "Header.set"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "950:         # Don't try to make a temporary card though if they keyword looks like"
+    },
+    {
+      "path": "astropy/io/fits/hdu/hdulist.py",
+      "symbols": [
+        "FITS_SIGNATURE",
+        "HDUList",
+        "HDUList.__contains__",
+        "HDUList.__copy__"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "1495:                 # arrays created from the new file.  This seems to work, but"
+    },
+    {
+      "path": "astropy/coordinates/representation/base.py",
+      "symbols": [
+        "BaseRepresentation.without_differentials",
+        "BaseRepresentationOrDifferentialInfo.new_like",
+        "BaseDifferential",
+        "BaseDifferential.__init_subclass__"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "1106:         By default, operate on the cartesian representations of both."
+    },
+    {
+      "path": "astropy/io/fits/file.py",
+      "symbols": [
+        "BZIP2_MAGIC",
+        "FILE_MODES",
+        "GZIP_MAGIC",
+        "IO_FITS_MODES"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/exceptions.py",
+      "line": "637:         \"\"\"Tests that mmap, and specifically mmap.flush works.  This may"
+    },
+    {
+      "path": "astropy/io/fits/scripts/fitsdiff.py",
+      "symbols": [
+        "DESCRIPTION",
+        "handle_options",
+        "main",
+        "EPILOG"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "141:             \"specifically two floating point numbers.  This applies to data \""
+    },
+    {
+      "path": "astropy/io/fits/connect.py",
+      "symbols": [
+        "COLUMN_KEYWORD_REGEXP",
+        "REMOVE_KEYWORDS",
+        "_decode_mixins",
+        "_encode_mixins"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "263:         # presence of FITS mask values. For integer columns, this is simply"
+    },
+    {
+      "path": "astropy/io/fits/hdu/table.py",
+      "symbols": [
+        "_TableLikeHDU._update_load_data",
+        "BinTableHDU._dump_data",
+        "BinTableHDU._dump_data.format_value",
+        "BinTableHDU._load_data"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "1490:                     array_size = int(np.multiply.reduce(dtype[col].shape))"
+    },
+    {
+      "path": "astropy/stats/sigma_clipping.py",
+      "symbols": [
+        "SigmaClip",
+        "SigmaClip.__call__",
+        "SigmaClip.__init__",
+        "SigmaClip.__repr__"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "399:             result = np.ma.array(data, mask=mask, copy=copy)"
+    },
+    {
+      "path": "astropy/units/function/core.py",
+      "symbols": [
+        "FunctionQuantity.__array_ufunc__",
+        "FunctionQuantity._set_unit",
+        "FunctionUnitBase._get_physical_type_id",
+        "FunctionUnitBase.physical_type"
+      ],
+      "distance": 2,
+      "via": "astropy/units/__init__.py",
+      "line": "361:             # Don't know what to do with anything not like a unit."
+    },
+    {
+      "path": "astropy/uncertainty/core.py",
+      "symbols": [
+        "ArrayDistribution",
+        "ArrayDistribution.__eq__",
+        "ArrayDistribution.__getitem__",
+        "ArrayDistribution.__ne__"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "25:     This object will take its exact type from whatever the ``samples`` argument"
+    },
+    {
+      "path": "astropy/io/misc/hdf5.py",
+      "symbols": [
+        "HDF5_SIGNATURE",
+        "META_KEY",
+        "__all__",
+        "_encode_mixins"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "377:         # attributes.  This works only for a limited set of scalar data types"
+    },
+    {
+      "path": "astropy/table/pprint.py",
+      "symbols": [
+        "TableFormatter",
+        "TableFormatter._get_pprint_size",
+        "TableFormatter._more_tabcol",
+        "TableFormatter._name_and_structure"
+      ],
+      "distance": 1,
+      "via": "astropy/utils/data_info.py",
+      "line": "293:         # Newline in particular is a problem in a multicolumn table."
+    },
+    {
+      "path": "astropy/coordinates/transformations.py",
+      "symbols": [
+        "TransformGraph.frame_set",
+        "frame_attrs_from_set",
+        "frame_comps_from_set",
+        "AffineTransform"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "1090:             # the frame itself over time"
+    },
+    {
+      "path": "astropy/utils/introspection.py",
+      "symbols": [
+        "__all__",
+        "__doctest_skip__",
+        "_get_module_from_frame",
+        "_isinstancemethod"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "434:     # Unfortunately it seems the easiest way to get to the original"
+    },
+    {
+      "path": ".pyinstaller/run_astropy_tests.py",
+      "symbols": [
+        "SKIP_TESTS"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "56: # Remove test file that tries to import all sub-packages at collection time"
+    },
+    {
+      "path": "astropy/table/operations.py",
+      "symbols": [
+        "_check_join_type",
+        "__all__",
+        "__doctest_requires__",
+        "_apply_join_funcs"
+      ],
+      "distance": 1,
+      "via": "astropy/table/table.py",
+      "line": "235:     The distance cross-matching is done using `scipy.spatial.cKDTree`. If"
+    },
+    {
+      "path": "astropy/timeseries/periodograms/lombscargle_multiband/core.py",
+      "symbols": [
+        "LombScargleMultiband",
+        "LombScargleMultiband.__init__",
+        "LombScargleMultiband._validate_inputs",
+        "LombScargleMultiband.autofrequency"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "195:                 signal_mask = ~np.isnan(timeseries[col])"
+    },
+    {
+      "path": "astropy/wcs/wcsapi/low_level_api.py",
+      "symbols": [
+        "BaseLowLevelWCS.array_index_to_world_values",
+        "BaseLowLevelWCS.array_shape",
+        "BaseLowLevelWCS.world_to_array_index_values",
+        "BaseLowLevelWCS"
+      ],
+      "distance": 2,
+      "via": "astropy/wcs/wcsapi/__init__.py",
+      "line": "209:         contain serialized versions that should take the same form as the main"
+    },
+    {
+      "path": "astropy/utils/decorators.py",
+      "symbols": [
+        "deprecated_attribute.set",
+        "format_doc.set_docstring",
+        "lazyproperty.__set__",
+        "_NotFound"
+      ],
+      "distance": 1,
+      "via": "astropy/nddata/ccddata.py",
+      "line": "156:         - Using a new class that looks and behaves like the original doesn't"
+    },
+    {
+      "path": "astropy/utils/misc.py",
+      "symbols": [
+        "NumpyRNGContext",
+        "NumpyRNGContext.__enter__",
+        "NumpyRNGContext.__exit__",
+        "NumpyRNGContext.__init__"
+      ],
+      "distance": 2,
+      "via": "astropy/__init__.py",
+      "line": "124:     the RNG state back to whatever it was before."
+    },
+    {
+      "path": "astropy/convolution/core.py",
+      "symbols": [
+        "Kernel.__array__",
+        "Kernel.__array_wrap__",
+        "Kernel.array",
+        "Kernel"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/exceptions.py",
+      "line": "338:         Value to operate with."
+    },
+    {
+      "path": "astropy/io/votable/table.py",
+      "symbols": [
+        "__all__",
+        "from_table",
+        "is_votable",
+        "parse"
+      ],
+      "distance": 2,
+      "via": "astropy/utils/__init__.py",
+      "line": "231:         Where to output the report.  Defaults to ``sys.stdout``."
+    }
+  ],
+  "distances": {
+    "astropy/nddata/nduncertainty.py": 0,
+    "astropy/nddata/mixins/ndarithmetic.py": 0,
+    "astropy/nddata/nddata.py": 0,
+    "astropy/nddata/compat.py": 0,
+    "astropy/nddata/ccddata.py": 0,
+    "astropy/nddata/bitmask.py": 0,
+    "astropy/nddata/mixins/ndslicing.py": 0,
+    "astropy/nddata/nddata_withmixins.py": 0,
+    "astropy/utils/data_info.py": 0,
+    "astropy/table/table.py": 0,
+    "astropy/__init__.py": 1,
+    "astropy/nddata/__init__.py": 1,
+    "astropy/units/__init__.py": 1,
+    "astropy/utils/__init__.py": 1,
+    "astropy/utils/exceptions.py": 1,
+    "astropy/utils/masked/__init__.py": 1,
+    "astropy/nddata/decorators.py": 1,
+    "astropy/nddata/nddata_base.py": 1,
+    "astropy/utils/metadata.py": 1,
+    "astropy/wcs/wcsapi/__init__.py": 1,
+    "astropy/nddata/flag_collection.py": 1,
+    "astropy/nddata/mixins/ndio.py": 1,
+    "astropy/io/__init__.py": 1,
+    "astropy/io/fits/__init__.py": 1,
+    "astropy/io/registry/__init__.py": 1,
+    "astropy/utils/decorators.py": 1,
+    "astropy/wcs/__init__.py": 1,
+    "astropy/coordinates/polarization.py": 1,
+    "astropy/coordinates/representation/base.py": 1,
+    "astropy/coordinates/sky_coordinate.py": 1,
+    "astropy/io/ascii/ecsv.py": 1,
+    "astropy/io/fits/connect.py": 1,
+    "astropy/io/misc/hdf5.py": 1,
+    "astropy/io/misc/parquet.py": 1,
+    "astropy/table/__init__.py": 1,
+    "astropy/table/column.py": 1,
+    "astropy/table/groups.py": 1,
+    "astropy/table/info.py": 1,
+    "astropy/table/mixins/dask.py": 1,
+    "astropy/table/ndarray_mixin.py": 1,
+    "astropy/table/np_utils.py": 1,
+    "astropy/table/pprint.py": 1,
+    "astropy/table/serialize.py": 1,
+    "astropy/table/sorted_array.py": 1,
+    "astropy/table/table_helpers.py": 1,
+    "astropy/time/core.py": 1,
+    "astropy/units/quantity.py": 1,
+    "astropy/utils/masked/core.py": 1,
+    "astropy/table/connect.py": 1,
+    "astropy/table/index.py": 1,
+    "astropy/table/jsviewer.py": 1,
+    "astropy/table/mixins/registry.py": 1,
+    "astropy/table/operations.py": 1,
+    "astropy/table/row.py": 1,
+    "astropy/time/__init__.py": 1,
+    "astropy/utils/console.py": 1,
+    "astropy/utils/xml/writer.py": 1,
+    ".pyinstaller/run_astropy_tests.py": 2,
+    "astropy/config/__init__.py": 2,
+    "astropy/constants/__init__.py": 2,
+    "astropy/constants/config.py": 2,
+    "astropy/convolution/convolve.py": 2,
+    "astropy/coordinates/angle_formats.py": 2,
+    "astropy/coordinates/angles.py": 2,
+    "astropy/coordinates/attributes.py": 2,
+    "astropy/coordinates/baseframe.py": 2,
+    "astropy/coordinates/builtin_frames/altaz.py": 2,
+    "astropy/coordinates/builtin_frames/cirs_observed_transforms.py": 2,
+    "astropy/coordinates/builtin_frames/ecliptic.py": 2,
+    "astropy/coordinates/builtin_frames/ecliptic_transforms.py": 2,
+    "astropy/coordinates/builtin_frames/fk4.py": 2,
+    "astropy/coordinates/builtin_frames/galactic.py": 2,
+    "astropy/coordinates/builtin_frames/galactocentric.py": 2,
+    "astropy/coordinates/builtin_frames/gcrs.py": 2,
+    "astropy/coordinates/builtin_frames/hadec.py": 2,
+    "astropy/coordinates/builtin_frames/icrs_cirs_transforms.py": 2,
+    "astropy/coordinates/builtin_frames/icrs_observed_transforms.py": 2,
+    "astropy/coordinates/builtin_frames/itrs_observed_transforms.py": 2,
+    "astropy/coordinates/builtin_frames/lsr.py": 2,
+    "astropy/coordinates/builtin_frames/skyoffset.py": 2,
+    "astropy/coordinates/builtin_frames/supergalactic.py": 2,
+    "astropy/coordinates/builtin_frames/utils.py": 2,
+    "astropy/coordinates/calculation.py": 2,
+    "astropy/coordinates/distances.py": 2,
+    "astropy/coordinates/earth.py": 2,
+    "astropy/coordinates/funcs.py": 2,
+    "astropy/coordinates/matching.py": 2,
+    "astropy/coordinates/matrix_utilities.py": 2,
+    "astropy/coordinates/name_resolve.py": 2,
+    "astropy/coordinates/representation/geodetic.py": 2,
+    "astropy/coordinates/sites.py": 2,
+    "astropy/coordinates/sky_coordinate_parsers.py": 2,
+    "astropy/coordinates/solar_system.py": 2,
+    "astropy/coordinates/transformations.py": 2,
+    "astropy/cosmology/funcs/comparison.py": 2,
+    "astropy/io/ascii/mrt.py": 2,
+    "astropy/io/fits/diff.py": 2,
+    "astropy/io/fits/fitstime.py": 2,
+    "astropy/io/fits/scripts/fitscheck.py": 2,
+    "astropy/io/fits/scripts/fitsdiff.py": 2,
+    "astropy/io/fits/scripts/fitsheader.py": 2,
+    "astropy/io/fits/scripts/fitsinfo.py": 2,
+    "astropy/io/misc/yaml.py": 2,
+    "astropy/io/votable/__init__.py": 2,
+    "astropy/io/votable/exceptions.py": 2,
+    "astropy/io/votable/tree.py": 2,
+    "astropy/io/votable/validator/html.py": 2,
+    "astropy/logger.py": 2,
+    "astropy/modeling/functional_models.py": 2,
+    "astropy/modeling/physical_models.py": 2,
+    "astropy/modeling/projections.py": 2,
+    "astropy/modeling/rotations.py": 2,
+    "astropy/modeling/tabular.py": 2,
+    "astropy/modeling/utils.py": 2,
+    "astropy/nddata/utils.py": 2,
+    "astropy/samp/__init__.py": 2,
+    "astropy/samp/hub.py": 2,
+    "astropy/samp/hub_script.py": 2,
+    "astropy/samp/lockfile_helpers.py": 2,
+    "astropy/table/scripts/showtable.py": 2,
+    "astropy/timeseries/binned.py": 2,
+    "astropy/timeseries/downsample.py": 2,
+    "astropy/timeseries/periodograms/bls/core.py": 2,
+    "astropy/timeseries/periodograms/lombscargle/_statistics.py": 2,
+    "astropy/timeseries/periodograms/lombscargle/core.py": 2,
+    "astropy/timeseries/periodograms/lombscargle_multiband/core.py": 2,
+    "astropy/timeseries/sampled.py": 2,
+    "astropy/uncertainty/core.py": 2,
+    "astropy/uncertainty/distributions.py": 2,
+    "astropy/units/cds.py": 2,
+    "astropy/units/format/cds.py": 2,
+    "astropy/units/format/fits.py": 2,
+    "astropy/units/format/ogip.py": 2,
+    "astropy/units/format/vounit.py": 2,
+    "astropy/utils/data.py": 2,
+    "astropy/utils/iers/iers.py": 2,
+    "astropy/utils/misc.py": 2,
+    "astropy/utils/state.py": 2,
+    "astropy/version.py": 2,
+    "astropy/visualization/scripts/fits2bitmap.py": 2,
+    "astropy/visualization/time.py": 2,
+    "astropy/visualization/units.py": 2,
+    "astropy/visualization/wcsaxes/__init__.py": 2,
+    "astropy/visualization/wcsaxes/coordinate_helpers.py": 2,
+    "astropy/visualization/wcsaxes/coordinate_range.py": 2,
+    "astropy/visualization/wcsaxes/formatter_locator.py": 2,
+    "astropy/visualization/wcsaxes/patches.py": 2,
+    "astropy/visualization/wcsaxes/transforms.py": 2,
+    "astropy/visualization/wcsaxes/utils.py": 2,
+    "astropy/visualization/wcsaxes/wcsapi.py": 2,
+    "astropy/wcs/wcs.py": 2,
+    "astropy/wcs/wcsapi/fitswcs.py": 2,
+    "docs/wcs/examples/from_file.py": 2,
+    "docs/wcs/examples/programmatic.py": 2,
+    "astropy/nddata/blocks.py": 2,
+    "docs/nddata/examples/cutout2d_tofits.py": 2,
+    "astropy/coordinates/angle_utilities.py": 2,
+    "astropy/coordinates/erfa_astrom.py": 2,
+    "astropy/coordinates/jparser.py": 2,
+    "astropy/coordinates/representation/cartesian.py": 2,
+    "astropy/coordinates/representation/cylindrical.py": 2,
+    "astropy/coordinates/representation/spherical.py": 2,
+    "astropy/coordinates/spectral_coordinate.py": 2,
+    "astropy/coordinates/spectral_quantity.py": 2,
+    "astropy/cosmology/_io/ecsv.py": 2,
+    "astropy/cosmology/_io/html.py": 2,
+    "astropy/cosmology/_io/latex.py": 2,
+    "astropy/cosmology/_io/yaml.py": 2,
+    "astropy/cosmology/connect.py": 2,
+    "astropy/cosmology/flrw/base.py": 2,
+    "astropy/cosmology/flrw/lambdacdm.py": 2,
+    "astropy/cosmology/flrw/w0cdm.py": 2,
+    "astropy/cosmology/flrw/w0wacdm.py": 2,
+    "astropy/cosmology/flrw/w0wzcdm.py": 2,
+    "astropy/cosmology/flrw/wpwazpcdm.py": 2,
+    "astropy/cosmology/funcs/optimize.py": 2,
+    "astropy/cosmology/parameter/_converter.py": 2,
+    "astropy/cosmology/parameter/_core.py": 2,
+    "astropy/cosmology/units.py": 2,
+    "astropy/cosmology/utils.py": 2,
+    "astropy/io/ascii/cds.py": 2,
+    "astropy/io/fits/convenience.py": 2,
+    "astropy/io/votable/connect.py": 2,
+    "astropy/modeling/bounding_box.py": 2,
+    "astropy/modeling/core.py": 2,
+    "astropy/modeling/fitting.py": 2,
+    "astropy/modeling/mappings.py": 2,
+    "astropy/modeling/parameters.py": 2,
+    "astropy/modeling/powerlaws.py": 2,
+    "astropy/stats/circstats.py": 2,
+    "astropy/stats/sigma_clipping.py": 2,
+    "astropy/time/formats.py": 2,
+    "astropy/time/utils.py": 2,
+    "astropy/units/astrophys.py": 2,
+    "astropy/units/cgs.py": 2,
+    "astropy/units/core.py": 2,
+    "astropy/units/decorators.py": 2,
+    "astropy/units/deprecated.py": 2,
+    "astropy/units/equivalencies.py": 2,
+    "astropy/units/format/utils.py": 2,
+    "astropy/units/function/__init__.py": 2,
+    "astropy/units/function/core.py": 2,
+    "astropy/units/function/logarithmic.py": 2,
+    "astropy/units/function/units.py": 2,
+    "astropy/units/imperial.py": 2,
+    "astropy/units/misc.py": 2,
+    "astropy/units/photometric.py": 2,
+    "astropy/units/physical.py": 2,
+    "astropy/units/quantity_helper/function_helpers.py": 2,
+    "astropy/units/required_by_vounit.py": 2,
+    "astropy/units/si.py": 2,
+    "astropy/units/structured.py": 2,
+    "astropy/units/utils.py": 2,
+    "astropy/visualization/wcsaxes/helpers.py": 2,
+    "astropy/wcs/utils.py": 2,
+    "examples/coordinates/plot_galactocentric-frame.py": 2,
+    "examples/coordinates/plot_obs-planning.py": 2,
+    "examples/coordinates/plot_sgr-coordinate-frame.py": 2,
+    "examples/coordinates/rv-to-gsr.py": 2,
+    "astropy/config/configuration.py": 2,
+    "astropy/constants/astropyconst13.py": 2,
+    "astropy/constants/astropyconst20.py": 2,
+    "astropy/constants/astropyconst40.py": 2,
+    "astropy/constants/constant.py": 2,
+    "astropy/io/fits/column.py": 2,
+    "astropy/io/fits/fitsrec.py": 2,
+    "astropy/io/fits/hdu/base.py": 2,
+    "astropy/io/fits/hdu/compressed.py": 2,
+    "astropy/io/fits/hdu/groups.py": 2,
+    "astropy/io/fits/hdu/hdulist.py": 2,
+    "astropy/io/fits/hdu/image.py": 2,
+    "astropy/io/fits/hdu/nonstandard.py": 2,
+    "astropy/io/fits/hdu/table.py": 2,
+    "astropy/io/fits/header.py": 2,
+    "astropy/io/fits/util.py": 2,
+    "astropy/io/fits/verify.py": 2,
+    "astropy/io/votable/table.py": 2,
+    "astropy/io/votable/ucd.py": 2,
+    "astropy/io/votable/xmlutil.py": 2,
+    "astropy/modeling/polynomial.py": 2,
+    "astropy/modeling/spline.py": 2,
+    "astropy/units/format/generic.py": 2,
+    "astropy/utils/codegen.py": 2,
+    "astropy/utils/compat/numpycompat.py": 2,
+    "astropy/utils/introspection.py": 2,
+    "astropy/utils/shapes.py": 2,
+    "astropy/utils/xml/iterparser.py": 2,
+    "astropy/visualization/wcsaxes/core.py": 2,
+    "astropy/wcs/wcsapi/wrappers/sliced_wcs.py": 2,
+    "astropy/convolution/core.py": 2,
+    "astropy/coordinates/errors.py": 2,
+    "astropy/io/ascii/core.py": 2,
+    "astropy/io/ascii/ipac.py": 2,
+    "astropy/io/ascii/qdp.py": 2,
+    "astropy/io/ascii/ui.py": 2,
+    "astropy/io/fits/card.py": 2,
+    "astropy/io/fits/file.py": 2,
+    "astropy/modeling/optimizers.py": 2,
+    "astropy/samp/errors.py": 2,
+    "astropy/stats/bayesian_blocks.py": 2,
+    "astropy/stats/bls/__init__.py": 2,
+    "astropy/stats/lombscargle/__init__.py": 2,
+    "astropy/utils/compat/optional_deps.py": 2,
+    "astropy/visualization/wcsaxes/frame.py": 2,
+    "astropy/wcs/wcsapi/sliced_low_level_wcs.py": 2,
+    "astropy/utils/masked/function_helpers.py": 2,
+    "astropy/cosmology/core.py": 2,
+    "astropy/nddata/_testing.py": 2,
+    "astropy/wcs/wcsapi/high_level_api.py": 2,
+    "astropy/wcs/wcsapi/high_level_wcs_wrapper.py": 2,
+    "astropy/wcs/wcsapi/low_level_api.py": 2,
+    "astropy/wcs/wcsapi/utils.py": 2,
+    "astropy/wcs/wcsapi/wrappers/__init__.py": 2,
+    "astropy/wcs/wcsapi/wrappers/base.py": 2,
+    "astropy/io/ascii/connect.py": 2,
+    "astropy/timeseries/io/kepler.py": 2,
+    "examples/io/create-mef.py": 2,
+    "examples/io/fits-tables.py": 2,
+    "examples/io/modify-fits-header.py": 2,
+    "examples/io/plot_fits-image.py": 2,
+    "examples/io/skip_create-large-fits.py": 2,
+    "examples/io/split-jpeg-to-fits.py": 2,
+    "astropy/io/fits/hdu/__init__.py": 2,
+    "astropy/io/misc/pandas/connect.py": 2,
+    "astropy/io/registry/base.py": 2,
+    "astropy/io/registry/compat.py": 2,
+    "astropy/io/registry/core.py": 2,
+    "astropy/io/registry/interface.py": 2,
+    "astropy/coordinates/builtin_frames/baseradec.py": 2,
+    "astropy/coordinates/builtin_frames/cirs.py": 2,
+    "astropy/coordinates/builtin_frames/equatorial.py": 2,
+    "astropy/coordinates/builtin_frames/fk5.py": 2,
+    "astropy/coordinates/builtin_frames/hcrs.py": 2,
+    "astropy/coordinates/builtin_frames/icrs.py": 2,
+    "astropy/coordinates/builtin_frames/itrs.py": 2,
+    "astropy/cosmology/_io/model.py": 2,
+    "astropy/cosmology/realizations.py": 2,
+    "astropy/utils/compat/misc.py": 2,
+    "astropy/visualization/interval.py": 2,
+    "astropy/wcs/wcslint.py": 2,
+    "docs/wcs/examples/cube_wcs.py": 2,
+    "astropy/coordinates/__init__.py": 2,
+    "astropy/coordinates/representation/__init__.py": 2,
+    "astropy/io/ascii/__init__.py": 2,
+    "astropy/io/ascii/basic.py": 2,
+    "astropy/table/meta.py": 2,
+    "astropy/io/misc/connect.py": 2,
+    "astropy/cosmology/_io/row.py": 2,
+    "astropy/cosmology/_io/table.py": 2,
+    "astropy/cosmology/_io/utils.py": 2,
+    "astropy/io/ascii/fastbasic.py": 2,
+    "astropy/io/ascii/html.py": 2,
+    "astropy/table/bst.py": 2,
+    "astropy/table/soco.py": 2,
+    "astropy/timeseries/core.py": 2,
+    "astropy/utils/compat/__init__.py": 2,
+    "astropy/visualization/wcsaxes/coordinates_map.py": 2,
+    "astropy/extern/__init__.py": 2,
+    "astropy/extern/_strptime.py": 2,
+    "astropy/time/time_helper/function_helpers.py": 2,
+    "astropy/utils/iers/__init__.py": 2,
+    "astropy/units/format/__init__.py": 2,
+    "astropy/units/quantity_helper/__init__.py": 2,
+    "astropy/coordinates/earth_orientation.py": 2,
+    "astropy/io/votable/validator/main.py": 2,
+    "astropy/io/votable/converters.py": 2,
+    "astropy/utils/xml/__init__.py": 2
+  },
+  "parent": {
+    "astropy/__init__.py": "astropy/nddata/nduncertainty.py",
+    "astropy/nddata/__init__.py": "astropy/nddata/nduncertainty.py",
+    "astropy/units/__init__.py": "astropy/nddata/nduncertainty.py",
+    "astropy/utils/__init__.py": "astropy/nddata/mixins/ndarithmetic.py",
+    "astropy/utils/exceptions.py": "astropy/nddata/mixins/ndarithmetic.py",
+    "astropy/utils/masked/__init__.py": "astropy/nddata/mixins/ndarithmetic.py",
+    "astropy/nddata/decorators.py": "astropy/nddata/nddata.py",
+    "astropy/nddata/nddata_base.py": "astropy/nddata/nddata.py",
+    "astropy/utils/metadata.py": "astropy/nddata/nddata.py",
+    "astropy/wcs/wcsapi/__init__.py": "astropy/nddata/nddata.py",
+    "astropy/nddata/flag_collection.py": "astropy/nddata/compat.py",
+    "astropy/nddata/mixins/ndio.py": "astropy/nddata/compat.py",
+    "astropy/io/__init__.py": "astropy/nddata/ccddata.py",
+    "astropy/io/fits/__init__.py": "astropy/nddata/ccddata.py",
+    "astropy/io/registry/__init__.py": "astropy/nddata/ccddata.py",
+    "astropy/utils/decorators.py": "astropy/nddata/ccddata.py",
+    "astropy/wcs/__init__.py": "astropy/nddata/ccddata.py",
+    "astropy/coordinates/polarization.py": "astropy/utils/data_info.py",
+    "astropy/coordinates/representation/base.py": "astropy/utils/data_info.py",
+    "astropy/coordinates/sky_coordinate.py": "astropy/utils/data_info.py",
+    "astropy/io/ascii/ecsv.py": "astropy/utils/data_info.py",
+    "astropy/io/fits/connect.py": "astropy/utils/data_info.py",
+    "astropy/io/misc/hdf5.py": "astropy/utils/data_info.py",
+    "astropy/io/misc/parquet.py": "astropy/utils/data_info.py",
+    "astropy/table/__init__.py": "astropy/utils/data_info.py",
+    "astropy/table/column.py": "astropy/utils/data_info.py",
+    "astropy/table/groups.py": "astropy/utils/data_info.py",
+    "astropy/table/info.py": "astropy/utils/data_info.py",
+    "astropy/table/mixins/dask.py": "astropy/utils/data_info.py",
+    "astropy/table/ndarray_mixin.py": "astropy/utils/data_info.py",
+    "astropy/table/np_utils.py": "astropy/utils/data_info.py",
+    "astropy/table/pprint.py": "astropy/utils/data_info.py",
+    "astropy/table/serialize.py": "astropy/utils/data_info.py",
+    "astropy/table/sorted_array.py": "astropy/utils/data_info.py",
+    "astropy/table/table_helpers.py": "astropy/utils/data_info.py",
+    "astropy/time/core.py": "astropy/utils/data_info.py",
+    "astropy/units/quantity.py": "astropy/utils/data_info.py",
+    "astropy/utils/masked/core.py": "astropy/utils/data_info.py",
+    "astropy/table/connect.py": "astropy/table/table.py",
+    "astropy/table/index.py": "astropy/table/table.py",
+    "astropy/table/jsviewer.py": "astropy/table/table.py",
+    "astropy/table/mixins/registry.py": "astropy/table/table.py",
+    "astropy/table/operations.py": "astropy/table/table.py",
+    "astropy/table/row.py": "astropy/table/table.py",
+    "astropy/time/__init__.py": "astropy/table/table.py",
+    "astropy/utils/console.py": "astropy/table/table.py",
+    "astropy/utils/xml/writer.py": "astropy/table/table.py",
+    ".pyinstaller/run_astropy_tests.py": "astropy/__init__.py",
+    "astropy/config/__init__.py": "astropy/__init__.py",
+    "astropy/constants/__init__.py": "astropy/__init__.py",
+    "astropy/constants/config.py": "astropy/__init__.py",
+    "astropy/convolution/convolve.py": "astropy/__init__.py",
+    "astropy/coordinates/angle_formats.py": "astropy/__init__.py",
+    "astropy/coordinates/angles.py": "astropy/__init__.py",
+    "astropy/coordinates/attributes.py": "astropy/__init__.py",
+    "astropy/coordinates/baseframe.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/altaz.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/cirs_observed_transforms.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/ecliptic.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/ecliptic_transforms.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/fk4.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/galactic.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/galactocentric.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/gcrs.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/hadec.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/icrs_cirs_transforms.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/icrs_observed_transforms.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/itrs_observed_transforms.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/lsr.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/skyoffset.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/supergalactic.py": "astropy/__init__.py",
+    "astropy/coordinates/builtin_frames/utils.py": "astropy/__init__.py",
+    "astropy/coordinates/calculation.py": "astropy/__init__.py",
+    "astropy/coordinates/distances.py": "astropy/__init__.py",
+    "astropy/coordinates/earth.py": "astropy/__init__.py",
+    "astropy/coordinates/funcs.py": "astropy/__init__.py",
+    "astropy/coordinates/matching.py": "astropy/__init__.py",
+    "astropy/coordinates/matrix_utilities.py": "astropy/__init__.py",
+    "astropy/coordinates/name_resolve.py": "astropy/__init__.py",
+    "astropy/coordinates/representation/geodetic.py": "astropy/__init__.py",
+    "astropy/coordinates/sites.py": "astropy/__init__.py",
+    "astropy/coordinates/sky_coordinate_parsers.py": "astropy/__init__.py",
+    "astropy/coordinates/solar_system.py": "astropy/__init__.py",
+    "astropy/coordinates/transformations.py": "astropy/__init__.py",
+    "astropy/cosmology/funcs/comparison.py": "astropy/__init__.py",
+    "astropy/io/ascii/mrt.py": "astropy/__init__.py",
+    "astropy/io/fits/diff.py": "astropy/__init__.py",
+    "astropy/io/fits/fitstime.py": "astropy/__init__.py",
+    "astropy/io/fits/scripts/fitscheck.py": "astropy/__init__.py",
+    "astropy/io/fits/scripts/fitsdiff.py": "astropy/__init__.py",
+    "astropy/io/fits/scripts/fitsheader.py": "astropy/__init__.py",
+    "astropy/io/fits/scripts/fitsinfo.py": "astropy/__init__.py",
+    "astropy/io/misc/yaml.py": "astropy/__init__.py",
+    "astropy/io/votable/__init__.py": "astropy/__init__.py",
+    "astropy/io/votable/exceptions.py": "astropy/__init__.py",
+    "astropy/io/votable/tree.py": "astropy/__init__.py",
+    "astropy/io/votable/validator/html.py": "astropy/__init__.py",
+    "astropy/logger.py": "astropy/__init__.py",
+    "astropy/modeling/functional_models.py": "astropy/__init__.py",
+    "astropy/modeling/physical_models.py": "astropy/__init__.py",
+    "astropy/modeling/projections.py": "astropy/__init__.py",
+    "astropy/modeling/rotations.py": "astropy/__init__.py",
+    "astropy/modeling/tabular.py": "astropy/__init__.py",
+    "astropy/modeling/utils.py": "astropy/__init__.py",
+    "astropy/nddata/utils.py": "astropy/__init__.py",
+    "astropy/samp/__init__.py": "astropy/__init__.py",
+    "astropy/samp/hub.py": "astropy/__init__.py",
+    "astropy/samp/hub_script.py": "astropy/__init__.py",
+    "astropy/samp/lockfile_helpers.py": "astropy/__init__.py",
+    "astropy/table/scripts/showtable.py": "astropy/__init__.py",
+    "astropy/timeseries/binned.py": "astropy/__init__.py",
+    "astropy/timeseries/downsample.py": "astropy/__init__.py",
+    "astropy/timeseries/periodograms/bls/core.py": "astropy/__init__.py",
+    "astropy/timeseries/periodograms/lombscargle/_statistics.py": "astropy/__init__.py",
+    "astropy/timeseries/periodograms/lombscargle/core.py": "astropy/__init__.py",
+    "astropy/timeseries/periodograms/lombscargle_multiband/core.py": "astropy/__init__.py",
+    "astropy/timeseries/sampled.py": "astropy/__init__.py",
+    "astropy/uncertainty/core.py": "astropy/__init__.py",
+    "astropy/uncertainty/distributions.py": "astropy/__init__.py",
+    "astropy/units/cds.py": "astropy/__init__.py",
+    "astropy/units/format/cds.py": "astropy/__init__.py",
+    "astropy/units/format/fits.py": "astropy/__init__.py",
+    "astropy/units/format/ogip.py": "astropy/__init__.py",
+    "astropy/units/format/vounit.py": "astropy/__init__.py",
+    "astropy/utils/data.py": "astropy/__init__.py",
+    "astropy/utils/iers/iers.py": "astropy/__init__.py",
+    "astropy/utils/misc.py": "astropy/__init__.py",
+    "astropy/utils/state.py": "astropy/__init__.py",
+    "astropy/version.py": "astropy/__init__.py",
+    "astropy/visualization/scripts/fits2bitmap.py": "astropy/__init__.py",
+    "astropy/visualization/time.py": "astropy/__init__.py",
+    "astropy/visualization/units.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/__init__.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/coordinate_helpers.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/coordinate_range.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/formatter_locator.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/patches.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/transforms.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/utils.py": "astropy/__init__.py",
+    "astropy/visualization/wcsaxes/wcsapi.py": "astropy/__init__.py",
+    "astropy/wcs/wcs.py": "astropy/__init__.py",
+    "astropy/wcs/wcsapi/fitswcs.py": "astropy/__init__.py",
+    "docs/wcs/examples/from_file.py": "astropy/__init__.py",
+    "docs/wcs/examples/programmatic.py": "astropy/__init__.py",
+    "astropy/nddata/blocks.py": "astropy/nddata/__init__.py",
+    "docs/nddata/examples/cutout2d_tofits.py": "astropy/nddata/__init__.py",
+    "astropy/coordinates/angle_utilities.py": "astropy/units/__init__.py",
+    "astropy/coordinates/erfa_astrom.py": "astropy/units/__init__.py",
+    "astropy/coordinates/jparser.py": "astropy/units/__init__.py",
+    "astropy/coordinates/representation/cartesian.py": "astropy/units/__init__.py",
+    "astropy/coordinates/representation/cylindrical.py": "astropy/units/__init__.py",
+    "astropy/coordinates/representation/spherical.py": "astropy/units/__init__.py",
+    "astropy/coordinates/spectral_coordinate.py": "astropy/units/__init__.py",
+    "astropy/coordinates/spectral_quantity.py": "astropy/units/__init__.py",
+    "astropy/cosmology/_io/ecsv.py": "astropy/units/__init__.py",
+    "astropy/cosmology/_io/html.py": "astropy/units/__init__.py",
+    "astropy/cosmology/_io/latex.py": "astropy/units/__init__.py",
+    "astropy/cosmology/_io/yaml.py": "astropy/units/__init__.py",
+    "astropy/cosmology/connect.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/base.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/lambdacdm.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/w0cdm.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/w0wacdm.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/w0wzcdm.py": "astropy/units/__init__.py",
+    "astropy/cosmology/flrw/wpwazpcdm.py": "astropy/units/__init__.py",
+    "astropy/cosmology/funcs/optimize.py": "astropy/units/__init__.py",
+    "astropy/cosmology/parameter/_converter.py": "astropy/units/__init__.py",
+    "astropy/cosmology/parameter/_core.py": "astropy/units/__init__.py",
+    "astropy/cosmology/units.py": "astropy/units/__init__.py",
+    "astropy/cosmology/utils.py": "astropy/units/__init__.py",
+    "astropy/io/ascii/cds.py": "astropy/units/__init__.py",
+    "astropy/io/fits/convenience.py": "astropy/units/__init__.py",
+    "astropy/io/votable/connect.py": "astropy/units/__init__.py",
+    "astropy/modeling/bounding_box.py": "astropy/units/__init__.py",
+    "astropy/modeling/core.py": "astropy/units/__init__.py",
+    "astropy/modeling/fitting.py": "astropy/units/__init__.py",
+    "astropy/modeling/mappings.py": "astropy/units/__init__.py",
+    "astropy/modeling/parameters.py": "astropy/units/__init__.py",
+    "astropy/modeling/powerlaws.py": "astropy/units/__init__.py",
+    "astropy/stats/circstats.py": "astropy/units/__init__.py",
+    "astropy/stats/sigma_clipping.py": "astropy/units/__init__.py",
+    "astropy/time/formats.py": "astropy/units/__init__.py",
+    "astropy/time/utils.py": "astropy/units/__init__.py",
+    "astropy/units/astrophys.py": "astropy/units/__init__.py",
+    "astropy/units/cgs.py": "astropy/units/__init__.py",
+    "astropy/units/core.py": "astropy/units/__init__.py",
+    "astropy/units/decorators.py": "astropy/units/__init__.py",
+    "astropy/units/deprecated.py": "astropy/units/__init__.py",
+    "astropy/units/equivalencies.py": "astropy/units/__init__.py",
+    "astropy/units/format/utils.py": "astropy/units/__init__.py",
+    "astropy/units/function/__init__.py": "astropy/units/__init__.py",
+    "astropy/units/function/core.py": "astropy/units/__init__.py",
+    "astropy/units/function/logarithmic.py": "astropy/units/__init__.py",
+    "astropy/units/function/units.py": "astropy/units/__init__.py",
+    "astropy/units/imperial.py": "astropy/units/__init__.py",
+    "astropy/units/misc.py": "astropy/units/__init__.py",
+    "astropy/units/photometric.py": "astropy/units/__init__.py",
+    "astropy/units/physical.py": "astropy/units/__init__.py",
+    "astropy/units/quantity_helper/function_helpers.py": "astropy/units/__init__.py",
+    "astropy/units/required_by_vounit.py": "astropy/units/__init__.py",
+    "astropy/units/si.py": "astropy/units/__init__.py",
+    "astropy/units/structured.py": "astropy/units/__init__.py",
+    "astropy/units/utils.py": "astropy/units/__init__.py",
+    "astropy/visualization/wcsaxes/helpers.py": "astropy/units/__init__.py",
+    "astropy/wcs/utils.py": "astropy/units/__init__.py",
+    "examples/coordinates/plot_galactocentric-frame.py": "astropy/units/__init__.py",
+    "examples/coordinates/plot_obs-planning.py": "astropy/units/__init__.py",
+    "examples/coordinates/plot_sgr-coordinate-frame.py": "astropy/units/__init__.py",
+    "examples/coordinates/rv-to-gsr.py": "astropy/units/__init__.py",
+    "astropy/config/configuration.py": "astropy/utils/__init__.py",
+    "astropy/constants/astropyconst13.py": "astropy/utils/__init__.py",
+    "astropy/constants/astropyconst20.py": "astropy/utils/__init__.py",
+    "astropy/constants/astropyconst40.py": "astropy/utils/__init__.py",
+    "astropy/constants/constant.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/column.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/fitsrec.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/base.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/compressed.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/groups.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/hdulist.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/image.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/nonstandard.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/hdu/table.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/header.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/util.py": "astropy/utils/__init__.py",
+    "astropy/io/fits/verify.py": "astropy/utils/__init__.py",
+    "astropy/io/votable/table.py": "astropy/utils/__init__.py",
+    "astropy/io/votable/ucd.py": "astropy/utils/__init__.py",
+    "astropy/io/votable/xmlutil.py": "astropy/utils/__init__.py",
+    "astropy/modeling/polynomial.py": "astropy/utils/__init__.py",
+    "astropy/modeling/spline.py": "astropy/utils/__init__.py",
+    "astropy/units/format/generic.py": "astropy/utils/__init__.py",
+    "astropy/utils/codegen.py": "astropy/utils/__init__.py",
+    "astropy/utils/compat/numpycompat.py": "astropy/utils/__init__.py",
+    "astropy/utils/introspection.py": "astropy/utils/__init__.py",
+    "astropy/utils/shapes.py": "astropy/utils/__init__.py",
+    "astropy/utils/xml/iterparser.py": "astropy/utils/__init__.py",
+    "astropy/visualization/wcsaxes/core.py": "astropy/utils/__init__.py",
+    "astropy/wcs/wcsapi/wrappers/sliced_wcs.py": "astropy/utils/__init__.py",
+    "astropy/convolution/core.py": "astropy/utils/exceptions.py",
+    "astropy/coordinates/errors.py": "astropy/utils/exceptions.py",
+    "astropy/io/ascii/core.py": "astropy/utils/exceptions.py",
+    "astropy/io/ascii/ipac.py": "astropy/utils/exceptions.py",
+    "astropy/io/ascii/qdp.py": "astropy/utils/exceptions.py",
+    "astropy/io/ascii/ui.py": "astropy/utils/exceptions.py",
+    "astropy/io/fits/card.py": "astropy/utils/exceptions.py",
+    "astropy/io/fits/file.py": "astropy/utils/exceptions.py",
+    "astropy/modeling/optimizers.py": "astropy/utils/exceptions.py",
+    "astropy/samp/errors.py": "astropy/utils/exceptions.py",
+    "astropy/stats/bayesian_blocks.py": "astropy/utils/exceptions.py",
+    "astropy/stats/bls/__init__.py": "astropy/utils/exceptions.py",
+    "astropy/stats/lombscargle/__init__.py": "astropy/utils/exceptions.py",
+    "astropy/utils/compat/optional_deps.py": "astropy/utils/exceptions.py",
+    "astropy/visualization/wcsaxes/frame.py": "astropy/utils/exceptions.py",
+    "astropy/wcs/wcsapi/sliced_low_level_wcs.py": "astropy/utils/exceptions.py",
+    "astropy/utils/masked/function_helpers.py": "astropy/utils/masked/__init__.py",
+    "astropy/cosmology/core.py": "astropy/utils/metadata.py",
+    "astropy/nddata/_testing.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/high_level_api.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/high_level_wcs_wrapper.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/low_level_api.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/utils.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/wrappers/__init__.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/wcs/wcsapi/wrappers/base.py": "astropy/wcs/wcsapi/__init__.py",
+    "astropy/io/ascii/connect.py": "astropy/io/__init__.py",
+    "astropy/timeseries/io/kepler.py": "astropy/io/__init__.py",
+    "examples/io/create-mef.py": "astropy/io/__init__.py",
+    "examples/io/fits-tables.py": "astropy/io/__init__.py",
+    "examples/io/modify-fits-header.py": "astropy/io/__init__.py",
+    "examples/io/plot_fits-image.py": "astropy/io/__init__.py",
+    "examples/io/skip_create-large-fits.py": "astropy/io/__init__.py",
+    "examples/io/split-jpeg-to-fits.py": "astropy/io/__init__.py",
+    "astropy/io/fits/hdu/__init__.py": "astropy/io/fits/__init__.py",
+    "astropy/io/misc/pandas/connect.py": "astropy/io/registry/__init__.py",
+    "astropy/io/registry/base.py": "astropy/io/registry/__init__.py",
+    "astropy/io/registry/compat.py": "astropy/io/registry/__init__.py",
+    "astropy/io/registry/core.py": "astropy/io/registry/__init__.py",
+    "astropy/io/registry/interface.py": "astropy/io/registry/__init__.py",
+    "astropy/coordinates/builtin_frames/baseradec.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/cirs.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/equatorial.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/fk5.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/hcrs.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/icrs.py": "astropy/utils/decorators.py",
+    "astropy/coordinates/builtin_frames/itrs.py": "astropy/utils/decorators.py",
+    "astropy/cosmology/_io/model.py": "astropy/utils/decorators.py",
+    "astropy/cosmology/realizations.py": "astropy/utils/decorators.py",
+    "astropy/utils/compat/misc.py": "astropy/utils/decorators.py",
+    "astropy/visualization/interval.py": "astropy/utils/decorators.py",
+    "astropy/wcs/wcslint.py": "astropy/wcs/__init__.py",
+    "docs/wcs/examples/cube_wcs.py": "astropy/wcs/__init__.py",
+    "astropy/coordinates/__init__.py": "astropy/coordinates/polarization.py",
+    "astropy/coordinates/representation/__init__.py": "astropy/coordinates/representation/base.py",
+    "astropy/io/ascii/__init__.py": "astropy/io/ascii/ecsv.py",
+    "astropy/io/ascii/basic.py": "astropy/io/ascii/ecsv.py",
+    "astropy/table/meta.py": "astropy/io/ascii/ecsv.py",
+    "astropy/io/misc/connect.py": "astropy/io/misc/hdf5.py",
+    "astropy/cosmology/_io/row.py": "astropy/table/__init__.py",
+    "astropy/cosmology/_io/table.py": "astropy/table/__init__.py",
+    "astropy/cosmology/_io/utils.py": "astropy/table/__init__.py",
+    "astropy/io/ascii/fastbasic.py": "astropy/table/__init__.py",
+    "astropy/io/ascii/html.py": "astropy/table/__init__.py",
+    "astropy/table/bst.py": "astropy/table/__init__.py",
+    "astropy/table/soco.py": "astropy/table/__init__.py",
+    "astropy/timeseries/core.py": "astropy/table/__init__.py",
+    "astropy/utils/compat/__init__.py": "astropy/table/__init__.py",
+    "astropy/visualization/wcsaxes/coordinates_map.py": "astropy/table/__init__.py",
+    "astropy/extern/__init__.py": "astropy/time/core.py",
+    "astropy/extern/_strptime.py": "astropy/time/core.py",
+    "astropy/time/time_helper/function_helpers.py": "astropy/time/core.py",
+    "astropy/utils/iers/__init__.py": "astropy/time/core.py",
+    "astropy/units/format/__init__.py": "astropy/units/quantity.py",
+    "astropy/units/quantity_helper/__init__.py": "astropy/units/quantity.py",
+    "astropy/coordinates/earth_orientation.py": "astropy/time/__init__.py",
+    "astropy/io/votable/validator/main.py": "astropy/utils/console.py",
+    "astropy/io/votable/converters.py": "astropy/utils/xml/writer.py",
+    "astropy/utils/xml/__init__.py": "astropy/utils/xml/writer.py"
+  }
+}
