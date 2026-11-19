@@ -1,0 +1,1597 @@
+{
+  "online": {
+    "issue": "Incorrect caching of skipif/xfail string condition evaluation\nVersion: pytest 5.4.3, current master\r\n\r\npytest caches the evaluation of the string in e.g. `@pytest.mark.skipif(\"sys.platform == 'win32'\")`. The caching key is only the string itself (see `cached_eval` in `_pytest/mark/evaluate.py`). However, the evaluation also depends on the item's globals, so the caching can lead to incorrect results. Example:\r\n\r\n```py\r\n# test_module_1.py\r\nimport pytest\r\n\r\nskip = True\r\n\r\n@pytest.mark.skipif(\"skip\")\r\ndef test_should_skip():\r\n    assert False\r\n```\r\n\r\n```py\r\n# test_module_2.py\r\nimport pytest\r\n\r\nskip = False\r\n\r\n@pytest.mark.skipif(\"skip\")\r\ndef test_should_not_skip():\r\n    assert False\r\n```\r\n\r\nRunning `pytest test_module_1.py test_module_2.py`.\r\n\r\nExpected: `test_should_skip` is skipped, `test_should_not_skip` is not skipped.\r\n\r\nActual: both are skipped.\r\n\r\n---\r\n\r\nI think the most appropriate fix is to simply remove the caching, which I don't think is necessary really, and inline `cached_eval` into `MarkEvaluator._istrue`.\n",
+    "seeds": [
+      "src/_pytest/mark/evaluate.py",
+      "src/_pytest/python.py",
+      "src/_pytest/skipping.py",
+      "src/_pytest/mark/structures.py",
+      "src/_pytest/fixtures.py",
+      "src/_pytest/config/__init__.py",
+      "src/_pytest/nodes.py",
+      "src/_pytest/assertion/rewrite.py",
+      "src/_pytest/main.py",
+      "src/_pytest/runner.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "src/_pytest/mark/evaluate.py",
+        "symbols": [
+          "MarkEvaluator._istrue",
+          "MarkEvaluator.istrue",
+          "MarkEvaluator",
+          "MarkEvaluator.__bool__"
+        ],
+        "source": "31:         return x\n32: \n33: \n34: class MarkEvaluator:\n35:     def __init__(self, item: Item, name: str) -> None:\n36:         self.item = item\n37:         self._marks = None  # type: Optional[List[Mark]]\n98:                     self.expr = expr\n99:                     if isinstance(expr, str):\n100:                         d = self._getglobals()\n101:                         result = cached_eval(self.item.config, expr, d)\n102:                     else:\n103:                         if \"reason\" not in mark.kwargs:\n104:                             # XXX better be checked at collection time"
+      },
+      {
+        "path": "src/_pytest/python.py",
+        "symbols": [
+          "PyCollector.collect.sort_key",
+          "_show_fixtures_per_test.write_item",
+          "Module",
+          "Module._getobj"
+        ],
+        "source": "586:                 \"Using pytest.skip outside of a test is not allowed. \"\n587:                 \"To decorate a test function, use the @pytest.mark.skip \"\n588:                 \"or @pytest.mark.skipif decorators instead, and to skip a \"\n589:                 \"module use `pytestmark = pytest.mark.{skip,skipif}.\"\n590:             )\n591:         self.config.pluginmanager.consider_module(mod)\n592:         return mod\n1171: \n1172: \n1173: def _find_parametrized_scope(argnames, arg2fixturedefs, indirect):\n1174:     \"\"\"Find the most appropriate scope for a parametrized call based on its arguments.\n1175: \n1176:     When there's at least one direct argument, always use \"function\" scope.\n1177: "
+      },
+      {
+        "path": "src/_pytest/skipping.py",
+        "symbols": [
+          "skipped_by_mark_key",
+          "check_strict_xfail",
+          "check_xfail_no_run",
+          "evalxfail_key"
+        ],
+        "source": "64:         \"markers\",\n65:         \"skipif(condition): skip the given test function if eval(condition) \"\n66:         \"results in a True value.  Evaluation happens within the \"\n67:         \"module global context. Example: skipif('sys.platform == \\\"win32\\\"') \"\n68:         \"skips the test if we are on the win32 platform. see \"\n69:         \"https://docs.pytest.org/en/latest/skipping.html\",\n70:     )\n84: def pytest_runtest_setup(item: Item) -> None:\n85:     # Check if skip or skipif are specified as pytest marks\n86:     item._store[skipped_by_mark_key] = False\n87:     eval_skipif = MarkEvaluator(item, \"skipif\")\n88:     if eval_skipif.istrue():\n89:         item._store[skipped_by_mark_key] = True\n90:         skip(eval_skipif.getexplanation())"
+      },
+      {
+        "path": "src/_pytest/mark/structures.py",
+        "symbols": [
+          "MARK_GEN",
+          "Mark",
+          "Mark._has_param_ids",
+          "Mark.combined_with"
+        ],
+        "source": "49:     requested_mark = config.getini(EMPTY_PARAMETERSET_OPTION)\n50:     if requested_mark in (\"\", None, \"skip\"):\n51:         mark = MARK_GEN.skip\n52:     elif requested_mark == \"xfail\":\n53:         mark = MARK_GEN.xfail(run=False)\n54:     elif requested_mark == \"fail_at_collect\":\n55:         f_name = func.__name__\n407:             # not in the set.  We therefore start by updating the set!\n408:             if name not in self._markers:\n409:                 for line in self._config.getini(\"markers\"):\n410:                     # example lines: \"skipif(condition): skip the given test if...\"\n411:                     # or \"hypothesis: tests which use Hypothesis\", so to get the\n412:                     # marker name we split on both `:` and `(`.\n413:                     marker = line.split(\":\")[0].split(\"(\")[0].strip()"
+      },
+      {
+        "path": "src/_pytest/fixtures.py",
+        "symbols": [
+          "FixtureDef.cache_key",
+          "FixtureManager.pytest_collection_modifyitems",
+          "FixtureManager.pytest_generate_tests",
+          "FixtureManager.pytest_plugin_registered"
+        ],
+        "source": "463: \n464:     @property\n465:     def node(self):\n466:         \"\"\" underlying collection node (depends on current request scope)\"\"\"\n467:         return self._getscopeitem(self.scope)\n468: \n469:     def _getnextfixturedef(self, argname: str) -> \"FixtureDef\":\n1018:             hook = self._fixturemanager.session.gethookproxy(request.node.fspath)\n1019:             hook.pytest_fixture_post_finalizer(fixturedef=self, request=request)\n1020:             # even if finalization fails, we invalidate\n1021:             # the cached fixture value and remove\n1022:             # all finalizers because they may be bound methods which will\n1023:             # keep instances alive\n1024:             self.cached_result = None"
+      },
+      {
+        "path": "src/_pytest/config/__init__.py",
+        "symbols": [
+          "PytestPluginManager.consider_module",
+          "Config._mark_plugins_for_rewrite",
+          "Config.pytest_cmdline_parse",
+          "Config.pytest_load_initial_conftests"
+        ],
+        "source": "441:             As conftest files may add their own command line options\n442:             which have arguments ('--my-opt somepath') we might get some\n443:             false positives.  All builtin and 3rd party plugins will have\n444:             been loaded, however, so common options will not confuse our logic\n445:             here.\n446:         \"\"\"\n447:         current = py.path.local()\n1160:         the first line in its value. \"\"\"\n1161:         x = self.getini(name)\n1162:         assert isinstance(x, list)\n1163:         x.append(line)  # modifies the cached list inline\n1164: \n1165:     def getini(self, name: str):\n1166:         \"\"\" return configuration value from an :ref:`ini file <configfiles>`. If the"
+      },
+      {
+        "path": "src/_pytest/nodes.py",
+        "symbols": [
+          "Item",
+          "Item.__init__",
+          "Item.add_report_section",
+          "Item.location"
+        ],
+        "source": "71:     parts = nodeid.split(SEP)\n72:     # Replace single last element 'test_foo.py::Bar' with multiple elements 'test_foo.py', 'Bar'\n73:     parts[-1:] = parts[-1].split(\"::\")\n74:     # Convert parts into a tuple to avoid possible errors with caching of a mutable type\n75:     return tuple(parts)\n76: \n77: \n275:         elif isinstance(marker, str):\n276:             marker_ = getattr(MARK_GEN, marker)\n277:         else:\n278:             raise ValueError(\"is not a string or pytest.mark.* Marker\")\n279:         self.keywords[marker_.name] = marker\n280:         if append:\n281:             self.own_markers.append(marker_.mark)"
+      },
+      {
+        "path": "src/_pytest/assertion/rewrite.py",
+        "symbols": [
+          "AssertionRewritingHook.create_module",
+          "AssertionRewritingHook.exec_module",
+          "AssertionRewritingHook.mark_rewrite",
+          "PYTEST_TAG"
+        ],
+        "source": "297:     fp.write(marshal.dumps(co))\n298: \n299: \n300: if sys.platform == \"win32\":\n301:     from atomicwrites import atomic_write\n302: \n303:     def _write_pyc(\n427: def _format_assertmsg(obj: object) -> str:\n428:     \"\"\"Format the custom assertion message given.\n429: \n430:     For strings this simply replaces newlines with '\\n~' so that\n431:     util.format_explanation() will preserve them instead of escaping\n432:     newlines.  For other objects saferepr() is used first.\n433: "
+      },
+      {
+        "path": "src/_pytest/main.py",
+        "symbols": [
+          "Session.pytest_collectstart",
+          "Session.pytest_runtest_logreport",
+          "pytest_addoption",
+          "pytest_cmdline_main"
+        ],
+        "source": "329: def _in_venv(path: py.path.local) -> bool:\n330:     \"\"\"Attempts to detect if ``path`` is the root of a Virtual Environment by\n331:     checking for the existence of the appropriate activate script\"\"\"\n332:     bindir = path.join(\"Scripts\" if sys.platform.startswith(\"win\") else \"bin\")\n333:     if not bindir.isdir():\n334:         return False\n335:     activates = (\n656:             m = self.matchnodes(col, names)\n657:             # If __init__.py was the only file requested, then the matched node will be\n658:             # the corresponding Package, and the first yielded item will be the __init__\n659:             # Module itself, so just use that. If this special case isn't taken, then all\n660:             # the files in the package will be yielded.\n661:             if argpath.basename == \"__init__.py\":\n662:                 assert isinstance(m[0], nodes.Collector)"
+      },
+      {
+        "path": "src/_pytest/runner.py",
+        "symbols": [
+          "_update_current_test_var",
+          "show_test_item",
+          "pytest_addoption",
+          "pytest_make_collect_report"
+        ],
+        "source": "170:     item: Item, when: Optional[\"Literal['setup', 'call', 'teardown']\"]\n171: ) -> None:\n172:     \"\"\"\n173:     Update :envvar:`PYTEST_CURRENT_TEST` to reflect the current item and stage.\n174: \n175:     If ``when`` is None, delete ``PYTEST_CURRENT_TEST`` from the environment.\n176:     \"\"\"\n319:     if not call.excinfo:\n320:         outcome = \"passed\"  # type: Literal[\"passed\", \"skipped\", \"failed\"]\n321:     else:\n322:         skip_exceptions = [Skipped]\n323:         unittest = sys.modules.get(\"unittest\")\n324:         if unittest is not None:\n325:             # Type ignored because unittest is loaded dynamically."
+      }
+    ],
+    "cards": [
+      {
+        "path": "src/_pytest/pytester.py",
+        "symbols": [
+          "Testdir.__take_sys_modules_snapshot.preserve_module",
+          "LsofFdLeakChecker.matching_platform",
+          "LsofFdLeakChecker.pytest_runtest_protocol",
+          "PytestArg"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "900:         the test process itself like :py:meth:`inline_run`, but returns a"
+      },
+      {
+        "path": "src/_pytest/outcomes.py",
+        "symbols": [
+          "Skipped",
+          "Skipped.__init__",
+          "TEST_OUTCOME",
+          "skip"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/mark/evaluate.py",
+        "line": "135:         It is better to use the :ref:`pytest.mark.skipif ref` marker when possible to declare a test to be"
+      },
+      {
+        "path": "src/_pytest/python_api.py",
+        "symbols": [
+          "ApproxBase",
+          "ApproxBase.__eq__",
+          "ApproxBase.__init__",
+          "ApproxBase.__ne__"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/_code/__init__.py",
+        "line": "400:     This treatment would lead to surprising results if the expected value was"
+      },
+      {
+        "path": "src/_pytest/unittest.py",
+        "symbols": [
+          "TestCaseFunction.addExpectedFailure",
+          "TestCaseFunction.addSkip",
+          "TestCaseFunction",
+          "TestCaseFunction._addexcinfo"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "31: from _pytest.skipping import skipped_by_mark_key"
+      },
+      {
+        "path": "src/_pytest/mark/__init__.py",
+        "symbols": [
+          "MarkMatcher.from_item",
+          "old_mark_config_key",
+          "KeywordMatcher.from_item",
+          "MarkMatcher"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "248:         if expression.evaluate(MarkMatcher.from_item(item)):"
+      },
+      {
+        "path": "src/_pytest/_code/code.py",
+        "symbols": [
+          "ExceptionInfo.from_current",
+          "Frame.eval",
+          "_PYTEST_DIR",
+          "_PY_DIR"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "148:         return eval(code, self.f_globals, f_locals)"
+      },
+      {
+        "path": "src/_pytest/capture.py",
+        "symbols": [
+          "CaptureManager.item_capture",
+          "CaptureManager.pytest_internalerror",
+          "CaptureManager.pytest_keyboard_interrupt",
+          "CaptureManager.pytest_make_collect_report"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "60:     if sys.platform.startswith(\"win32\"):"
+      },
+      {
+        "path": "src/_pytest/doctest.py",
+        "symbols": [
+          "DoctestModule.collect.MockAwareDocTestFinder",
+          "DoctestModule.collect.MockAwareDocTestFinder._find",
+          "DoctestModule.collect.MockAwareDocTestFinder._find_lineno",
+          "DoctestItem"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "510:                 Doctest code does not take into account `@property`, this is a hackish way to fix it."
+      },
+      {
+        "path": "src/_pytest/cacheprovider.py",
+        "symbols": [
+          "LFPlugin.pytest_collection_modifyitems",
+          "LFPlugin.pytest_collectreport",
+          "LFPlugin.pytest_report_collectionfinish",
+          "LFPlugin.pytest_runtest_logreport"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "372:                 if item.nodeid not in self.cached_nodeids:"
+      },
+      {
+        "path": "src/_pytest/terminal.py",
+        "symbols": [
+          "TerminalReporter.short_test_summary.show_skipped",
+          "TerminalReporter._is_last_item",
+          "TerminalReporter._width_of_current_line",
+          "TerminalReporter.pytest_collection"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "507:         # 1st test of a module starts running"
+      },
+      {
+        "path": "src/_pytest/hookspec.py",
+        "symbols": [
+          "pytest_addhooks",
+          "pytest_addoption",
+          "pytest_assertion_pass",
+          "pytest_assertrepr_compare"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "646:     example \"passed\", \"skipped\", \"error\" or the empty string."
+      },
+      {
+        "path": "src/_pytest/junitxml.py",
+        "symbols": [
+          "LogXML.pytest_collectreport",
+          "LogXML.pytest_internalerror",
+          "LogXML.pytest_runtest_logreport",
+          "LogXML.pytest_sessionfinish"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "216:             self._add_simple(Junit.skipped, \"xfail-marked test passes unexpectedly\")"
+      },
+      {
+        "path": "src/_pytest/monkeypatch.py",
+        "symbols": [
+          "K",
+          "MonkeyPatch",
+          "MonkeyPatch.__init__",
+          "MonkeyPatch.chdir"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "343:         single test function invocation. If `monkeypatch` is used both by"
+      },
+      {
+        "path": "src/_pytest/pathlib.py",
+        "symbols": [
+          "symlink_or_skip",
+          "ImportMode",
+          "ImportPathMismatchError",
+          "LOCK_TIMEOUT"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "124:     if sys.platform.startswith(\"win32\"):"
+      },
+      {
+        "path": "src/_pytest/mark/expression.py",
+        "symbols": [
+          "Expression.evaluate",
+          "Expression",
+          "Expression.__init__",
+          "Expression.compile"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/compat.py",
+        "line": "2: Evaluate match expressions, as used by `-k` and `-m`."
+      },
+      {
+        "path": "src/_pytest/assertion/__init__.py",
+        "symbols": [
+          "DummyRewriteHook.mark_rewrite",
+          "pytest_addoption",
+          "pytest_assertrepr_compare",
+          "pytest_collection"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "109:     # so for example not in the master process of pytest-xdist"
+      },
+      {
+        "path": "src/_pytest/reports.py",
+        "symbols": [
+          "TestReport.from_item_and_call",
+          "TestReport",
+          "TestReport.__init__",
+          "TestReport.__repr__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "253:         #: actual location of a test item - it might be different from the"
+      },
+      {
+        "path": "src/_pytest/_io/terminalwriter.py",
+        "symbols": [
+          "TerminalWriter.width_of_current_line",
+          "TerminalWriter",
+          "TerminalWriter.__init__",
+          "TerminalWriter._highlight"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/_io/__init__.py",
+        "line": "65:         if hasattr(file, \"isatty\") and file.isatty() and sys.platform == \"win32\":"
+      },
+      {
+        "path": "src/_pytest/compat.py",
+        "symbols": [
+          "MODULE_NOT_FOUND_ERROR",
+          "STRING_TYPES",
+          "_PytestWrapper",
+          "NOTSET"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "54:     \"ModuleNotFoundError\" if sys.version_info[:2] >= (3, 6) else \"ImportError\""
+      },
+      {
+        "path": "src/_pytest/helpconfig.py",
+        "symbols": [
+          "pytest_addoption",
+          "pytest_cmdline_main",
+          "pytest_cmdline_parse",
+          "pytest_report_header"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "92:         help='override ini option with \"option=value\" style, e.g. `-o xfail_strict=True -o cache_dir=cache`.',"
+      },
+      {
+        "path": "src/_pytest/stepwise.py",
+        "symbols": [
+          "StepwisePlugin.pytest_collection_modifyitems",
+          "StepwisePlugin.pytest_report_collectionfinish",
+          "StepwisePlugin.pytest_runtest_logreport",
+          "StepwisePlugin.pytest_sessionfinish"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "90:                 # Remove test from the failed ones (if it exists) and unset the skip option"
+      },
+      {
+        "path": "src/_pytest/logging.py",
+        "symbols": [
+          "LoggingPlugin.pytest_collection",
+          "LoggingPlugin.pytest_runtest_call",
+          "LoggingPlugin.pytest_runtest_logfinish",
+          "LoggingPlugin.pytest_runtest_logreport"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "212:             \"Not set by default, so it depends on the root/parent log handler's\""
+      },
+      {
+        "path": "src/_pytest/warnings.py",
+        "symbols": [
+          "catch_warnings_for_item",
+          "pytest_addoption",
+          "pytest_collection",
+          "pytest_configure"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "64:         help=\"set which warnings to report, see -W option of python itself.\","
+      },
+      {
+        "path": "src/_pytest/faulthandler.py",
+        "symbols": [
+          "FaultHandlerHooks.pytest_configure",
+          "FaultHandlerHooks.pytest_enter_pdb",
+          "FaultHandlerHooks.pytest_exception_interact",
+          "FaultHandlerHooks.pytest_runtest_protocol"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "77:             # pytest-xdist monkeypatches sys.stderr with an object that is not an actual file."
+      },
+      {
+        "path": "src/_pytest/config/argparsing.py",
+        "symbols": [
+          "Argument",
+          "Argument.__init__",
+          "Argument.__repr__",
+          "Argument._set_opt_strings"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "201:     \"\"\"class that mimics the necessary behaviour of optparse.Option"
+      },
+      {
+        "path": "src/_pytest/debugging.py",
+        "symbols": [
+          "PdbInvoke.pytest_exception_interact",
+          "PdbInvoke.pytest_internalerror",
+          "PdbTrace.pytest_pyfunc_call",
+          "maybe_wrap_pytest_function_for_tracing"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "58:         help=\"Immediately break when running each test.\","
+      },
+      {
+        "path": "src/_pytest/setupplan.py",
+        "symbols": [
+          "pytest_addoption",
+          "pytest_cmdline_main",
+          "pytest_fixture_setup"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "30:         fixturedef.cached_result = (None, my_cache_key, None)"
+      },
+      {
+        "path": "doc/en/example/assertion/failure_demo.py",
+        "symbols": [
+          "TestCustomAssertMsg",
+          "TestCustomAssertMsg.test_custom_repr",
+          "TestCustomAssertMsg.test_custom_repr.JSON",
+          "TestCustomAssertMsg.test_custom_repr.JSON.__repr__"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/_code/__init__.py",
+        "line": "202:     sys.modules[name] = module"
+      },
+      {
+        "path": "src/_pytest/resultlog.py",
+        "symbols": [
+          "ResultLog.pytest_collectreport",
+          "ResultLog.pytest_internalerror",
+          "ResultLog.pytest_runtest_logreport",
+          "pytest_addoption"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "85:         elif report.skipped:"
+      },
+      {
+        "path": "src/_pytest/pastebin.py",
+        "symbols": [
+          "pastebinfile_key",
+          "pytest_addoption",
+          "pytest_configure",
+          "pytest_terminal_summary"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "37:         # when using pytest-xdist, for example"
+      },
+      {
+        "path": "src/_pytest/setuponly.py",
+        "symbols": [
+          "pytest_addoption",
+          "pytest_cmdline_main",
+          "pytest_fixture_post_finalizer",
+          "pytest_fixture_setup"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "46:             fixturedef.cached_param = param  # type: ignore[attr-defined] # noqa: F821"
+      },
+      {
+        "path": "scripts/release-on-comment.py",
+        "symbols": [
+          "find_next_version",
+          "InvalidFeatureRelease",
+          "PR_BODY",
+          "SLUG"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "19: * a feature or bug fix release from master (based if there are features in the current changelog"
+      },
+      {
+        "path": "doc/en/conf.py",
+        "symbols": [
+          "add_module_names",
+          "master_doc",
+          "autodoc_member_order",
+          "configure_logging"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/compat.py",
+        "line": "66: # The master toctree document."
+      },
+      {
+        "path": "doc/en/example/xfail_demo.py",
+        "symbols": [
+          "test_hello",
+          "test_hello2",
+          "test_hello3",
+          "test_hello4"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "3: xfail = pytest.mark.xfail"
+      },
+      {
+        "path": "doc/en/example/multipython.py",
+        "symbols": [
+          "test_basic_objects",
+          "Python",
+          "Python.__init__",
+          "Python.dumps"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "29:             pytest.skip(\"{!r} not found\".format(version))"
+      },
+      {
+        "path": "src/_pytest/warning_types.py",
+        "symbols": [
+          "PytestUnknownMarkWarning",
+          "PYTESTER_COPY_EXAMPLE",
+          "PytestAssertRewriteWarning",
+          "PytestCacheWarning"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "81:     See https://docs.pytest.org/en/latest/mark.html for details."
+      },
+      {
+        "path": "src/_pytest/tmpdir.py",
+        "symbols": [
+          "pytest_configure",
+          "TempPathFactory",
+          "TempPathFactory._ensure_relative_to_basetemp",
+          "TempPathFactory.from_config"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "128:     in the current environment (see #1010)."
+      },
+      {
+        "path": "src/_pytest/assertion/util.py",
+        "symbols": [
+          "_assertion_pass",
+          "_compare_eq_any",
+          "_compare_eq_cls",
+          "_compare_eq_dict"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/assertion/rewrite.py",
+        "line": "35:     Normally all embedded newlines are escaped, however there are"
+      },
+      {
+        "path": "src/_pytest/assertion/truncate.py",
+        "symbols": [
+          "_running_on_ci",
+          "_should_truncate_item",
+          "DEFAULT_MAX_CHARS",
+          "DEFAULT_MAX_LINES"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/nodes.py",
+        "line": "5: ~8 terminal lines, unless running in \"-vv\" mode or running on CI."
+      },
+      {
+        "path": "src/_pytest/_code/source.py",
+        "symbols": [
+          "Source",
+          "Source.__eq__",
+          "Source.__getitem__",
+          "Source.__getitem__"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/_code/__init__.py",
+        "line": "370:         # by using the BlockFinder helper used which inspect.getsource() uses itself"
+      },
+      {
+        "path": "src/_pytest/deprecated.py",
+        "symbols": [
+          "PYTEST_COLLECT_MODULE",
+          "COLLECT_DIRECTORY_HOOK",
+          "DEPRECATED_EXTERNAL_PLUGINS",
+          "FILLFUNCARGS"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "15: # set of plugins which have been integrated into the core; we use this list to ignore"
+      },
+      {
+        "path": "src/_pytest/_argcomplete.py",
+        "symbols": [
+          "FastFilesCompleter",
+          "FastFilesCompleter.__call__",
+          "FastFilesCompleter.__init__"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/config/argparsing.py",
+        "line": "3: to find the magic string, so _ARGCOMPLETE env. var is never set, and"
+      },
+      {
+        "path": "bench/skip.py",
+        "symbols": [
+          "SKIP",
+          "test_foo"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "6: @pytest.mark.parametrize(\"x\", range(5000))"
+      },
+      {
+        "path": "src/_pytest/recwarn.py",
+        "symbols": [
+          "WarningsChecker",
+          "WarningsChecker.__exit__",
+          "WarningsChecker.__init__",
+          "WarningsRecorder"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/fixtures.py",
+        "line": "110:         Traceback (most recent call last):"
+      },
+      {
+        "path": "src/_pytest/_io/saferepr.py",
+        "symbols": [
+          "AlwaysDispatchingPrettyPrinter",
+          "AlwaysDispatchingPrettyPrinter._format",
+          "SafeRepr",
+          "SafeRepr.__init__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "82:     care to never raise exceptions itself.  This function is a wrapper"
+      },
+      {
+        "path": "src/_pytest/nose.py",
+        "symbols": [
+          "pytest_runtest_setup",
+          "call_optional",
+          "is_potential_nosetest",
+          "teardown_nose"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "28:         item, unittest.TestCaseFunction"
+      },
+      {
+        "path": "src/_pytest/store.py",
+        "symbols": [
+          "StoreKey",
+          "D",
+          "Store",
+          "Store.__contains__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/mark/evaluate.py",
+        "line": "9: __all__ = [\"Store\", \"StoreKey\"]"
+      },
+      {
+        "path": "src/_pytest/freeze_support.py",
+        "symbols": [
+          "_iter_all_modules",
+          "freeze_includes"
+        ],
+        "distance": 2,
+        "via": "src/pytest/__init__.py",
+        "line": "9:     Returns a list of module names used by pytest that should be"
+      },
+      {
+        "path": "src/pytest/__init__.py",
+        "symbols": [
+          "__all__",
+          "set_trace"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "31: from _pytest.outcomes import xfail"
+      },
+      {
+        "path": "scripts/release.py",
+        "symbols": [
+          "fix_formatting",
+          "announce",
+          "changelog",
+          "check_links"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "74: def fix_formatting():"
+      },
+      {
+        "path": "setup.py",
+        "symbols": [
+          "main"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "5:     setup(use_scm_version={\"write_to\": \"src/_pytest/_version.py\"})"
+      },
+      {
+        "path": "scripts/publish-gh-release-notes.py",
+        "symbols": [
+          "convert_rst_to_md",
+          "main",
+          "parse_changelog",
+          "publish_github_release"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "8: * GIT_TAG: the name of the tag of the current commit."
+      },
+      {
+        "path": "src/_pytest/__init__.py",
+        "symbols": [
+          "__all__"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "6:     # broken installation, we don't even try"
+      },
+      {
+        "path": "src/_pytest/config/findpaths.py",
+        "symbols": [
+          "CFG_PYTEST_SECTION",
+          "_parse_ini_config",
+          "determine_setup",
+          "get_common_ancestor"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "71:             # however we need to convert all scalar values to str for compatibility with the rest"
+      },
+      {
+        "path": "src/pytest/collect.py",
+        "symbols": [
+          "FakeCollectModule",
+          "FakeCollectModule.__dir__",
+          "FakeCollectModule.__getattr__",
+          "FakeCollectModule.__init__"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/deprecated.py",
+        "line": "38: sys.modules[\"pytest.collect\"] = FakeCollectModule()"
+      },
+      {
+        "path": "src/_pytest/config/exceptions.py",
+        "symbols": [
+          "PrintHelp",
+          "UsageError"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/config/__init__.py",
+        "line": "6:     \"\"\"Raised when pytest should print it's help to skip the rest of the"
+      },
+      {
+        "path": "src/_pytest/_io/wcwidth.py",
+        "symbols": [
+          "wcswidth",
+          "wcwidth"
+        ],
+        "distance": 2,
+        "via": "src/_pytest/terminal.py",
+        "line": "45:     \"\"\"Determine how many columns are needed to display a string in a terminal."
+      },
+      {
+        "path": "src/_pytest/timing.py",
+        "symbols": [
+          "__all__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/runner.py",
+        "line": "7: Fixture \"mock_timinig\" also interacts with this module for pytest's own tests."
+      },
+      {
+        "path": "src/_pytest/_code/__init__.py",
+        "symbols": [
+          "__all__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/mark/evaluate.py",
+        "line": "1: \"\"\"Python inspection/code generation API.\"\"\""
+      },
+      {
+        "path": "src/_pytest/_io/__init__.py",
+        "symbols": [
+          "__all__"
+        ],
+        "distance": 1,
+        "via": "src/_pytest/python.py",
+        "line": "1: from .terminalwriter import get_terminal_width"
+      },
+      {
+        "path": "extra/setup-py.test/setup.py",
+        "symbols": [],
+        "distance": null,
+        "via": null,
+        "line": "6:         raise ValueError(\"please use 'pytest' pypi package instead of 'py.test'\")"
+      },
+      {
+        "path": "scripts/towncrier-draft-to-file.py",
+        "symbols": [
+          "main"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "7:     Platform agnostic wrapper script for towncrier."
+      },
+      {
+        "path": "extra/get_issues.py",
+        "symbols": [
+          "_get_kind",
+          "get_issues",
+          "issues_url",
+          "main"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "43:     open_issues.sort(key=lambda x: x[\"number\"])"
+      },
+      {
+        "path": "bench/bench.py",
+        "symbols": [],
+        "distance": null,
+        "via": null,
+        "line": "8:     script = sys.argv[1:] if len(sys.argv) > 1 else [\"empty.py\"]"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/pytester.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/pytester.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 43,
+      "source": "from _pytest.python import Module",
+      "symbols": [
+        "Testdir.__take_sys_modules_snapshot.preserve_module",
+        "LsofFdLeakChecker.matching_platform",
+        "LsofFdLeakChecker.pytest_runtest_protocol",
+        "PytestArg"
+      ],
+      "line_hint": "900:         the test process itself like :py:meth:`inline_run`, but returns a"
+    },
+    {
+      "id": 2,
+      "from": "src/_pytest/mark/evaluate.py",
+      "path": "src/_pytest/outcomes.py",
+      "direction": "imports",
+      "importer": "src/_pytest/mark/evaluate.py",
+      "imported": "src/_pytest/outcomes.py",
+      "name": "src._pytest.outcomes",
+      "line": 10,
+      "source": "from ..outcomes import fail",
+      "symbols": [
+        "Skipped",
+        "Skipped.__init__",
+        "TEST_OUTCOME",
+        "skip"
+      ],
+      "line_hint": "135:         It is better to use the :ref:`pytest.mark.skipif ref` marker when possible to declare a test to be"
+    },
+    {
+      "id": 3,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/unittest.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/unittest.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 27,
+      "source": "from _pytest.python import Class",
+      "symbols": [
+        "TestCaseFunction.addExpectedFailure",
+        "TestCaseFunction.addSkip",
+        "TestCaseFunction",
+        "TestCaseFunction._addexcinfo"
+      ],
+      "line_hint": "31: from _pytest.skipping import skipped_by_mark_key"
+    },
+    {
+      "id": 4,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/mark/__init__.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/mark/__init__.py",
+      "name": "_pytest.mark",
+      "line": 54,
+      "source": "from _pytest.mark import MARK_GEN",
+      "symbols": [
+        "MarkMatcher.from_item",
+        "old_mark_config_key",
+        "KeywordMatcher.from_item",
+        "MarkMatcher"
+      ],
+      "line_hint": "248:         if expression.evaluate(MarkMatcher.from_item(item)):"
+    },
+    {
+      "id": 5,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/cacheprovider.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/cacheprovider.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 33,
+      "source": "from _pytest.python import Module",
+      "symbols": [
+        "LFPlugin.pytest_collection_modifyitems",
+        "LFPlugin.pytest_collectreport",
+        "LFPlugin.pytest_report_collectionfinish",
+        "LFPlugin.pytest_runtest_logreport"
+      ],
+      "line_hint": "372:                 if item.nodeid not in self.cached_nodeids:"
+    },
+    {
+      "id": 6,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/doctest.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/doctest.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 34,
+      "source": "from _pytest.fixtures import FixtureRequest",
+      "symbols": [
+        "DoctestModule.collect.MockAwareDocTestFinder",
+        "DoctestModule.collect.MockAwareDocTestFinder._find",
+        "DoctestModule.collect.MockAwareDocTestFinder._find_lineno",
+        "DoctestItem"
+      ],
+      "line_hint": "510:                 Doctest code does not take into account `@property`, this is a hackish way to fix it."
+    },
+    {
+      "id": 7,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/junitxml.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/junitxml.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 34,
+      "source": "from _pytest.fixtures import FixtureRequest",
+      "symbols": [
+        "LogXML.pytest_collectreport",
+        "LogXML.pytest_internalerror",
+        "LogXML.pytest_runtest_logreport",
+        "LogXML.pytest_sessionfinish"
+      ],
+      "line_hint": "216:             self._add_simple(Junit.skipped, \"xfail-marked test passes unexpectedly\")"
+    },
+    {
+      "id": 8,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/monkeypatch.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/monkeypatch.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 18,
+      "source": "from _pytest.fixtures import fixture",
+      "symbols": [
+        "K",
+        "MonkeyPatch",
+        "MonkeyPatch.__init__",
+        "MonkeyPatch.chdir"
+      ],
+      "line_hint": "343:         single test function invocation. If `monkeypatch` is used both by"
+    },
+    {
+      "id": 9,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/_code/code.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/_code/code.py",
+      "name": "_pytest._code.code",
+      "line": 31,
+      "source": "from _pytest._code.code import ExceptionInfo",
+      "symbols": [
+        "ExceptionInfo.from_current",
+        "Frame.eval",
+        "_PYTEST_DIR",
+        "_PY_DIR"
+      ],
+      "line_hint": "148:         return eval(code, self.f_globals, f_locals)"
+    },
+    {
+      "id": 10,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/capture.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/capture.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 22,
+      "source": "from _pytest.fixtures import SubRequest",
+      "symbols": [
+        "CaptureManager.item_capture",
+        "CaptureManager.pytest_internalerror",
+        "CaptureManager.pytest_keyboard_interrupt",
+        "CaptureManager.pytest_make_collect_report"
+      ],
+      "line_hint": "60:     if sys.platform.startswith(\"win32\"):"
+    },
+    {
+      "id": 11,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/terminal.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/terminal.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 39,
+      "source": "from _pytest.config import _PluggyPlugin",
+      "symbols": [
+        "TerminalReporter.short_test_summary.show_skipped",
+        "TerminalReporter._is_last_item",
+        "TerminalReporter._width_of_current_line",
+        "TerminalReporter.pytest_collection"
+      ],
+      "line_hint": "507:         # 1st test of a module starts running"
+    },
+    {
+      "id": 12,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/pathlib.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/pathlib.py",
+      "name": "_pytest.pathlib",
+      "line": 62,
+      "source": "from _pytest.pathlib import import_path",
+      "symbols": [
+        "symlink_or_skip",
+        "ImportMode",
+        "ImportPathMismatchError",
+        "LOCK_TIMEOUT"
+      ],
+      "line_hint": "124:     if sys.platform.startswith(\"win32\"):"
+    },
+    {
+      "id": 13,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/hookspec.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/hookspec.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 36,
+      "source": "    from _pytest.python import Function",
+      "symbols": [
+        "pytest_addhooks",
+        "pytest_addoption",
+        "pytest_assertion_pass",
+        "pytest_assertrepr_compare"
+      ],
+      "line_hint": "646:     example \"passed\", \"skipped\", \"error\" or the empty string."
+    },
+    {
+      "id": 14,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/assertion/__init__.py",
+      "direction": "imports",
+      "importer": "src/_pytest/config/__init__.py",
+      "imported": "src/_pytest/assertion/__init__.py",
+      "name": "_pytest.assertion",
+      "line": 312,
+      "source": "        import _pytest.assertion",
+      "symbols": [
+        "DummyRewriteHook.mark_rewrite",
+        "pytest_addoption",
+        "pytest_assertrepr_compare",
+        "pytest_collection"
+      ],
+      "line_hint": "109:     # so for example not in the master process of pytest-xdist"
+    },
+    {
+      "id": 15,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/compat.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/compat.py",
+      "name": "_pytest.compat",
+      "line": 34,
+      "source": "from _pytest.compat import ascii_escaped",
+      "symbols": [
+        "MODULE_NOT_FOUND_ERROR",
+        "STRING_TYPES",
+        "_PytestWrapper",
+        "NOTSET"
+      ],
+      "line_hint": "54:     \"ModuleNotFoundError\" if sys.version_info[:2] >= (3, 6) else \"ImportError\""
+    },
+    {
+      "id": 16,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/reports.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/reports.py",
+      "name": "_pytest.reports",
+      "line": 65,
+      "source": "from _pytest.reports import TerminalRepr",
+      "symbols": [
+        "TestReport.from_item_and_call",
+        "TestReport",
+        "TestReport.__init__",
+        "TestReport.__repr__"
+      ],
+      "line_hint": "253:         #: actual location of a test item - it might be different from the"
+    },
+    {
+      "id": 17,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/config/argparsing.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/config/argparsing.py",
+      "name": "_pytest.config.argparsing",
+      "line": 50,
+      "source": "from _pytest.config.argparsing import Parser",
+      "symbols": [
+        "Argument",
+        "Argument.__init__",
+        "Argument.__repr__",
+        "Argument._set_opt_strings"
+      ],
+      "line_hint": "201:     \"\"\"class that mimics the necessary behaviour of optparse.Option"
+    },
+    {
+      "id": 18,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/warnings.py",
+      "direction": "imports",
+      "importer": "src/_pytest/config/__init__.py",
+      "imported": "src/_pytest/warnings.py",
+      "name": "_pytest.warnings",
+      "line": 659,
+      "source": "            from _pytest.warnings import _issue_warning_captured",
+      "symbols": [
+        "catch_warnings_for_item",
+        "pytest_addoption",
+        "pytest_collection",
+        "pytest_configure"
+      ],
+      "line_hint": "64:         help=\"set which warnings to report, see -W option of python itself.\","
+    },
+    {
+      "id": 19,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/helpconfig.py",
+      "direction": "imports",
+      "importer": "src/_pytest/config/__init__.py",
+      "imported": "src/_pytest/helpconfig.py",
+      "name": "_pytest.helpconfig",
+      "line": 893,
+      "source": "                from _pytest.helpconfig import showversion",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_cmdline_parse",
+        "pytest_report_header"
+      ],
+      "line_hint": "92:         help='override ini option with \"option=value\" style, e.g. `-o xfail_strict=True -o cache_dir=cache`.',"
+    },
+    {
+      "id": 20,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/logging.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/logging.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 27,
+      "source": "from _pytest.fixtures import FixtureRequest",
+      "symbols": [
+        "LoggingPlugin.pytest_collection",
+        "LoggingPlugin.pytest_runtest_call",
+        "LoggingPlugin.pytest_runtest_logfinish",
+        "LoggingPlugin.pytest_runtest_logreport"
+      ],
+      "line_hint": "212:             \"Not set by default, so it depends on the root/parent log handler's\""
+    },
+    {
+      "id": 21,
+      "from": "src/_pytest/python.py",
+      "path": "src/pytest/__init__.py",
+      "direction": "imported_by",
+      "importer": "src/pytest/__init__.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 32,
+      "source": "from _pytest.python import Class",
+      "symbols": [
+        "__all__",
+        "set_trace"
+      ],
+      "line_hint": "31: from _pytest.outcomes import xfail"
+    },
+    {
+      "id": 22,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/stepwise.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/stepwise.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 6,
+      "source": "from _pytest.config import Config",
+      "symbols": [
+        "StepwisePlugin.pytest_collection_modifyitems",
+        "StepwisePlugin.pytest_report_collectionfinish",
+        "StepwisePlugin.pytest_runtest_logreport",
+        "StepwisePlugin.pytest_sessionfinish"
+      ],
+      "line_hint": "90:                 # Remove test from the failed ones (if it exists) and unset the skip option"
+    },
+    {
+      "id": 23,
+      "from": "src/_pytest/assertion/rewrite.py",
+      "path": "src/_pytest/assertion/util.py",
+      "direction": "imports",
+      "importer": "src/_pytest/assertion/rewrite.py",
+      "imported": "src/_pytest/assertion/util.py",
+      "name": "_pytest.assertion.util",
+      "line": 30,
+      "source": "from _pytest.assertion import util",
+      "symbols": [
+        "_assertion_pass",
+        "_compare_eq_any",
+        "_compare_eq_cls",
+        "_compare_eq_dict"
+      ],
+      "line_hint": "35:     Normally all embedded newlines are escaped, however there are"
+    },
+    {
+      "id": 24,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/warning_types.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/warning_types.py",
+      "name": "_pytest.warning_types",
+      "line": 66,
+      "source": "from _pytest.warning_types import PytestCollectionWarning",
+      "symbols": [
+        "PytestUnknownMarkWarning",
+        "PYTESTER_COPY_EXAMPLE",
+        "PytestAssertRewriteWarning",
+        "PytestCacheWarning"
+      ],
+      "line_hint": "81:     See https://docs.pytest.org/en/latest/mark.html for details."
+    },
+    {
+      "id": 25,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/faulthandler.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/faulthandler.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 8,
+      "source": "from _pytest.config import Config",
+      "symbols": [
+        "FaultHandlerHooks.pytest_configure",
+        "FaultHandlerHooks.pytest_enter_pdb",
+        "FaultHandlerHooks.pytest_exception_interact",
+        "FaultHandlerHooks.pytest_runtest_protocol"
+      ],
+      "line_hint": "77:             # pytest-xdist monkeypatches sys.stderr with an object that is not an actual file."
+    },
+    {
+      "id": 26,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/debugging.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/debugging.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 13,
+      "source": "from _pytest.config import Config",
+      "symbols": [
+        "PdbInvoke.pytest_exception_interact",
+        "PdbInvoke.pytest_internalerror",
+        "PdbTrace.pytest_pyfunc_call",
+        "maybe_wrap_pytest_function_for_tracing"
+      ],
+      "line_hint": "58:         help=\"Immediately break when running each test.\","
+    },
+    {
+      "id": 27,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/setupplan.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/setupplan.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 8,
+      "source": "from _pytest.fixtures import FixtureDef",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_fixture_setup"
+      ],
+      "line_hint": "30:         fixturedef.cached_result = (None, my_cache_key, None)"
+    },
+    {
+      "id": 28,
+      "from": "src/_pytest/nodes.py",
+      "path": "src/_pytest/assertion/truncate.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/assertion/truncate.py",
+      "imported": "src/_pytest/nodes.py",
+      "name": "_pytest.nodes",
+      "line": 11,
+      "source": "from _pytest.nodes import Item",
+      "symbols": [
+        "_running_on_ci",
+        "_should_truncate_item",
+        "DEFAULT_MAX_CHARS",
+        "DEFAULT_MAX_LINES"
+      ],
+      "line_hint": "5: ~8 terminal lines, unless running in \"-vv\" mode or running on CI."
+    },
+    {
+      "id": 29,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/recwarn.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/recwarn.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 16,
+      "source": "from _pytest.fixtures import yield_fixture",
+      "symbols": [
+        "WarningsChecker",
+        "WarningsChecker.__exit__",
+        "WarningsChecker.__init__",
+        "WarningsRecorder"
+      ],
+      "line_hint": "110:         Traceback (most recent call last):"
+    },
+    {
+      "id": 30,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/resultlog.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/resultlog.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 9,
+      "source": "from _pytest.config import Config",
+      "symbols": [
+        "ResultLog.pytest_collectreport",
+        "ResultLog.pytest_internalerror",
+        "ResultLog.pytest_runtest_logreport",
+        "pytest_addoption"
+      ],
+      "line_hint": "85:         elif report.skipped:"
+    },
+    {
+      "id": 31,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/tmpdir.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/tmpdir.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 16,
+      "source": "from _pytest.fixtures import FixtureRequest",
+      "symbols": [
+        "pytest_configure",
+        "TempPathFactory",
+        "TempPathFactory._ensure_relative_to_basetemp",
+        "TempPathFactory.from_config"
+      ],
+      "line_hint": "128:     in the current environment (see #1010)."
+    },
+    {
+      "id": 32,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/deprecated.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/deprecated.py",
+      "name": "_pytest.deprecated",
+      "line": 51,
+      "source": "from _pytest.deprecated import FUNCARGNAMES",
+      "symbols": [
+        "PYTEST_COLLECT_MODULE",
+        "COLLECT_DIRECTORY_HOOK",
+        "DEPRECATED_EXTERNAL_PLUGINS",
+        "FILLFUNCARGS"
+      ],
+      "line_hint": "15: # set of plugins which have been integrated into the core; we use this list to ignore"
+    },
+    {
+      "id": 33,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/pastebin.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/pastebin.py",
+      "imported": "src/_pytest/config/__init__.py",
+      "name": "_pytest.config",
+      "line": 8,
+      "source": "from _pytest.config import Config",
+      "symbols": [
+        "pastebinfile_key",
+        "pytest_addoption",
+        "pytest_configure",
+        "pytest_terminal_summary"
+      ],
+      "line_hint": "37:         # when using pytest-xdist, for example"
+    },
+    {
+      "id": 34,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/config/findpaths.py",
+      "direction": "imports",
+      "importer": "src/_pytest/config/__init__.py",
+      "imported": "src/_pytest/config/findpaths.py",
+      "name": "src._pytest.config.findpaths",
+      "line": 36,
+      "source": "from .findpaths import determine_setup",
+      "symbols": [
+        "CFG_PYTEST_SECTION",
+        "_parse_ini_config",
+        "determine_setup",
+        "get_common_ancestor"
+      ],
+      "line_hint": "71:             # however we need to convert all scalar values to str for compatibility with the rest"
+    },
+    {
+      "id": 35,
+      "from": "src/_pytest/fixtures.py",
+      "path": "src/_pytest/setuponly.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/setuponly.py",
+      "imported": "src/_pytest/fixtures.py",
+      "name": "_pytest.fixtures",
+      "line": 10,
+      "source": "from _pytest.fixtures import FixtureDef",
+      "symbols": [
+        "pytest_addoption",
+        "pytest_cmdline_main",
+        "pytest_fixture_post_finalizer",
+        "pytest_fixture_setup"
+      ],
+      "line_hint": "46:             fixturedef.cached_param = param  # type: ignore[attr-defined] # noqa: F821"
+    },
+    {
+      "id": 36,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/_io/saferepr.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/_io/saferepr.py",
+      "name": "_pytest._io.saferepr",
+      "line": 33,
+      "source": "from _pytest._io.saferepr import saferepr",
+      "symbols": [
+        "AlwaysDispatchingPrettyPrinter",
+        "AlwaysDispatchingPrettyPrinter._format",
+        "SafeRepr",
+        "SafeRepr.__init__"
+      ],
+      "line_hint": "82:     care to never raise exceptions itself.  This function is a wrapper"
+    },
+    {
+      "id": 37,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/nose.py",
+      "direction": "imported_by",
+      "importer": "src/_pytest/nose.py",
+      "imported": "src/_pytest/python.py",
+      "name": "_pytest.python",
+      "line": 2,
+      "source": "from _pytest import python",
+      "symbols": [
+        "pytest_runtest_setup",
+        "call_optional",
+        "is_potential_nosetest",
+        "teardown_nose"
+      ],
+      "line_hint": "28:         item, unittest.TestCaseFunction"
+    },
+    {
+      "id": 38,
+      "from": "src/_pytest/mark/evaluate.py",
+      "path": "src/_pytest/store.py",
+      "direction": "imports",
+      "importer": "src/_pytest/mark/evaluate.py",
+      "imported": "src/_pytest/store.py",
+      "name": "_pytest.store",
+      "line": 15,
+      "source": "from _pytest.store import StoreKey",
+      "symbols": [
+        "StoreKey",
+        "D",
+        "Store",
+        "Store.__contains__"
+      ],
+      "line_hint": "9: __all__ = [\"Store\", \"StoreKey\"]"
+    },
+    {
+      "id": 39,
+      "from": "src/_pytest/config/__init__.py",
+      "path": "src/_pytest/config/exceptions.py",
+      "direction": "imports",
+      "importer": "src/_pytest/config/__init__.py",
+      "imported": "src/_pytest/config/exceptions.py",
+      "name": "src._pytest.config.exceptions",
+      "line": 34,
+      "source": "from .exceptions import PrintHelp",
+      "symbols": [
+        "PrintHelp",
+        "UsageError"
+      ],
+      "line_hint": "6:     \"\"\"Raised when pytest should print it's help to skip the rest of the"
+    },
+    {
+      "id": 40,
+      "from": "src/_pytest/runner.py",
+      "path": "src/_pytest/timing.py",
+      "direction": "imports",
+      "importer": "src/_pytest/runner.py",
+      "imported": "src/_pytest/timing.py",
+      "name": "_pytest.timing",
+      "line": 22,
+      "source": "from _pytest import timing",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "7: Fixture \"mock_timinig\" also interacts with this module for pytest's own tests."
+    },
+    {
+      "id": 41,
+      "from": "src/_pytest/mark/evaluate.py",
+      "path": "src/_pytest/_code/__init__.py",
+      "direction": "imports",
+      "importer": "src/_pytest/mark/evaluate.py",
+      "imported": "src/_pytest/_code/__init__.py",
+      "name": "_pytest._code",
+      "line": 27,
+      "source": "        import _pytest._code",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "1: \"\"\"Python inspection/code generation API.\"\"\""
+    },
+    {
+      "id": 42,
+      "from": "src/_pytest/python.py",
+      "path": "src/_pytest/_io/__init__.py",
+      "direction": "imports",
+      "importer": "src/_pytest/python.py",
+      "imported": "src/_pytest/_io/__init__.py",
+      "name": "_pytest._io",
+      "line": 32,
+      "source": "from _pytest._io import TerminalWriter",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "1: from .terminalwriter import get_terminal_width"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Incorrect caching of skipif/xfail string condition evaluation\\nVersion: pytest 5.4.3, current master\\r\\n\\r\\npytest caches the evaluation of the string in e.g. `@pytest.mark.skipif(\\\"sys.platform == 'win32'\\\")`. The caching key is only the string itself (see `cached_eval` in `_pytest/mark/evaluate.py`). However, the evaluation also depends on the item's globals, so the caching can lead to incorrect results. Example:\\r\\n\\r\\n```py\\r\\n# test_module_1.py\\r\\nimport pytest\\r\\n\\r\\nskip = True\\r\\n\\r\\n@pytest.mark.skipif(\\\"skip\\\")\\r\\ndef test_should_skip():\\r\\n    assert False\\r\\n```\\r\\n\\r\\n```py\\r\\n# test_module_2.py\\r\\nimport pytest\\r\\n\\r\\nskip = False\\r\\n\\r\\n@pytest.mark.skipif(\\\"skip\\\")\\r\\ndef test_should_not_skip():\\r\\n    assert False\\r\\n```\\r\\n\\r\\nRunning `pytest test_module_1.py test_module_2.py`.\\r\\n\\r\\nExpected: `test_should_skip` is skipped, `test_should_not_skip` is not skipped.\\r\\n\\r\\nActual: both are skipped.\\r\\n\\r\\n---\\r\\n\\r\\nI think the most appropriate fix is to simply remove the caching, which I don't think is necessary really, and inline `cached_eval` into `MarkEvaluator._istrue`.\\n\", \"initial_code\": [{\"path\": \"src/_pytest/mark/evaluate.py\", \"symbols\": [\"MarkEvaluator._istrue\", \"MarkEvaluator.istrue\", \"MarkEvaluator\", \"MarkEvaluator.__bool__\"], \"source\": \"31:         return x\\n32: \\n33: \\n34: class MarkEvaluator:\\n35:     def __init__(self, item: Item, name: str) -> None:\\n36:         self.item = item\\n37:         self._marks = None  # type: Optional[List[Mark]]\\n98:                     self.expr = expr\\n99:                     if isinstance(expr, str):\\n100:                         d = self._getglobals()\\n101:                         result = cached_eval(self.item.config, expr, d)\\n102:                     else:\\n103:                         if \\\"reason\\\" not in mark.kwargs:\\n104:                             # XXX better be checked at collection time\"}, {\"path\": \"src/_pytest/python.py\", \"symbols\": [\"PyCollector.collect.sort_key\", \"_show_fixtures_per_test.write_item\", \"Module\", \"Module._getobj\"], \"source\": \"586:                 \\\"Using pytest.skip outside of a test is not allowed. \\\"\\n587:                 \\\"To decorate a test function, use the @pytest.mark.skip \\\"\\n588:                 \\\"or @pytest.mark.skipif decorators instead, and to skip a \\\"\\n589:                 \\\"module use `pytestmark = pytest.mark.{skip,skipif}.\\\"\\n590:             )\\n591:         self.config.pluginmanager.consider_module(mod)\\n592:         return mod\\n1171: \\n1172: \\n1173: def _find_parametrized_scope(argnames, arg2fixturedefs, indirect):\\n1174:     \\\"\\\"\\\"Find the most appropriate scope for a parametrized call based on its arguments.\\n1175: \\n1176:     When there's at least one direct argument, always use \\\"function\\\" scope.\\n1177: \"}, {\"path\": \"src/_pytest/skipping.py\", \"symbols\": [\"skipped_by_mark_key\", \"check_strict_xfail\", \"check_xfail_no_run\", \"evalxfail_key\"], \"source\": \"64:         \\\"markers\\\",\\n65:         \\\"skipif(condition): skip the given test function if eval(condition) \\\"\\n66:         \\\"results in a True value.  Evaluation happens within the \\\"\\n67:         \\\"module global context. Example: skipif('sys.platform == \\\\\\\"win32\\\\\\\"') \\\"\\n68:         \\\"skips the test if we are on the win32 platform. see \\\"\\n69:         \\\"https://docs.pytest.org/en/latest/skipping.html\\\",\\n70:     )\\n84: def pytest_runtest_setup(item: Item) -> None:\\n85:     # Check if skip or skipif are specified as pytest marks\\n86:     item._store[skipped_by_mark_key] = False\\n87:     eval_skipif = MarkEvaluator(item, \\\"skipif\\\")\\n88:     if eval_skipif.istrue():\\n89:         item._store[skipped_by_mark_key] = True\\n90:         skip(eval_skipif.getexplanation())\"}, {\"path\": \"src/_pytest/mark/structures.py\", \"symbols\": [\"MARK_GEN\", \"Mark\", \"Mark._has_param_ids\", \"Mark.combined_with\"], \"source\": \"49:     requested_mark = config.getini(EMPTY_PARAMETERSET_OPTION)\\n50:     if requested_mark in (\\\"\\\", None, \\\"skip\\\"):\\n51:         mark = MARK_GEN.skip\\n52:     elif requested_mark == \\\"xfail\\\":\\n53:         mark = MARK_GEN.xfail(run=False)\\n54:     elif requested_mark == \\\"fail_at_collect\\\":\\n55:         f_name = func.__name__\\n407:             # not in the set.  We therefore start by updating the set!\\n408:             if name not in self._markers:\\n409:                 for line in self._config.getini(\\\"markers\\\"):\\n410:                     # example lines: \\\"skipif(condition): skip the given test if...\\\"\\n411:                     # or \\\"hypothesis: tests which use Hypothesis\\\", so to get the\\n412:                     # marker name we split on both `:` and `(`.\\n413:                     marker = line.split(\\\":\\\")[0].split(\\\"(\\\")[0].strip()\"}, {\"path\": \"src/_pytest/fixtures.py\", \"symbols\": [\"FixtureDef.cache_key\", \"FixtureManager.pytest_collection_modifyitems\", \"FixtureManager.pytest_generate_tests\", \"FixtureManager.pytest_plugin_registered\"], \"source\": \"463: \\n464:     @property\\n465:     def node(self):\\n466:         \\\"\\\"\\\" underlying collection node (depends on current request scope)\\\"\\\"\\\"\\n467:         return self._getscopeitem(self.scope)\\n468: \\n469:     def _getnextfixturedef(self, argname: str) -> \\\"FixtureDef\\\":\\n1018:             hook = self._fixturemanager.session.gethookproxy(request.node.fspath)\\n1019:             hook.pytest_fixture_post_finalizer(fixturedef=self, request=request)\\n1020:             # even if finalization fails, we invalidate\\n1021:             # the cached fixture value and remove\\n1022:             # all finalizers because they may be bound methods which will\\n1023:             # keep instances alive\\n1024:             self.cached_result = None\"}, {\"path\": \"src/_pytest/config/__init__.py\", \"symbols\": [\"PytestPluginManager.consider_module\", \"Config._mark_plugins_for_rewrite\", \"Config.pytest_cmdline_parse\", \"Config.pytest_load_initial_conftests\"], \"source\": \"441:             As conftest files may add their own command line options\\n442:             which have arguments ('--my-opt somepath') we might get some\\n443:             false positives.  All builtin and 3rd party plugins will have\\n444:             been loaded, however, so common options will not confuse our logic\\n445:             here.\\n446:         \\\"\\\"\\\"\\n447:         current = py.path.local()\\n1160:         the first line in its value. \\\"\\\"\\\"\\n1161:         x = self.getini(name)\\n1162:         assert isinstance(x, list)\\n1163:         x.append(line)  # modifies the cached list inline\\n1164: \\n1165:     def getini(self, name: str):\\n1166:         \\\"\\\"\\\" return configuration value from an :ref:`ini file <configfiles>`. If the\"}, {\"path\": \"src/_pytest/nodes.py\", \"symbols\": [\"Item\", \"Item.__init__\", \"Item.add_report_section\", \"Item.location\"], \"source\": \"71:     parts = nodeid.split(SEP)\\n72:     # Replace single last element 'test_foo.py::Bar' with multiple elements 'test_foo.py', 'Bar'\\n73:     parts[-1:] = parts[-1].split(\\\"::\\\")\\n74:     # Convert parts into a tuple to avoid possible errors with caching of a mutable type\\n75:     return tuple(parts)\\n76: \\n77: \\n275:         elif isinstance(marker, str):\\n276:             marker_ = getattr(MARK_GEN, marker)\\n277:         else:\\n278:             raise ValueError(\\\"is not a string or pytest.mark.* Marker\\\")\\n279:         self.keywords[marker_.name] = marker\\n280:         if append:\\n281:             self.own_markers.append(marker_.mark)\"}, {\"path\": \"src/_pytest/assertion/rewrite.py\", \"symbols\": [\"AssertionRewritingHook.create_module\", \"AssertionRewritingHook.exec_module\", \"AssertionRewritingHook.mark_rewrite\", \"PYTEST_TAG\"], \"source\": \"297:     fp.write(marshal.dumps(co))\\n298: \\n299: \\n300: if sys.platform == \\\"win32\\\":\\n301:     from atomicwrites import atomic_write\\n302: \\n303:     def _write_pyc(\\n427: def _format_assertmsg(obj: object) -> str:\\n428:     \\\"\\\"\\\"Format the custom assertion message given.\\n429: \\n430:     For strings this simply replaces newlines with '\\\\n~' so that\\n431:     util.format_explanation() will preserve them instead of escaping\\n432:     newlines.  For other objects saferepr() is used first.\\n433: \"}, {\"path\": \"src/_pytest/main.py\", \"symbols\": [\"Session.pytest_collectstart\", \"Session.pytest_runtest_logreport\", \"pytest_addoption\", \"pytest_cmdline_main\"], \"source\": \"329: def _in_venv(path: py.path.local) -> bool:\\n330:     \\\"\\\"\\\"Attempts to detect if ``path`` is the root of a Virtual Environment by\\n331:     checking for the existence of the appropriate activate script\\\"\\\"\\\"\\n332:     bindir = path.join(\\\"Scripts\\\" if sys.platform.startswith(\\\"win\\\") else \\\"bin\\\")\\n333:     if not bindir.isdir():\\n334:         return False\\n335:     activates = (\\n656:             m = self.matchnodes(col, names)\\n657:             # If __init__.py was the only file requested, then the matched node will be\\n658:             # the corresponding Package, and the first yielded item will be the __init__\\n659:             # Module itself, so just use that. If this special case isn't taken, then all\\n660:             # the files in the package will be yielded.\\n661:             if argpath.basename == \\\"__init__.py\\\":\\n662:                 assert isinstance(m[0], nodes.Collector)\"}, {\"path\": \"src/_pytest/runner.py\", \"symbols\": [\"_update_current_test_var\", \"show_test_item\", \"pytest_addoption\", \"pytest_make_collect_report\"], \"source\": \"170:     item: Item, when: Optional[\\\"Literal['setup', 'call', 'teardown']\\\"]\\n171: ) -> None:\\n172:     \\\"\\\"\\\"\\n173:     Update :envvar:`PYTEST_CURRENT_TEST` to reflect the current item and stage.\\n174: \\n175:     If ``when`` is None, delete ``PYTEST_CURRENT_TEST`` from the environment.\\n176:     \\\"\\\"\\\"\\n319:     if not call.excinfo:\\n320:         outcome = \\\"passed\\\"  # type: Literal[\\\"passed\\\", \\\"skipped\\\", \\\"failed\\\"]\\n321:     else:\\n322:         skip_exceptions = [Skipped]\\n323:         unittest = sys.modules.get(\\\"unittest\\\")\\n324:         if unittest is not None:\\n325:             # Type ignored because unittest is loaded dynamically.\"}], \"actions\": [{\"id\": 1, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/pytester.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/pytester.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 43, \"source\": \"from _pytest.python import Module\", \"symbols\": [\"Testdir.__take_sys_modules_snapshot.preserve_module\", \"LsofFdLeakChecker.matching_platform\", \"LsofFdLeakChecker.pytest_runtest_protocol\", \"PytestArg\"], \"line_hint\": \"900:         the test process itself like :py:meth:`inline_run`, but returns a\"}, {\"id\": 2, \"from\": \"src/_pytest/mark/evaluate.py\", \"path\": \"src/_pytest/outcomes.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/mark/evaluate.py\", \"imported\": \"src/_pytest/outcomes.py\", \"name\": \"src._pytest.outcomes\", \"line\": 10, \"source\": \"from ..outcomes import fail\", \"symbols\": [\"Skipped\", \"Skipped.__init__\", \"TEST_OUTCOME\", \"skip\"], \"line_hint\": \"135:         It is better to use the :ref:`pytest.mark.skipif ref` marker when possible to declare a test to be\"}, {\"id\": 3, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/unittest.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/unittest.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 27, \"source\": \"from _pytest.python import Class\", \"symbols\": [\"TestCaseFunction.addExpectedFailure\", \"TestCaseFunction.addSkip\", \"TestCaseFunction\", \"TestCaseFunction._addexcinfo\"], \"line_hint\": \"31: from _pytest.skipping import skipped_by_mark_key\"}, {\"id\": 4, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/mark/__init__.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/mark/__init__.py\", \"name\": \"_pytest.mark\", \"line\": 54, \"source\": \"from _pytest.mark import MARK_GEN\", \"symbols\": [\"MarkMatcher.from_item\", \"old_mark_config_key\", \"KeywordMatcher.from_item\", \"MarkMatcher\"], \"line_hint\": \"248:         if expression.evaluate(MarkMatcher.from_item(item)):\"}, {\"id\": 5, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/cacheprovider.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/cacheprovider.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 33, \"source\": \"from _pytest.python import Module\", \"symbols\": [\"LFPlugin.pytest_collection_modifyitems\", \"LFPlugin.pytest_collectreport\", \"LFPlugin.pytest_report_collectionfinish\", \"LFPlugin.pytest_runtest_logreport\"], \"line_hint\": \"372:                 if item.nodeid not in self.cached_nodeids:\"}, {\"id\": 6, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/doctest.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/doctest.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 34, \"source\": \"from _pytest.fixtures import FixtureRequest\", \"symbols\": [\"DoctestModule.collect.MockAwareDocTestFinder\", \"DoctestModule.collect.MockAwareDocTestFinder._find\", \"DoctestModule.collect.MockAwareDocTestFinder._find_lineno\", \"DoctestItem\"], \"line_hint\": \"510:                 Doctest code does not take into account `@property`, this is a hackish way to fix it.\"}, {\"id\": 7, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/junitxml.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/junitxml.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 34, \"source\": \"from _pytest.fixtures import FixtureRequest\", \"symbols\": [\"LogXML.pytest_collectreport\", \"LogXML.pytest_internalerror\", \"LogXML.pytest_runtest_logreport\", \"LogXML.pytest_sessionfinish\"], \"line_hint\": \"216:             self._add_simple(Junit.skipped, \\\"xfail-marked test passes unexpectedly\\\")\"}, {\"id\": 8, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/monkeypatch.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/monkeypatch.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 18, \"source\": \"from _pytest.fixtures import fixture\", \"symbols\": [\"K\", \"MonkeyPatch\", \"MonkeyPatch.__init__\", \"MonkeyPatch.chdir\"], \"line_hint\": \"343:         single test function invocation. If `monkeypatch` is used both by\"}, {\"id\": 9, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/_code/code.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/_code/code.py\", \"name\": \"_pytest._code.code\", \"line\": 31, \"source\": \"from _pytest._code.code import ExceptionInfo\", \"symbols\": [\"ExceptionInfo.from_current\", \"Frame.eval\", \"_PYTEST_DIR\", \"_PY_DIR\"], \"line_hint\": \"148:         return eval(code, self.f_globals, f_locals)\"}, {\"id\": 10, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/capture.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/capture.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 22, \"source\": \"from _pytest.fixtures import SubRequest\", \"symbols\": [\"CaptureManager.item_capture\", \"CaptureManager.pytest_internalerror\", \"CaptureManager.pytest_keyboard_interrupt\", \"CaptureManager.pytest_make_collect_report\"], \"line_hint\": \"60:     if sys.platform.startswith(\\\"win32\\\"):\"}, {\"id\": 11, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/terminal.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/terminal.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 39, \"source\": \"from _pytest.config import _PluggyPlugin\", \"symbols\": [\"TerminalReporter.short_test_summary.show_skipped\", \"TerminalReporter._is_last_item\", \"TerminalReporter._width_of_current_line\", \"TerminalReporter.pytest_collection\"], \"line_hint\": \"507:         # 1st test of a module starts running\"}, {\"id\": 12, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/pathlib.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/pathlib.py\", \"name\": \"_pytest.pathlib\", \"line\": 62, \"source\": \"from _pytest.pathlib import import_path\", \"symbols\": [\"symlink_or_skip\", \"ImportMode\", \"ImportPathMismatchError\", \"LOCK_TIMEOUT\"], \"line_hint\": \"124:     if sys.platform.startswith(\\\"win32\\\"):\"}, {\"id\": 13, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/hookspec.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/hookspec.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 36, \"source\": \"    from _pytest.python import Function\", \"symbols\": [\"pytest_addhooks\", \"pytest_addoption\", \"pytest_assertion_pass\", \"pytest_assertrepr_compare\"], \"line_hint\": \"646:     example \\\"passed\\\", \\\"skipped\\\", \\\"error\\\" or the empty string.\"}, {\"id\": 14, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/assertion/__init__.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/config/__init__.py\", \"imported\": \"src/_pytest/assertion/__init__.py\", \"name\": \"_pytest.assertion\", \"line\": 312, \"source\": \"        import _pytest.assertion\", \"symbols\": [\"DummyRewriteHook.mark_rewrite\", \"pytest_addoption\", \"pytest_assertrepr_compare\", \"pytest_collection\"], \"line_hint\": \"109:     # so for example not in the master process of pytest-xdist\"}, {\"id\": 15, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/compat.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/compat.py\", \"name\": \"_pytest.compat\", \"line\": 34, \"source\": \"from _pytest.compat import ascii_escaped\", \"symbols\": [\"MODULE_NOT_FOUND_ERROR\", \"STRING_TYPES\", \"_PytestWrapper\", \"NOTSET\"], \"line_hint\": \"54:     \\\"ModuleNotFoundError\\\" if sys.version_info[:2] >= (3, 6) else \\\"ImportError\\\"\"}, {\"id\": 16, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/reports.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/reports.py\", \"name\": \"_pytest.reports\", \"line\": 65, \"source\": \"from _pytest.reports import TerminalRepr\", \"symbols\": [\"TestReport.from_item_and_call\", \"TestReport\", \"TestReport.__init__\", \"TestReport.__repr__\"], \"line_hint\": \"253:         #: actual location of a test item - it might be different from the\"}, {\"id\": 17, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/config/argparsing.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/config/argparsing.py\", \"name\": \"_pytest.config.argparsing\", \"line\": 50, \"source\": \"from _pytest.config.argparsing import Parser\", \"symbols\": [\"Argument\", \"Argument.__init__\", \"Argument.__repr__\", \"Argument._set_opt_strings\"], \"line_hint\": \"201:     \\\"\\\"\\\"class that mimics the necessary behaviour of optparse.Option\"}, {\"id\": 18, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/warnings.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/config/__init__.py\", \"imported\": \"src/_pytest/warnings.py\", \"name\": \"_pytest.warnings\", \"line\": 659, \"source\": \"            from _pytest.warnings import _issue_warning_captured\", \"symbols\": [\"catch_warnings_for_item\", \"pytest_addoption\", \"pytest_collection\", \"pytest_configure\"], \"line_hint\": \"64:         help=\\\"set which warnings to report, see -W option of python itself.\\\",\"}, {\"id\": 19, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/helpconfig.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/config/__init__.py\", \"imported\": \"src/_pytest/helpconfig.py\", \"name\": \"_pytest.helpconfig\", \"line\": 893, \"source\": \"                from _pytest.helpconfig import showversion\", \"symbols\": [\"pytest_addoption\", \"pytest_cmdline_main\", \"pytest_cmdline_parse\", \"pytest_report_header\"], \"line_hint\": \"92:         help='override ini option with \\\"option=value\\\" style, e.g. `-o xfail_strict=True -o cache_dir=cache`.',\"}, {\"id\": 20, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/logging.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/logging.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 27, \"source\": \"from _pytest.fixtures import FixtureRequest\", \"symbols\": [\"LoggingPlugin.pytest_collection\", \"LoggingPlugin.pytest_runtest_call\", \"LoggingPlugin.pytest_runtest_logfinish\", \"LoggingPlugin.pytest_runtest_logreport\"], \"line_hint\": \"212:             \\\"Not set by default, so it depends on the root/parent log handler's\\\"\"}, {\"id\": 21, \"from\": \"src/_pytest/python.py\", \"path\": \"src/pytest/__init__.py\", \"direction\": \"imported_by\", \"importer\": \"src/pytest/__init__.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 32, \"source\": \"from _pytest.python import Class\", \"symbols\": [\"__all__\", \"set_trace\"], \"line_hint\": \"31: from _pytest.outcomes import xfail\"}, {\"id\": 22, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/stepwise.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/stepwise.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 6, \"source\": \"from _pytest.config import Config\", \"symbols\": [\"StepwisePlugin.pytest_collection_modifyitems\", \"StepwisePlugin.pytest_report_collectionfinish\", \"StepwisePlugin.pytest_runtest_logreport\", \"StepwisePlugin.pytest_sessionfinish\"], \"line_hint\": \"90:                 # Remove test from the failed ones (if it exists) and unset the skip option\"}, {\"id\": 23, \"from\": \"src/_pytest/assertion/rewrite.py\", \"path\": \"src/_pytest/assertion/util.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/assertion/rewrite.py\", \"imported\": \"src/_pytest/assertion/util.py\", \"name\": \"_pytest.assertion.util\", \"line\": 30, \"source\": \"from _pytest.assertion import util\", \"symbols\": [\"_assertion_pass\", \"_compare_eq_any\", \"_compare_eq_cls\", \"_compare_eq_dict\"], \"line_hint\": \"35:     Normally all embedded newlines are escaped, however there are\"}, {\"id\": 24, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/warning_types.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/warning_types.py\", \"name\": \"_pytest.warning_types\", \"line\": 66, \"source\": \"from _pytest.warning_types import PytestCollectionWarning\", \"symbols\": [\"PytestUnknownMarkWarning\", \"PYTESTER_COPY_EXAMPLE\", \"PytestAssertRewriteWarning\", \"PytestCacheWarning\"], \"line_hint\": \"81:     See https://docs.pytest.org/en/latest/mark.html for details.\"}, {\"id\": 25, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/faulthandler.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/faulthandler.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 8, \"source\": \"from _pytest.config import Config\", \"symbols\": [\"FaultHandlerHooks.pytest_configure\", \"FaultHandlerHooks.pytest_enter_pdb\", \"FaultHandlerHooks.pytest_exception_interact\", \"FaultHandlerHooks.pytest_runtest_protocol\"], \"line_hint\": \"77:             # pytest-xdist monkeypatches sys.stderr with an object that is not an actual file.\"}, {\"id\": 26, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/debugging.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/debugging.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 13, \"source\": \"from _pytest.config import Config\", \"symbols\": [\"PdbInvoke.pytest_exception_interact\", \"PdbInvoke.pytest_internalerror\", \"PdbTrace.pytest_pyfunc_call\", \"maybe_wrap_pytest_function_for_tracing\"], \"line_hint\": \"58:         help=\\\"Immediately break when running each test.\\\",\"}, {\"id\": 27, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/setupplan.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/setupplan.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 8, \"source\": \"from _pytest.fixtures import FixtureDef\", \"symbols\": [\"pytest_addoption\", \"pytest_cmdline_main\", \"pytest_fixture_setup\"], \"line_hint\": \"30:         fixturedef.cached_result = (None, my_cache_key, None)\"}, {\"id\": 28, \"from\": \"src/_pytest/nodes.py\", \"path\": \"src/_pytest/assertion/truncate.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/assertion/truncate.py\", \"imported\": \"src/_pytest/nodes.py\", \"name\": \"_pytest.nodes\", \"line\": 11, \"source\": \"from _pytest.nodes import Item\", \"symbols\": [\"_running_on_ci\", \"_should_truncate_item\", \"DEFAULT_MAX_CHARS\", \"DEFAULT_MAX_LINES\"], \"line_hint\": \"5: ~8 terminal lines, unless running in \\\"-vv\\\" mode or running on CI.\"}, {\"id\": 29, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/recwarn.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/recwarn.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 16, \"source\": \"from _pytest.fixtures import yield_fixture\", \"symbols\": [\"WarningsChecker\", \"WarningsChecker.__exit__\", \"WarningsChecker.__init__\", \"WarningsRecorder\"], \"line_hint\": \"110:         Traceback (most recent call last):\"}, {\"id\": 30, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/resultlog.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/resultlog.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 9, \"source\": \"from _pytest.config import Config\", \"symbols\": [\"ResultLog.pytest_collectreport\", \"ResultLog.pytest_internalerror\", \"ResultLog.pytest_runtest_logreport\", \"pytest_addoption\"], \"line_hint\": \"85:         elif report.skipped:\"}, {\"id\": 31, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/tmpdir.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/tmpdir.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 16, \"source\": \"from _pytest.fixtures import FixtureRequest\", \"symbols\": [\"pytest_configure\", \"TempPathFactory\", \"TempPathFactory._ensure_relative_to_basetemp\", \"TempPathFactory.from_config\"], \"line_hint\": \"128:     in the current environment (see #1010).\"}, {\"id\": 32, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/deprecated.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/deprecated.py\", \"name\": \"_pytest.deprecated\", \"line\": 51, \"source\": \"from _pytest.deprecated import FUNCARGNAMES\", \"symbols\": [\"PYTEST_COLLECT_MODULE\", \"COLLECT_DIRECTORY_HOOK\", \"DEPRECATED_EXTERNAL_PLUGINS\", \"FILLFUNCARGS\"], \"line_hint\": \"15: # set of plugins which have been integrated into the core; we use this list to ignore\"}, {\"id\": 33, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/pastebin.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/pastebin.py\", \"imported\": \"src/_pytest/config/__init__.py\", \"name\": \"_pytest.config\", \"line\": 8, \"source\": \"from _pytest.config import Config\", \"symbols\": [\"pastebinfile_key\", \"pytest_addoption\", \"pytest_configure\", \"pytest_terminal_summary\"], \"line_hint\": \"37:         # when using pytest-xdist, for example\"}, {\"id\": 34, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/config/findpaths.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/config/__init__.py\", \"imported\": \"src/_pytest/config/findpaths.py\", \"name\": \"src._pytest.config.findpaths\", \"line\": 36, \"source\": \"from .findpaths import determine_setup\", \"symbols\": [\"CFG_PYTEST_SECTION\", \"_parse_ini_config\", \"determine_setup\", \"get_common_ancestor\"], \"line_hint\": \"71:             # however we need to convert all scalar values to str for compatibility with the rest\"}, {\"id\": 35, \"from\": \"src/_pytest/fixtures.py\", \"path\": \"src/_pytest/setuponly.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/setuponly.py\", \"imported\": \"src/_pytest/fixtures.py\", \"name\": \"_pytest.fixtures\", \"line\": 10, \"source\": \"from _pytest.fixtures import FixtureDef\", \"symbols\": [\"pytest_addoption\", \"pytest_cmdline_main\", \"pytest_fixture_post_finalizer\", \"pytest_fixture_setup\"], \"line_hint\": \"46:             fixturedef.cached_param = param  # type: ignore[attr-defined] # noqa: F821\"}, {\"id\": 36, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/_io/saferepr.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/_io/saferepr.py\", \"name\": \"_pytest._io.saferepr\", \"line\": 33, \"source\": \"from _pytest._io.saferepr import saferepr\", \"symbols\": [\"AlwaysDispatchingPrettyPrinter\", \"AlwaysDispatchingPrettyPrinter._format\", \"SafeRepr\", \"SafeRepr.__init__\"], \"line_hint\": \"82:     care to never raise exceptions itself.  This function is a wrapper\"}, {\"id\": 37, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/nose.py\", \"direction\": \"imported_by\", \"importer\": \"src/_pytest/nose.py\", \"imported\": \"src/_pytest/python.py\", \"name\": \"_pytest.python\", \"line\": 2, \"source\": \"from _pytest import python\", \"symbols\": [\"pytest_runtest_setup\", \"call_optional\", \"is_potential_nosetest\", \"teardown_nose\"], \"line_hint\": \"28:         item, unittest.TestCaseFunction\"}, {\"id\": 38, \"from\": \"src/_pytest/mark/evaluate.py\", \"path\": \"src/_pytest/store.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/mark/evaluate.py\", \"imported\": \"src/_pytest/store.py\", \"name\": \"_pytest.store\", \"line\": 15, \"source\": \"from _pytest.store import StoreKey\", \"symbols\": [\"StoreKey\", \"D\", \"Store\", \"Store.__contains__\"], \"line_hint\": \"9: __all__ = [\\\"Store\\\", \\\"StoreKey\\\"]\"}, {\"id\": 39, \"from\": \"src/_pytest/config/__init__.py\", \"path\": \"src/_pytest/config/exceptions.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/config/__init__.py\", \"imported\": \"src/_pytest/config/exceptions.py\", \"name\": \"src._pytest.config.exceptions\", \"line\": 34, \"source\": \"from .exceptions import PrintHelp\", \"symbols\": [\"PrintHelp\", \"UsageError\"], \"line_hint\": \"6:     \\\"\\\"\\\"Raised when pytest should print it's help to skip the rest of the\"}, {\"id\": 40, \"from\": \"src/_pytest/runner.py\", \"path\": \"src/_pytest/timing.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/runner.py\", \"imported\": \"src/_pytest/timing.py\", \"name\": \"_pytest.timing\", \"line\": 22, \"source\": \"from _pytest import timing\", \"symbols\": [\"__all__\"], \"line_hint\": \"7: Fixture \\\"mock_timinig\\\" also interacts with this module for pytest's own tests.\"}, {\"id\": 41, \"from\": \"src/_pytest/mark/evaluate.py\", \"path\": \"src/_pytest/_code/__init__.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/mark/evaluate.py\", \"imported\": \"src/_pytest/_code/__init__.py\", \"name\": \"_pytest._code\", \"line\": 27, \"source\": \"        import _pytest._code\", \"symbols\": [\"__all__\"], \"line_hint\": \"1: \\\"\\\"\\\"Python inspection/code generation API.\\\"\\\"\\\"\"}, {\"id\": 42, \"from\": \"src/_pytest/python.py\", \"path\": \"src/_pytest/_io/__init__.py\", \"direction\": \"imports\", \"importer\": \"src/_pytest/python.py\", \"imported\": \"src/_pytest/_io/__init__.py\", \"name\": \"_pytest._io\", \"line\": 32, \"source\": \"from _pytest._io import TerminalWriter\", \"symbols\": [\"__all__\"], \"line_hint\": \"1: from .terminalwriter import get_terminal_width\"}]}",
+  "neighbors": 42,
+  "action_estimate": 8716,
+  "query_estimate": 2902
+}

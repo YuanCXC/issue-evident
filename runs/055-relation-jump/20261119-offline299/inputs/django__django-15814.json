@@ -1,0 +1,2034 @@
+{
+  "online": {
+    "issue": "QuerySet.only() after select_related() crash on proxy models.\nDescription\n\t\nWhen I optimize a query using select_related() and only() methods from the proxy model I encounter an error:\nWindows 10; Python 3.10; Django 4.0.5\nTraceback (most recent call last):\n File \"D:\\study\\django_college\\manage.py\", line 22, in <module>\n\tmain()\n File \"D:\\study\\django_college\\manage.py\", line 18, in main\n\texecute_from_command_line(sys.argv)\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\core\\management\\__init__.py\", line 446, in execute_from_command_line\n\tutility.execute()\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\core\\management\\__init__.py\", line 440, in execute\n\tself.fetch_command(subcommand).run_from_argv(self.argv)\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\core\\management\\base.py\", line 414, in run_from_argv\n\tself.execute(*args, **cmd_options)\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\core\\management\\base.py\", line 460, in execute\n\toutput = self.handle(*args, **options)\n File \"D:\\study\\django_college\\project\\users\\management\\commands\\test_proxy.py\", line 9, in handle\n\tobjs = list(AnotherModel.objects.select_related(\"custom\").only(\"custom__name\").all())\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\db\\models\\query.py\", line 302, in __len__\n\tself._fetch_all()\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\db\\models\\query.py\", line 1507, in _fetch_all\n\tself._result_cache = list(self._iterable_class(self))\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\db\\models\\query.py\", line 71, in __iter__\n\trelated_populators = get_related_populators(klass_info, select, db)\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\db\\models\\query.py\", line 2268, in get_related_populators\n\trel_cls = RelatedPopulator(rel_klass_info, select, db)\n File \"D:\\Anaconda3\\envs\\django\\lib\\site-packages\\django\\db\\models\\query.py\", line 2243, in __init__\n\tself.pk_idx = self.init_list.index(self.model_cls._meta.pk.attname)\nValueError: 'id' is not in list\nModels:\nclass CustomModel(models.Model):\n\tname = models.CharField(max_length=16)\nclass ProxyCustomModel(CustomModel):\n\tclass Meta:\n\t\tproxy = True\nclass AnotherModel(models.Model):\n\tcustom = models.ForeignKey(\n\t\tProxyCustomModel,\n\t\ton_delete=models.SET_NULL,\n\t\tnull=True,\n\t\tblank=True,\n\t)\nCommand:\nclass Command(BaseCommand):\n\tdef handle(self, *args, **options):\n\t\tlist(AnotherModel.objects.select_related(\"custom\").only(\"custom__name\").all())\nAt django/db/models/sql/query.py in 745 line there is snippet:\nopts = cur_model._meta\nIf I replace it by \nopts = cur_model._meta.concrete_model._meta\nall works as expected.\n",
+    "seeds": [
+      "django/db/models/query.py",
+      "django/db/models/sql/query.py",
+      "django/db/models/sql/compiler.py",
+      "django/db/models/options.py",
+      "django/db/models/base.py",
+      "django/core/management/base.py",
+      "django/db/models/sql/subqueries.py",
+      "django/db/models/fields/related.py",
+      "django/db/models/fields/__init__.py",
+      "django/db/models/fields/related_descriptors.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "QuerySet._merge_known_related_objects",
+          "QuerySet._prefetch_related_objects",
+          "QuerySet.select_related",
+          "RawQuerySet._prefetch_related_objects"
+        ],
+        "source": "98:         init_list = [\n99:             f[0].target.attname for f in select[model_fields_start:model_fields_end]\n100:         ]\n101:         related_populators = get_related_populators(klass_info, select, db)\n102:         known_related_objects = [\n103:             (\n104:                 field,\n2621:     iterators = []\n2622:     related_klass_infos = klass_info.get(\"related_klass_infos\", [])\n2623:     for rel_klass_info in related_klass_infos:\n2624:         rel_cls = RelatedPopulator(rel_klass_info, select, db)\n2625:         iterators.append(rel_cls)\n2626:     return iterators"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "Query.add_select_related",
+          "Query.check_related_objects",
+          "Query.get_meta",
+          "Query.output_field"
+        ],
+        "source": "737:         must_include = {orig_opts.concrete_model: {orig_opts.pk}}\n738:         for field_name in field_names:\n739:             parts = field_name.split(LOOKUP_SEP)\n740:             cur_model = self.model._meta.concrete_model\n741:             opts = orig_opts\n742:             for name in parts[:-1]:\n743:                 old_model = cur_model\n754:                 # (if it's not a reverse relation) to the things we select.\n755:                 if not is_reverse_o2o(source):\n756:                     must_include[old_model].add(source)\n757:                 add_to_dict(must_include, cur_model, opts.pk)\n758:             field = opts.get_field(parts[-1])\n759:             is_reverse_object = field.auto_created and not field.concrete\n760:             model = field.related_model if is_reverse_object else field.model"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_select_for_update_of_arguments._get_parent_klass_info",
+          "SQLCompiler.get_related_selections._get_field_choices",
+          "SQLCompiler.get_related_selections.get_related_klass_infos",
+          "SQLCompiler.get_select_for_update_of_arguments._get_field_choices"
+        ],
+        "source": "1204:         \"\"\"\n1205: \n1206:         def _get_parent_klass_info(klass_info):\n1207:             concrete_model = klass_info[\"model\"]._meta.concrete_model\n1208:             for parent_model, parent_link in concrete_model._meta.parents.items():\n1209:                 parent_list = parent_model._meta.get_parent_list()\n1210:                 yield {\n1230:             select_fields is filled recursively, so it also contains fields\n1231:             from the parent models.\n1232:             \"\"\"\n1233:             concrete_model = klass_info[\"model\"]._meta.concrete_model\n1234:             for select_index in klass_info[\"select_fields\"]:\n1235:                 if self.select[select_index][0].target.model == concrete_model:\n1236:                     return self.select[select_index][0]"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "Options._get_default_pk_class",
+          "Options.fields.is_not_a_generic_foreign_key",
+          "Options.get_base_chain",
+          "Options.get_field"
+        ],
+        "source": "621:         for field in fields:\n622:             res[field.name] = field\n623:             # Due to the way Django's internals work, get_field() should also\n624:             # be able to fetch a field by attname. In the case of a concrete\n625:             # field with relation, includes the *_id name too\n626:             try:\n627:                 res[field.attname] = field\n636:         for field in fields:\n637:             res[field.name] = field\n638:             # Due to the way Django's internals work, get_field() should also\n639:             # be able to fetch a field by attname. In the case of a concrete\n640:             # field with relation, includes the *_id name too\n641:             try:\n642:                 res[field.attname] = field"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._check_property_name_related_field_accessor_clashes",
+          "Model._get_field_value_map",
+          "ModelStateCacheDescriptor.__set_name__",
+          "Model._check_field_name_clashes"
+        ],
+        "source": "493:         # overrides it. It should be one or the other; don't duplicate the work\n494:         # The reason for the kwargs check is that standard iterator passes in by\n495:         # args, and instantiation for iteration is 33% faster.\n496:         if len(args) > len(opts.concrete_fields):\n497:             # Daft, but matches old exception sans the err msg.\n498:             raise IndexError(\"Number of args exceeds number of fields\")\n499: \n1690:             f for f in cls._meta.local_fields if f.name == \"id\" and f != cls._meta.pk\n1691:         ]\n1692:         # fields is empty or consists of the invalid \"id\" field\n1693:         if fields and not fields[0].primary_key and cls._meta.pk.name == \"id\":\n1694:             return [\n1695:                 checks.Error(\n1696:                     \"'id' can only be used as a field name if the field also \""
+      },
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "BaseCommand.run_from_argv",
+          "BaseCommand.__init__",
+          "BaseCommand.execute",
+          "BaseCommand.get_version"
+        ],
+        "source": "200:        SQL statements, will be wrapped in ``BEGIN`` and ``COMMIT``.\n201: \n202:     4. If ``handle()`` or ``execute()`` raised any exception (e.g.\n203:        ``CommandError``), ``run_from_argv()`` will  instead print an error\n204:        message to ``stderr``.\n205: \n206:     Thus, the ``handle()`` method is typically the starting point for\n583:                 )\n584:             )\n585:             self.stdout.write(\n586:                 self.style.NOTICE(\"Run 'python manage.py migrate' to apply them.\")\n587:             )\n588: \n589:     def handle(self, *args, **options):"
+      },
+      {
+        "path": "django/db/models/sql/subqueries.py",
+        "symbols": [
+          "UpdateQuery.get_related_updates",
+          "AggregateQuery.__init__",
+          "DeleteQuery",
+          "DeleteQuery.delete_batch"
+        ],
+        "source": "25: \n26:     def delete_batch(self, pk_list, using):\n27:         \"\"\"\n28:         Set up and execute delete queries for all the objects in pk_list.\n29: \n30:         More than one physical query may be executed if there are a\n31:         lot of values in pk_list.\n134:             query = UpdateQuery(model)\n135:             query.values = values\n136:             if self.related_ids is not None:\n137:                 query.add_filter(\"pk__in\", self.related_ids[model])\n138:             result.append(query)\n139:         return result\n140: "
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.get_db_prep_value",
+          "RelatedField.get_cache_name",
+          "ForeignKey.get_attname",
+          "ForeignKey.get_attname_column"
+        ],
+        "source": "185:         return errors\n186: \n187:     def _check_relation_model_exists(self):\n188:         rel_is_missing = self.remote_field.model not in self.opts.apps.get_models()\n189:         rel_is_string = isinstance(self.remote_field.model, str)\n190:         model_name = (\n191:             self.remote_field.model\n298:         # Check clashes between accessors/reverse query names of `field` and\n299:         # any other field accessor -- i. e. Model.foreign accessor clashes with\n300:         # Model.m2m accessor.\n301:         potential_clashes = (r for r in rel_opts.related_objects if r.field is not self)\n302:         for clash_field in potential_clashes:\n303:             # i.e. \"app_label.Model.m2m\".\n304:             clash_name = \"%s.%s\" % ("
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "AutoFieldMixin.get_db_prep_value",
+          "BinaryField.get_db_prep_value",
+          "CharField._check_max_length_attribute",
+          "CharField.get_prep_value"
+        ],
+        "source": "97: # Code that introspects values, or does other dynamic things, should use\n98: # attname. For example, this gets the primary key value of object \"obj\":\n99: #\n100: #     getattr(obj, opts.pk.attname)\n101: \n102: \n103: def _empty(of_cls):\n2303:         self.allow_unicode = allow_unicode\n2304:         if self.allow_unicode:\n2305:             self.default_validators = [validators.validate_unicode_slug]\n2306:         super().__init__(*args, max_length=max_length, db_index=db_index, **kwargs)\n2307: \n2308:     def deconstruct(self):\n2309:         name, path, args, kwargs = super().deconstruct()"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "ForeignKeyDeferredAttribute.__set__",
+          "ManyToManyDescriptor.related_manager_cache_key",
+          "ReverseManyToOneDescriptor.related_manager_cache_key",
+          "ForeignKeyDeferredAttribute"
+        ],
+        "source": "321:             # Because it's a parent link, all the data is available in the\n322:             # instance, so populate the parent model with this data.\n323:             rel_model = self.field.remote_field.model\n324:             fields = [field.attname for field in rel_model._meta.concrete_fields]\n325: \n326:             # If any of the related model's fields are deferred, fallback to\n327:             # fetching all fields from the related model. This avoids a query\n347:                 if field.primary_key and field.remote_field\n348:             ]\n349:             for field in inherited_pk_fields:\n350:                 rel_model_pk_name = field.remote_field.model._meta.pk.attname\n351:                 raw_value = (\n352:                     getattr(value, rel_model_pk_name) if value is not None else None\n353:                 )"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "ManagementUtility.fetch_command",
+          "ManagementUtility.__init__",
+          "ManagementUtility.execute",
+          "ManagementUtility.main_help_text"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "440:             self.fetch_command(subcommand).run_from_argv(self.argv)"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "GenericForeignKey.get_cache_name",
+          "GenericForeignKey._check_field_name",
+          "GenericForeignKey._check_object_id_field",
+          "GenericForeignKey.get_forward_related_filter"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "520:     def bulk_related_objects(self, objs, using=DEFAULT_DB_ALIAS):"
+      },
+      {
+        "path": "django/db/models/deletion.py",
+        "symbols": [
+          "Collector.clear_restricted_objects_from_set",
+          "Collector.related_objects",
+          "ProtectedError.__init__",
+          "RestrictedError.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "336:                             (rf.attname for rf in rel.field.foreign_related_fields)"
+      },
+      {
+        "path": "django/db/models/query_utils.py",
+        "symbols": [
+          "select_related_descend",
+          "DeferredAttribute.__get__",
+          "DeferredAttribute.__init__",
+          "FilteredRelation.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "328:             or opts.concrete_model in model._meta.get_parent_list()"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseModelFormSet._get_to_python",
+          "BaseModelFormSet.get_date_error_message",
+          "BaseModelFormSet.get_form_error",
+          "BaseModelFormSet.get_unique_error_message"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "700:         If the field is a related field, fetch the concrete field's (that"
+      },
+      {
+        "path": "django/core/management/commands/inspectdb.py",
+        "symbols": [
+          "Command.get_field_type",
+          "Command.get_meta",
+          "Command.handle_inspection.table2model",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "4: from django.core.management.base import BaseCommand, CommandError"
+      },
+      {
+        "path": "django/contrib/admin/utils.py",
+        "symbols": [
+          "FieldIsAForeignKeyColumnName",
+          "NestedObjects.__init__",
+          "NestedObjects.can_fast_delete",
+          "NestedObjects.related_objects"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "25:     \"\"\"A field is a foreign key attname, i.e. <FK>_id.\"\"\""
+      },
+      {
+        "path": "django/utils/autoreload.py",
+        "symbols": [
+          "iter_all_python_module_files",
+          "BaseReloader.__init__",
+          "BaseReloader.notify_file_changed",
+          "BaseReloader.run"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "249:         # sys.argv[0] may not exist for several reasons on Windows."
+      },
+      {
+        "path": "django/db/models/fields/reverse_related.py",
+        "symbols": [
+          "ForeignObjectRel.get_cache_name",
+          "ForeignObjectRel.set_field_name",
+          "ForeignObjectRel.get_accessor_name",
+          "ForeignObjectRel.get_path_info"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "20: class ForeignObjectRel(FieldCacheMixin):"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "ModelAdmin.get_list_select_related",
+          "BaseModelAdmin.get_empty_value_display",
+          "BaseModelAdmin.get_field_queryset",
+          "BaseModelAdmin.get_view_on_site_url"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "2402:                             \"related_objects\": get_text_list(objs, _(\"and\")),"
+      },
+      {
+        "path": "django/db/backends/base/schema.py",
+        "symbols": [
+          "BaseDatabaseSchemaEditor._create_index_sql.create_index_name",
+          "BaseDatabaseSchemaEditor._delete_index_sql",
+          "BaseDatabaseSchemaEditor._delete_primary_key_sql",
+          "BaseDatabaseSchemaEditor._get_index_tablespace_sql"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "875:                     self.execute(self._delete_fk_sql(new_rel.related_model, fk_name))"
+      },
+      {
+        "path": "django/contrib/admin/widgets.py",
+        "symbols": [
+          "ForeignKeyRawIdWidget.__init__",
+          "ForeignKeyRawIdWidget.base_url_parameters",
+          "ForeignKeyRawIdWidget.get_context",
+          "ForeignKeyRawIdWidget.label_and_url_for_value"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "532:             self.field.remote_field, \"field_name\", remote_model_opts.pk.attname"
+      },
+      {
+        "path": "django/core/serializers/base.py",
+        "symbols": [
+          "M2MDeserializationError.__init__",
+          "Serializer.handle_field",
+          "Serializer.handle_fk_field",
+          "Serializer.handle_m2m_field"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "343:             data[Model._meta.pk.attname] = Model._meta.pk.to_python("
+      },
+      {
+        "path": "django/db/migrations/state.py",
+        "symbols": [
+          "ProjectState._get_concrete_models_mapping_and_proxy_models",
+          "ProjectState.get_concrete_model_key",
+          "ModelState.get_index_by_name",
+          "ProjectState._find_concrete_model_from_proxy"
+        ],
+        "distance": 1,
+        "via": "django/db/models/options.py",
+        "line": "53:         related_models.append(opts.concrete_model)"
+      },
+      {
+        "path": "django/core/serializers/python.py",
+        "symbols": [
+          "Serializer._value_from_field",
+          "Serializer.handle_field",
+          "Serializer.handle_fk_field",
+          "Serializer.handle_m2m_field"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "112:                 data[Model._meta.pk.attname] = Model._meta.pk.to_python(d.get(\"pk\"))"
+      },
+      {
+        "path": "django/contrib/admin/views/main.py",
+        "symbols": [
+          "ChangeList.apply_select_related",
+          "ChangeList.get_ordering_field",
+          "ChangeList.get_ordering_field_columns",
+          "ChangeList.get_query_string"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "131:         self.pk_attname = self.lookup_opts.pk.attname"
+      },
+      {
+        "path": "django/core/management/commands/createcachetable.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments",
+          "Command.create_table"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "4: from django.core.management.base import BaseCommand, CommandError"
+      },
+      {
+        "path": "django/core/management/commands/dumpdata.py",
+        "symbols": [
+          "Command.handle.get_objects",
+          "Command.handle",
+          "ProxyModelWarning",
+          "Command"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "216:                     queryset = objects.using(using).order_by(model._meta.pk.name)"
+      },
+      {
+        "path": "django/core/management/utils.py",
+        "symbols": [
+          "get_command_line_option",
+          "get_random_secret_key",
+          "find_command",
+          "handle_extensions"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "114: def get_command_line_option(argv, option):"
+      },
+      {
+        "path": "django/core/cache/backends/db.py",
+        "symbols": [
+          "BaseDatabaseCache.__init__",
+          "BaseDatabaseCache.__init__.CacheEntry",
+          "DatabaseCache._base_delete_many",
+          "DatabaseCache._base_set"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "278:                 last_cache_key = cursor.fetchone()"
+      },
+      {
+        "path": "django/core/management/commands/loaddata.py",
+        "symbols": [
+          "Command.get_fixture_name_and_dirs",
+          "Command.get_targets",
+          "Command.handle",
+          "Command.parse_name"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "14: from django.core.management.base import BaseCommand, CommandError"
+      },
+      {
+        "path": "django/core/management/commands/shell.py",
+        "symbols": [
+          "Command.handle",
+          "Command.python",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/utils/datastructures.py",
+        "line": "6: from django.core.management import BaseCommand, CommandError"
+      },
+      {
+        "path": "django/core/management/commands/migrate.py",
+        "symbols": [
+          "Command.handle",
+          "Command.sync_apps.model_installed",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "216:                         \"  Re-run 'manage.py migrate' if they are not marked as \""
+      },
+      {
+        "path": "django/contrib/admindocs/views.py",
+        "symbols": [
+          "ModelIndexView.get_context_data",
+          "BaseAdminDocsView.get_context_data",
+          "MODEL_METHODS_EXCLUDE",
+          "ModelDetailView.get_context_data"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "356:         for rel in opts.related_objects:"
+      },
+      {
+        "path": "django/db/backends/oracle/operations.py",
+        "symbols": [
+          "DatabaseOperations.cache_key_culling_sql",
+          "DatabaseOperations.max_name_length",
+          "DatabaseOperations.__foreign_key_constraints",
+          "DatabaseOperations._foreign_key_constraints"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "445:         # Oracle's TRUNCATE CASCADE only works with ON DELETE CASCADE foreign"
+      },
+      {
+        "path": "django/core/management/commands/makemigrations.py",
+        "symbols": [
+          "Command.get_relative_path",
+          "Command.handle",
+          "Command.handle_merge",
+          "Command.log_output"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "180:                 \"'python manage.py makemigrations --merge'\" % name_str"
+      },
+      {
+        "path": "django/db/models/fields/files.py",
+        "symbols": [
+          "FileField.get_prep_value",
+          "FieldFile.__init__",
+          "FieldFile._get_file",
+          "FieldFile._set_file"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "420:                         'or run command \"python -m pip install Pillow\".'"
+      },
+      {
+        "path": "django/core/serializers/xml_serializer.py",
+        "symbols": [
+          "Deserializer._get_model_from_node",
+          "Deserializer._handle_fk_field_node",
+          "Deserializer._handle_m2m_field_node",
+          "Serializer.handle_field"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "213:             data[Model._meta.pk.attname] = Model._meta.pk.to_python("
+      },
+      {
+        "path": "django/db/backends/base/operations.py",
+        "symbols": [
+          "BaseDatabaseOperations.cache_key_culling_sql",
+          "BaseDatabaseOperations.max_name_length",
+          "BaseDatabaseOperations.execute_sql_flush",
+          "BaseDatabaseOperations.field_cast_sql"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "86:         Return an SQL query that retrieves the first cache key greater than the"
+      },
+      {
+        "path": "django/db/backends/sqlite3/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor.delete_model",
+          "DatabaseSchemaEditor._alter_field",
+          "DatabaseSchemaEditor._collate_sql",
+          "DatabaseSchemaEditor.add_field"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "465:             for remote_field in opts.related_objects:"
+      },
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation._get_test_db_name",
+          "BaseDatabaseCreation._execute_create_test_db",
+          "BaseDatabaseCreation.get_test_db_clone_settings",
+          "BaseDatabaseCreation.serialize_db_to_string.get_objects"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "40:         from django.core.management import call_command"
+      },
+      {
+        "path": "django/http/request.py",
+        "symbols": [
+          "HttpRequest.get_full_path_info",
+          "QueryDict.__init__",
+          "HttpHeaders.__init__",
+          "HttpHeaders.parse_header_name"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "499:     def fromkeys(cls, iterable, value=\"\", mutable=False, encoding=None):"
+      },
+      {
+        "path": "django/contrib/gis/utils/layermapping.py",
+        "symbols": [
+          "MissingForeignKey",
+          "LayerMapError",
+          "LayerMapping.__init__",
+          "LayerMapping.geometry_field"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "278:                             rel_model._meta.get_field(rel_name)"
+      },
+      {
+        "path": "django/db/backends/postgresql/operations.py",
+        "symbols": [
+          "DatabaseOperations.max_name_length",
+          "DatabaseOperations.last_executed_query",
+          "DatabaseOperations.sequence_reset_by_name_sql",
+          "DatabaseOperations.set_time_zone_sql"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "10:     cast_char_field_without_max_length = \"varchar\""
+      },
+      {
+        "path": "django/contrib/gis/db/models/fields.py",
+        "symbols": [
+          "BaseSpatialField.get_db_prep_value",
+          "BaseSpatialField.get_prep_value",
+          "BaseSpatialField.get_raster_prep_value",
+          "BaseSpatialField.__init__"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "422:         setattr(cls, self.attname, SpatialProxy(gdal.GDALRaster, self))"
+      },
+      {
+        "path": "django/contrib/auth/checks.py",
+        "symbols": [
+          "check_models_permissions",
+          "check_user_model"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "151:                 max_builtin_permission_codename_length - len(opts.model_name)"
+      },
+      {
+        "path": "django/db/migrations/questioner.py",
+        "symbols": [
+          "InteractiveMigrationQuestioner.__init__",
+          "InteractiveMigrationQuestioner.ask_not_null_addition",
+          "InteractiveMigrationQuestioner.ask_not_null_alteration",
+          "InteractiveMigrationQuestioner.ask_rename_model"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "283:                     \"Quit and edit field options in models.py.\","
+      },
+      {
+        "path": "django/db/backends/mysql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_field_type",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_description.to_int",
+          "DatabaseIntrospection.get_table_list"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "152:                     to_int(info.max_len) or line[3],"
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.__init__",
+          "BaseDatabaseWrapper._set_autocommit",
+          "BaseDatabaseWrapper.execute_wrapper",
+          "BaseDatabaseWrapper.get_autocommit"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "704:         no need to access the main database, specifically for test db"
+      },
+      {
+        "path": "django/contrib/contenttypes/models.py",
+        "symbols": [
+          "ContentType.get_all_objects_for_this_type",
+          "ContentTypeManager._get_from_cache",
+          "ContentTypeManager._get_opts",
+          "ContentTypeManager.get_by_natural_key"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "139:     model = models.CharField(_(\"python model class name\"), max_length=100)"
+      },
+      {
+        "path": "django/db/backends/sqlite3/operations.py",
+        "symbols": [
+          "DatabaseOperations._quote_params_for_last_executed_query",
+          "DatabaseOperations.get_db_converters",
+          "DatabaseOperations.last_executed_query",
+          "DatabaseOperations.pk_default_value"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "144:         Only for last_executed_query! Don't use this to execute SQL queries!"
+      },
+      {
+        "path": "django/db/models/manager.py",
+        "symbols": [
+          "BaseManager._get_queryset_methods",
+          "BaseManager._get_queryset_methods.create_method",
+          "BaseManager._get_queryset_methods.create_method.manager_method",
+          "BaseManager.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "158:         # We can't proxy this method through the `QuerySet` like we do for the"
+      },
+      {
+        "path": "django/http/multipartparser.py",
+        "symbols": [
+          "BoundaryIter.__init__",
+          "ChunkIter.__init__",
+          "InterBoundaryIter.__init__",
+          "MultiPartParser.handle_file_complete"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "677:             main_value_pair, params = parse_header_parameters(line.decode())"
+      },
+      {
+        "path": "django/contrib/contenttypes/forms.py",
+        "symbols": [
+          "BaseGenericInlineFormSet.__init__",
+          "BaseGenericInlineFormSet.get_default_prefix",
+          "BaseGenericInlineFormSet",
+          "BaseGenericInlineFormSet.initial_form_count"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "56:         opts = cls.model._meta"
+      },
+      {
+        "path": "django/db/backends/postgresql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_field_type",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_list",
+          "FieldInfo"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "234:                     c2.relname as indexname, idx.*, attr.attname, am.amname,"
+      },
+      {
+        "path": "django/db/migrations/autodetector.py",
+        "symbols": [
+          "MigrationAutodetector._get_dependencies_for_foreign_key",
+          "MigrationAutodetector.__init__",
+          "MigrationAutodetector._build_migration_list",
+          "MigrationAutodetector._generate_added_field"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "1394:     def _get_dependencies_for_foreign_key(app_label, model_name, field, project_state):"
+      },
+      {
+        "path": "django/contrib/admin/checks.py",
+        "symbols": [
+          "ModelAdminChecks._check_list_select_related",
+          "BaseModelAdminChecks._check_field_spec",
+          "BaseModelAdminChecks._check_field_spec_item",
+          "BaseModelAdminChecks._check_prepopulated_fields_key"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "12: from django.forms.models import BaseModelForm, BaseModelFormSet, _get_foreign_key"
+      },
+      {
+        "path": "django/db/models/fields/related_lookups.py",
+        "symbols": [
+          "RelatedIn.as_sql",
+          "RelatedIn.get_prep_lookup",
+          "RelatedIsNull",
+          "RelatedLookupMixin.as_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "80:                 # We need to run the related field's get_prep_value(). Consider"
+      },
+      {
+        "path": "django/db/backends/sqlite3/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection._get_index_columns_orders",
+          "DatabaseIntrospection.get_field_type",
+          "DatabaseIntrospection.get_primary_key_columns",
+          "DatabaseIntrospection.get_table_description"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "13:     \"FieldInfo\", BaseFieldInfo._fields + (\"pk\", \"has_json_constraint\")"
+      },
+      {
+        "path": "django/contrib/auth/management/__init__.py",
+        "symbols": [
+          "_get_all_permissions",
+          "_get_builtin_permissions",
+          "get_default_username",
+          "get_system_username"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "80:             klass, for_concrete_model=False"
+      },
+      {
+        "path": "django/db/backends/mysql/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._set_field_new_type_null_status",
+          "DatabaseSchemaEditor._delete_composed_index",
+          "DatabaseSchemaEditor._rename_field_sql",
+          "DatabaseSchemaEditor.sql_delete_check"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "23:     sql_delete_fk = \"ALTER TABLE %(table)s DROP FOREIGN KEY %(name)s\""
+      },
+      {
+        "path": "django/contrib/auth/models.py",
+        "symbols": [
+          "AbstractUser.get_full_name",
+          "AbstractUser.get_short_name",
+          "GroupManager.get_by_natural_key",
+          "PermissionManager.get_by_natural_key"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "357:     last_name = models.CharField(_(\"last name\"), max_length=150, blank=True)"
+      },
+      {
+        "path": "django/contrib/auth/management/commands/createsuperuser.py",
+        "symbols": [
+          "Command.__init__",
+          "Command._get_input_message",
+          "Command.execute",
+          "Command.get_input_data"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "246:                 \"You can run `manage.py createsuperuser` in your project \""
+      },
+      {
+        "path": "docs/conf.py",
+        "symbols": [
+          "add_module_names",
+          "django_next_version",
+          "html_last_updated_fmt",
+          "intersphinx_cache_limit"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "172: # Links to Python's docs should reference the most recent version of the 3.x"
+      },
+      {
+        "path": "django/db/models/expressions.py",
+        "symbols": [
+          "BaseExpression._output_field_or_none",
+          "BaseExpression._resolve_output_field",
+          "BaseExpression.get_db_converters",
+          "BaseExpression.output_field"
+        ],
+        "distance": 1,
+        "via": "django/db/models/query.py",
+        "line": "459:             return self.output_field.select_format(compiler, sql, params)"
+      },
+      {
+        "path": "django/contrib/auth/migrations/0011_update_proxy_permissions.py",
+        "symbols": [
+          "revert_proxy_model_permissions",
+          "update_proxy_model_permissions",
+          "Migration",
+          "WARNING"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "43:         old_content_type = proxy_content_type if reverse else concrete_content_type"
+      },
+      {
+        "path": "django/db/migrations/executor.py",
+        "symbols": [
+          "MigrationExecutor.__init__",
+          "MigrationExecutor._create_project_state",
+          "MigrationExecutor.detect_soft_applied.should_skip_detecting_model",
+          "MigrationExecutor"
+        ],
+        "distance": 1,
+        "via": "django/core/management/base.py",
+        "line": "360:                     # We have to fetch the model to test with from the"
+      },
+      {
+        "path": "django/db/models/constraints.py",
+        "symbols": [
+          "BaseConstraint.get_violation_error_message",
+          "BaseConstraint.__init__",
+          "BaseConstraint.constraint_sql",
+          "BaseConstraint.create_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/models/sql/query.py",
+        "line": "9: from django.db.models.sql.query import Query"
+      },
+      {
+        "path": "django/core/handlers/asgi.py",
+        "symbols": [
+          "ASGIHandler.__call__",
+          "ASGIHandler.__init__",
+          "ASGIHandler.get_script_prefix",
+          "ASGIHandler.handle"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "222:                 exc_info=sys.exc_info(),"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "CursorWrapper.__init__",
+          "CursorWrapper.__iter__",
+          "CursorWrapper.execute",
+          "DatabaseWrapper._set_autocommit"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "298:             cursor.execute(\"SET foreign_key_checks=0\")"
+      },
+      {
+        "path": "django/db/models/indexes.py",
+        "symbols": [
+          "Index.set_name_with_model",
+          "Index._get_condition_sql",
+          "Index.__init__",
+          "Index.create_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "133:         return schema_editor._delete_index_sql(model, self.name, **kwargs)"
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper.__init__",
+          "DatabaseWrapper._set_autocommit",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_database_version"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "120:         \"CharField\": \"NVARCHAR2(%(max_length)s)\","
+      },
+      {
+        "path": "django/core/cache/backends/base.py",
+        "symbols": [
+          "BaseCache.get_or_set",
+          "BaseCache.__init__",
+          "BaseCache.aget_or_set",
+          "BaseCache.ahas_key"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "230:             # Fetch the value again to avoid a race condition if another caller"
+      },
+      {
+        "path": "django/utils/datastructures.py",
+        "symbols": [
+          "MultiValueDictKeyError",
+          "MultiValueDict.__init__",
+          "MultiValueDict.get",
+          "OrderedSet.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/options.py",
+        "line": "228:         Traceback (most recent call last):"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/__init__.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 19,
+      "source": "from django.core.management.base import (",
+      "symbols": [
+        "ManagementUtility.fetch_command",
+        "ManagementUtility.__init__",
+        "ManagementUtility.execute",
+        "ManagementUtility.main_help_text"
+      ],
+      "line_hint": "440:             self.fetch_command(subcommand).run_from_argv(self.argv)"
+    },
+    {
+      "id": 2,
+      "from": "django/db/models/base.py",
+      "path": "django/contrib/contenttypes/fields.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/fields.py",
+      "imported": "django/db/models/base.py",
+      "name": "django.db.models.base",
+      "line": 10,
+      "source": "from django.db.models.base import ModelBase, make_foreign_order_accessors",
+      "symbols": [
+        "GenericForeignKey.get_cache_name",
+        "GenericForeignKey._check_field_name",
+        "GenericForeignKey._check_object_id_field",
+        "GenericForeignKey.get_forward_related_filter"
+      ],
+      "line_hint": "520:     def bulk_related_objects(self, objs, using=DEFAULT_DB_ALIAS):"
+    },
+    {
+      "id": 3,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/deletion.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/deletion.py",
+      "name": "django.db.models.deletion",
+      "line": 25,
+      "source": "from django.db.models.deletion import Collector",
+      "symbols": [
+        "Collector.clear_restricted_objects_from_set",
+        "Collector.related_objects",
+        "ProtectedError.__init__",
+        "RestrictedError.__init__"
+      ],
+      "line_hint": "336:                             (rf.attname for rf in rel.field.foreign_related_fields)"
+    },
+    {
+      "id": 4,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/query_utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 28,
+      "source": "from django.db.models.query_utils import FilteredRelation, Q",
+      "symbols": [
+        "select_related_descend",
+        "DeferredAttribute.__get__",
+        "DeferredAttribute.__init__",
+        "FilteredRelation.__init__"
+      ],
+      "line_hint": "328:             or opts.concrete_model in model._meta.get_parent_list()"
+    },
+    {
+      "id": 5,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/reverse_related.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/reverse_related.py",
+      "name": "django.db.models.fields.reverse_related",
+      "line": 38,
+      "source": "from .reverse_related import ForeignObjectRel, ManyToManyRel, ManyToOneRel, OneToOneRel",
+      "symbols": [
+        "ForeignObjectRel.get_cache_name",
+        "ForeignObjectRel.set_field_name",
+        "ForeignObjectRel.get_accessor_name",
+        "ForeignObjectRel.get_path_info"
+      ],
+      "line_hint": "20: class ForeignObjectRel(FieldCacheMixin):"
+    },
+    {
+      "id": 6,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/inspectdb.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/inspectdb.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.get_field_type",
+        "Command.get_meta",
+        "Command.handle_inspection.table2model",
+        "Command.handle"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 7,
+      "from": "django/db/models/options.py",
+      "path": "django/db/migrations/state.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 15,
+      "source": "from django.db.models.options import DEFAULT_NAMES, normalize_together",
+      "symbols": [
+        "ProjectState._get_concrete_models_mapping_and_proxy_models",
+        "ProjectState.get_concrete_model_key",
+        "ModelState.get_index_by_name",
+        "ProjectState._find_concrete_model_from_proxy"
+      ],
+      "line_hint": "53:         related_models.append(opts.concrete_model)"
+    },
+    {
+      "id": 8,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/utils.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/utils.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 12,
+      "source": "from .base import CommandError, CommandParser",
+      "symbols": [
+        "get_command_line_option",
+        "get_random_secret_key",
+        "find_command",
+        "handle_extensions"
+      ],
+      "line_hint": "114: def get_command_line_option(argv, option):"
+    },
+    {
+      "id": 9,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/files.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/files.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 11,
+      "source": "from django.db.models.fields import Field",
+      "symbols": [
+        "FileField.get_prep_value",
+        "FieldFile.__init__",
+        "FieldFile._get_file",
+        "FieldFile._set_file"
+      ],
+      "line_hint": "420:                         'or run command \"python -m pip install Pillow\".'"
+    },
+    {
+      "id": 10,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/dumpdata.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/dumpdata.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle.get_objects",
+        "Command.handle",
+        "ProxyModelWarning",
+        "Command"
+      ],
+      "line_hint": "216:                     queryset = objects.using(using).order_by(model._meta.pk.name)"
+    },
+    {
+      "id": 11,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/createcachetable.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/createcachetable.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments",
+        "Command.create_table"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 12,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/migrate.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 6,
+      "source": "from django.core.management.base import BaseCommand, CommandError, no_translations",
+      "symbols": [
+        "Command.handle",
+        "Command.sync_apps.model_installed",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "216:                         \"  Re-run 'manage.py migrate' if they are not marked as \""
+    },
+    {
+      "id": 13,
+      "from": "django/core/management/base.py",
+      "path": "django/db/migrations/questioner.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/questioner.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import OutputWrapper",
+      "symbols": [
+        "InteractiveMigrationQuestioner.__init__",
+        "InteractiveMigrationQuestioner.ask_not_null_addition",
+        "InteractiveMigrationQuestioner.ask_not_null_alteration",
+        "InteractiveMigrationQuestioner.ask_rename_model"
+      ],
+      "line_hint": "283:                     \"Quit and edit field options in models.py.\","
+    },
+    {
+      "id": 14,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/loaddata.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 14,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.get_fixture_name_and_dirs",
+        "Command.get_targets",
+        "Command.handle",
+        "Command.parse_name"
+      ],
+      "line_hint": "14: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 15,
+      "from": "django/db/models/options.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 12,
+      "source": "from django.utils.datastructures import ImmutableList, OrderedSet",
+      "symbols": [
+        "MultiValueDictKeyError",
+        "MultiValueDict.__init__",
+        "MultiValueDict.get",
+        "OrderedSet.__init__"
+      ],
+      "line_hint": "228:         Traceback (most recent call last):"
+    },
+    {
+      "id": 16,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/makemigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 8,
+      "source": "from django.core.management.base import BaseCommand, CommandError, no_translations",
+      "symbols": [
+        "Command.get_relative_path",
+        "Command.handle",
+        "Command.handle_merge",
+        "Command.log_output"
+      ],
+      "line_hint": "180:                 \"'python manage.py makemigrations --merge'\" % name_str"
+    },
+    {
+      "id": 17,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/contrib/admin/helpers.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/helpers.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 13,
+      "source": "from django.db.models.fields.related import (",
+      "symbols": [
+        "AdminErrorList.__init__",
+        "AdminErrorList",
+        "AdminField.__init__",
+        "AdminReadonlyField.__init__"
+      ],
+      "line_hint": "509:                 parent._meta.auto_field or not parent._meta.model._meta.pk.editable"
+    },
+    {
+      "id": 18,
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/auth/management/commands/createsuperuser.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/management/commands/createsuperuser.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 12,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.__init__",
+        "Command._get_input_message",
+        "Command.execute",
+        "Command.get_input_data"
+      ],
+      "line_hint": "246:                 \"You can run `manage.py createsuperuser` in your project \""
+    },
+    {
+      "id": 19,
+      "from": "django/db/models/base.py",
+      "path": "django/contrib/admin/sites.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/db/models/base.py",
+      "name": "django.db.models.base",
+      "line": 11,
+      "source": "from django.db.models.base import ModelBase",
+      "symbols": [
+        "AdminSite.get_app_list",
+        "AdminSite.__init__",
+        "AdminSite.app_index",
+        "AdminSite.get_action"
+      ],
+      "line_hint": "489:             info = (app_label, model._meta.model_name)"
+    },
+    {
+      "id": 20,
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/gis/management/commands/ogrinspect.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/management/commands/ogrinspect.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "ListOptionAction.__call__",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 21,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/fields/related_lookups.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/fields/related_lookups.py",
+      "name": "django.db.models.fields.related_lookups",
+      "line": 33,
+      "source": "from django.db.models.fields.related_lookups import MultiColSource",
+      "symbols": [
+        "RelatedIn.as_sql",
+        "RelatedIn.get_prep_lookup",
+        "RelatedIsNull",
+        "RelatedLookupMixin.as_sql"
+      ],
+      "line_hint": "80:                 # We need to run the related field's get_prep_value(). Consider"
+    },
+    {
+      "id": 22,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/manager.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/manager.py",
+      "name": "django.db.models.manager",
+      "line": 322,
+      "source": "        from django.db.models.manager import Manager",
+      "symbols": [
+        "BaseManager._get_queryset_methods",
+        "BaseManager._get_queryset_methods.create_method",
+        "BaseManager._get_queryset_methods.create_method.manager_method",
+        "BaseManager.__init__"
+      ],
+      "line_hint": "158:         # We can't proxy this method through the `QuerySet` like we do for the"
+    },
+    {
+      "id": 23,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 26,
+      "source": "from django.db.models.expressions import Case, F, Ref, Value, When",
+      "symbols": [
+        "BaseExpression._output_field_or_none",
+        "BaseExpression._resolve_output_field",
+        "BaseExpression.get_db_converters",
+        "BaseExpression.output_field"
+      ],
+      "line_hint": "459:             return self.output_field.select_format(compiler, sql, params)"
+    },
+    {
+      "id": 24,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/constraints.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/constraints.py",
+      "imported": "django/db/models/sql/query.py",
+      "name": "django.db.models.sql.query",
+      "line": 9,
+      "source": "from django.db.models.sql.query import Query",
+      "symbols": [
+        "BaseConstraint.get_violation_error_message",
+        "BaseConstraint.__init__",
+        "BaseConstraint.constraint_sql",
+        "BaseConstraint.create_sql"
+      ],
+      "line_hint": "9: from django.db.models.sql.query import Query"
+    },
+    {
+      "id": 25,
+      "from": "django/core/management/base.py",
+      "path": "django/db/migrations/executor.py",
+      "direction": "imports",
+      "importer": "django/core/management/base.py",
+      "imported": "django/db/migrations/executor.py",
+      "name": "django.db.migrations.executor",
+      "line": 561,
+      "source": "        from django.db.migrations.executor import MigrationExecutor",
+      "symbols": [
+        "MigrationExecutor.__init__",
+        "MigrationExecutor._create_project_state",
+        "MigrationExecutor.detect_soft_applied.should_skip_detecting_model",
+        "MigrationExecutor"
+      ],
+      "line_hint": "360:                     # We have to fetch the model to test with from the"
+    },
+    {
+      "id": 26,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/squashmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/squashmigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 6,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments",
+        "Command.find_migration"
+      ],
+      "line_hint": "6: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 27,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/makemessages.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemessages.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 13,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "BuildFile.__init__",
+        "Command.handle",
+        "Command.write_po_file",
+        "TranslatableFile.__init__"
+      ],
+      "line_hint": "13: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 28,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/runserver.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/runserver.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 9,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.execute",
+        "Command.get_handler",
+        "Command.handle",
+        "Command.inner_run"
+      ],
+      "line_hint": "123:         # If an exception was silenced in ManagementUtility.execute in order"
+    },
+    {
+      "id": 29,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/lookups.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/lookups.py",
+      "name": "django.db.models.lookups",
+      "line": 34,
+      "source": "from django.db.models.lookups import Lookup",
+      "symbols": [
+        "FieldGetDbPrepValueIterableMixin",
+        "FieldGetDbPrepValueIterableMixin.batch_process_rhs",
+        "FieldGetDbPrepValueIterableMixin.get_prep_lookup",
+        "FieldGetDbPrepValueIterableMixin.process_rhs"
+      ],
+      "line_hint": "258: class FieldGetDbPrepValueIterableMixin(FieldGetDbPrepValueMixin):"
+    },
+    {
+      "id": 30,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 23,
+      "source": "from django.db.models import AutoField, DateField, DateTimeField, sql",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "47: from django.db.models.query import Prefetch, QuerySet, prefetch_related_objects"
+    },
+    {
+      "id": 31,
+      "from": "django/db/models/options.py",
+      "path": "django/db/backends/utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/db/backends/utils.py",
+      "name": "django.db.backends.utils",
+      "line": 171,
+      "source": "        from django.db.backends.utils import truncate_name",
+      "symbols": [
+        "CursorDebugWrapper.debug_sql",
+        "CursorDebugWrapper.execute",
+        "CursorWrapper.__init__",
+        "CursorWrapper.__iter__"
+      ],
+      "line_hint": "120:                 sql = self.db.ops.last_executed_query(self.cursor, sql, params)"
+    },
+    {
+      "id": 32,
+      "from": "django/db/models/query.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 13,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "Settings.__init__",
+        "SettingsReference.__init__",
+        "UserSettingsHolder.__init__",
+        "CSRF_COOKIE_MASKED_DEPRECATED_MSG"
+      ],
+      "line_hint": "58:     A lazy proxy for either global Django settings or a custom settings object."
+    },
+    {
+      "id": 33,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/flush.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/flush.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 34,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/where.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/where.py",
+      "name": "django.db.models.sql.where",
+      "line": 42,
+      "source": "from django.db.models.sql.where import AND, OR, ExtraWhere, NothingNode, WhereNode",
+      "symbols": [
+        "WhereNode.get_db_converters",
+        "WhereNode.output_field",
+        "ExtraWhere.__init__",
+        "ExtraWhere.as_sql"
+      ],
+      "line_hint": "2: Code to manage the creation and SQL rendering of 'where' constraints."
+    },
+    {
+      "id": 35,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/optimizemigration.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/optimizemigration.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 5,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "5: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 36,
+      "from": "django/db/models/options.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 15,
+      "source": "from django.utils.text import camel_case_to_spaces, format_lazy",
+      "symbols": [
+        "get_text_list",
+        "Truncator.__init__",
+        "get_valid_filename",
+        "StreamingBuffer"
+      ],
+      "line_hint": "369:     >>> list(smart_split(r\"Another 'person\\'s' test.\"))"
+    },
+    {
+      "id": 37,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/templates.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/templates.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 13,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "TemplateCommand.handle",
+        "TemplateCommand.handle_template",
+        "TemplateCommand.validate_name",
+        "TemplateCommand"
+      ],
+      "line_hint": "13: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 38,
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/staticfiles/management/commands/collectstatic.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 8,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.delete_file",
+        "Command.set_options",
+        "Command.__init__",
+        "Command.copy_file"
+      ],
+      "line_hint": "151:                     # Add a blank line before the traceback, otherwise it's"
+    },
+    {
+      "id": 39,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/showmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/showmigrations.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand",
+      "symbols": [
+        "Command.handle",
+        "Command.show_list",
+        "Command",
+        "Command._validate_app_names"
+      ],
+      "line_hint": "115:                                 title += \" Run 'manage.py migrate' to finish recording.\""
+    },
+    {
+      "id": 40,
+      "from": "django/db/models/query.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 33,
+      "source": "from django.utils.functional import cached_property, partition",
+      "symbols": [
+        "cached_property.__set_name__",
+        "lazy.__proxy__.__init__",
+        "LazyObject.__init__",
+        "SimpleLazyObject.__init__"
+      ],
+      "line_hint": "98:         Encapsulate a function call and act as a proxy for methods that are"
+    },
+    {
+      "id": 41,
+      "from": "django/db/models/options.py",
+      "path": "django/db/migrations/operations/models.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/models.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 5,
+      "source": "from django.db.models.options import normalize_together",
+      "symbols": [
+        "AlterModelOptions.__init__",
+        "AlterModelOptions.migration_name_fragment",
+        "DeleteModel.migration_name_fragment",
+        "IndexOperation.model_name_lower"
+      ],
+      "line_hint": "392:                 to_field = to_state.apps.get_model(*related_key)._meta.get_field("
+    },
+    {
+      "id": 42,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/text.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/text.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 3,
+      "source": "from django.db.models.fields import CharField, IntegerField",
+      "symbols": [
+        "Replace.__init__",
+        "Concat.__init__",
+        "LPad.__init__",
+        "Left.__init__"
+      ],
+      "line_hint": "3: from django.db.models.fields import CharField, IntegerField"
+    },
+    {
+      "id": 43,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/utils/regex_helper.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/utils/regex_helper.py",
+      "name": "django.utils.regex_helper",
+      "line": 44,
+      "source": "from django.utils.regex_helper import _lazy_re_compile",
+      "symbols": [
+        "flatten_result",
+        "get_quantifier",
+        "next_char",
+        "Choice"
+      ],
+      "line_hint": "67:     pattern_iter = next_char(iter(pattern))"
+    },
+    {
+      "id": 44,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/sqlmigrate.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/sqlmigrate.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 2,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.execute",
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "2: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 45,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/aggregates.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/aggregates.py",
+      "name": "django.db.models.aggregates",
+      "line": 20,
+      "source": "from django.db.models.aggregates import Count",
+      "symbols": [
+        "Aggregate._get_repr_options",
+        "StdDev._get_repr_options",
+        "Variance._get_repr_options",
+        "Aggregate.__init__"
+      ],
+      "line_hint": "32:     empty_result_set_value = None"
+    },
+    {
+      "id": 46,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/json.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/json.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 10,
+      "source": "from . import Field",
+      "symbols": [
+        "JSONField.from_db_value",
+        "JSONField.get_prep_value",
+        "HasKeyLookup.as_sql",
+        "HasKeyOrArrayIndex"
+      ],
+      "line_hint": "410:         return HasKeyOrArrayIndex(self.lhs.lhs, self.lhs.key_name).as_sql("
+    },
+    {
+      "id": 47,
+      "from": "django/core/management/base.py",
+      "path": "django/contrib/auth/management/commands/changepassword.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/management/commands/changepassword.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 6,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command._get_pass",
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "6: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 48,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/testserver.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/testserver.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 2,
+      "source": "from django.core.management.base import BaseCommand",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "1: from django.core.management import call_command"
+    },
+    {
+      "id": 49,
+      "from": "django/db/models/query.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 31,
+      "source": "from django.utils import timezone",
+      "symbols": [
+        "_get_timezone_name",
+        "get_current_timezone_name",
+        "get_default_timezone_name",
+        "get_current_timezone"
+      ],
+      "line_hint": "171:     def __exit__(self, exc_type, exc_value, traceback):"
+    },
+    {
+      "id": 50,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/check.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/check.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 51,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/core/validators.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/core/validators.py",
+      "name": "django.core.validators",
+      "line": 15,
+      "source": "from django.core import checks, exceptions, validators",
+      "symbols": [
+        "BaseValidator.__call__",
+        "BaseValidator.__init__",
+        "FileExtensionValidator.__call__",
+        "FileExtensionValidator.__init__"
+      ],
+      "line_hint": "433: class MaxLengthValidator(BaseValidator):"
+    },
+    {
+      "id": 52,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/compilemessages.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/compilemessages.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 7,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments",
+        "Command.compile_messages"
+      ],
+      "line_hint": "7: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 53,
+      "from": "django/db/models/options.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 16,
+      "source": "from django.utils.translation import override",
+      "symbols": [
+        "get_language_info",
+        "get_language",
+        "get_language_bidi",
+        "get_language_from_path"
+      ],
+      "line_hint": "200:     def __exit__(self, exc_type, exc_value, traceback):"
+    },
+    {
+      "id": 54,
+      "from": "django/db/models/query.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 15,
+      "source": "from django.db import (",
+      "symbols": [
+        "TransactionManagementError",
+        "Atomic.__init__",
+        "get_autocommit",
+        "get_connection"
+      ],
+      "line_hint": "59:     Roll back the most recent savepoint (if one exists). Do nothing if"
+    },
+    {
+      "id": 55,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/dbshell.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/dbshell.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 3,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "3: from django.core.management.base import BaseCommand, CommandError"
+    },
+    {
+      "id": 56,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/sqlsequencereset.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/sqlsequencereset.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 1,
+      "source": "from django.core.management.base import AppCommand",
+      "symbols": [
+        "Command.handle_app_config",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "1: from django.core.management.base import AppCommand"
+    },
+    {
+      "id": 57,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/sqlflush.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/sqlflush.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 1,
+      "source": "from django.core.management.base import BaseCommand",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "1: from django.core.management.base import BaseCommand"
+    },
+    {
+      "id": 58,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/diffsettings.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/diffsettings.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 1,
+      "source": "from django.core.management.base import BaseCommand",
+      "symbols": [
+        "Command.handle",
+        "Command.output_hash",
+        "Command.output_unified",
+        "Command"
+      ],
+      "line_hint": "1: from django.core.management.base import BaseCommand"
+    },
+    {
+      "id": 59,
+      "from": "django/db/models/query.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 14,
+      "source": "from django.core import exceptions",
+      "symbols": [
+        "EmptyResultSet",
+        "FieldError",
+        "ValidationError.__init__",
+        "ValidationError.__iter__"
+      ],
+      "line_hint": "28:     \"\"\"The query returned multiple objects when only one was expected.\"\"\""
+    },
+    {
+      "id": 60,
+      "from": "django/db/models/sql/query.py",
+      "path": "django/db/models/sql/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/sql/datastructures.py",
+      "name": "django.db.models.sql.datastructures",
+      "line": 41,
+      "source": "from django.db.models.sql.datastructures import BaseTable, Empty, Join, MultiJoin",
+      "symbols": [
+        "BaseTable.__init__",
+        "BaseTable.as_sql",
+        "BaseTable",
+        "BaseTable.__eq__"
+      ],
+      "line_hint": "64:         # Along which field (or ForeignObjectRel in the reverse join case)"
+    },
+    {
+      "id": 61,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/datetime.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/datetime.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 5,
+      "source": "from django.db.models.fields import (",
+      "symbols": [
+        "TruncBase.__init__",
+        "TruncBase.as_sql",
+        "TruncBase.convert_value",
+        "Extract.__init__"
+      ],
+      "line_hint": "263:         # DateTimeField is a subclass of DateField so this works for both."
+    },
+    {
+      "id": 62,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/encoding.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 50,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "DjangoUnicodeDecodeError.__init__",
+        "DjangoUnicodeDecodeError",
+        "DjangoUnicodeDecodeError.__str__",
+        "get_system_encoding"
+      ],
+      "line_hint": "31:         # The input is the result of a gettext_lazy() call."
+    },
+    {
+      "id": 63,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/color.py",
+      "direction": "imports",
+      "importer": "django/core/management/base.py",
+      "imported": "django/core/management/color.py",
+      "name": "django.core.management.color",
+      "line": 14,
+      "source": "from django.core.management.color import color_style, no_style",
+      "symbols": [
+        "supports_color.vt_codes_enabled_in_windows_registry",
+        "Style",
+        "color_style",
+        "make_style"
+      ],
+      "line_hint": "40:                 reg_key_value, _ = winreg.QueryValueEx(reg_key, \"VirtualTerminalLevel\")"
+    },
+    {
+      "id": 64,
+      "from": "django/core/management/base.py",
+      "path": "django/core/management/commands/sendtestemail.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/sendtestemail.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 4,
+      "source": "from django.core.management.base import BaseCommand",
+      "symbols": [
+        "Command.handle",
+        "Command",
+        "Command.add_arguments"
+      ],
+      "line_hint": "4: from django.core.management.base import BaseCommand"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"QuerySet.only() after select_related() crash on proxy models.\\nDescription\\n\\t\\nWhen I optimize a query using select_related() and only() methods from the proxy model I encounter an error:\\nWindows 10; Python 3.10; Django 4.0.5\\nTraceback (most recent call last):\\n File \\\"D:\\\\study\\\\django_college\\\\manage.py\\\", line 22, in <module>\\n\\tmain()\\n File \\\"D:\\\\study\\\\django_college\\\\manage.py\\\", line 18, in main\\n\\texecute_from_command_line(sys.argv)\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\core\\\\management\\\\__init__.py\\\", line 446, in execute_from_command_line\\n\\tutility.execute()\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\core\\\\management\\\\__init__.py\\\", line 440, in execute\\n\\tself.fetch_command(subcommand).run_from_argv(self.argv)\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\core\\\\management\\\\base.py\\\", line 414, in run_from_argv\\n\\tself.execute(*args, **cmd_options)\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\core\\\\management\\\\base.py\\\", line 460, in execute\\n\\toutput = self.handle(*args, **options)\\n File \\\"D:\\\\study\\\\django_college\\\\project\\\\users\\\\management\\\\commands\\\\test_proxy.py\\\", line 9, in handle\\n\\tobjs = list(AnotherModel.objects.select_related(\\\"custom\\\").only(\\\"custom__name\\\").all())\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\db\\\\models\\\\query.py\\\", line 302, in __len__\\n\\tself._fetch_all()\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\db\\\\models\\\\query.py\\\", line 1507, in _fetch_all\\n\\tself._result_cache = list(self._iterable_class(self))\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\db\\\\models\\\\query.py\\\", line 71, in __iter__\\n\\trelated_populators = get_related_populators(klass_info, select, db)\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\db\\\\models\\\\query.py\\\", line 2268, in get_related_populators\\n\\trel_cls = RelatedPopulator(rel_klass_info, select, db)\\n File \\\"D:\\\\Anaconda3\\\\envs\\\\django\\\\lib\\\\site-packages\\\\django\\\\db\\\\models\\\\query.py\\\", line 2243, in __init__\\n\\tself.pk_idx = self.init_list.index(self.model_cls._meta.pk.attname)\\nValueError: 'id' is not in list\\nModels:\\nclass CustomModel(models.Model):\\n\\tname = models.CharField(max_length=16)\\nclass ProxyCustomModel(CustomModel):\\n\\tclass Meta:\\n\\t\\tproxy = True\\nclass AnotherModel(models.Model):\\n\\tcustom = models.ForeignKey(\\n\\t\\tProxyCustomModel,\\n\\t\\ton_delete=models.SET_NULL,\\n\\t\\tnull=True,\\n\\t\\tblank=True,\\n\\t)\\nCommand:\\nclass Command(BaseCommand):\\n\\tdef handle(self, *args, **options):\\n\\t\\tlist(AnotherModel.objects.select_related(\\\"custom\\\").only(\\\"custom__name\\\").all())\\nAt django/db/models/sql/query.py in 745 line there is snippet:\\nopts = cur_model._meta\\nIf I replace it by \\nopts = cur_model._meta.concrete_model._meta\\nall works as expected.\\n\", \"initial_code\": [{\"path\": \"django/db/models/query.py\", \"symbols\": [\"QuerySet._merge_known_related_objects\", \"QuerySet._prefetch_related_objects\", \"QuerySet.select_related\", \"RawQuerySet._prefetch_related_objects\"], \"source\": \"98:         init_list = [\\n99:             f[0].target.attname for f in select[model_fields_start:model_fields_end]\\n100:         ]\\n101:         related_populators = get_related_populators(klass_info, select, db)\\n102:         known_related_objects = [\\n103:             (\\n104:                 field,\\n2621:     iterators = []\\n2622:     related_klass_infos = klass_info.get(\\\"related_klass_infos\\\", [])\\n2623:     for rel_klass_info in related_klass_infos:\\n2624:         rel_cls = RelatedPopulator(rel_klass_info, select, db)\\n2625:         iterators.append(rel_cls)\\n2626:     return iterators\"}, {\"path\": \"django/db/models/sql/query.py\", \"symbols\": [\"Query.add_select_related\", \"Query.check_related_objects\", \"Query.get_meta\", \"Query.output_field\"], \"source\": \"737:         must_include = {orig_opts.concrete_model: {orig_opts.pk}}\\n738:         for field_name in field_names:\\n739:             parts = field_name.split(LOOKUP_SEP)\\n740:             cur_model = self.model._meta.concrete_model\\n741:             opts = orig_opts\\n742:             for name in parts[:-1]:\\n743:                 old_model = cur_model\\n754:                 # (if it's not a reverse relation) to the things we select.\\n755:                 if not is_reverse_o2o(source):\\n756:                     must_include[old_model].add(source)\\n757:                 add_to_dict(must_include, cur_model, opts.pk)\\n758:             field = opts.get_field(parts[-1])\\n759:             is_reverse_object = field.auto_created and not field.concrete\\n760:             model = field.related_model if is_reverse_object else field.model\"}, {\"path\": \"django/db/models/sql/compiler.py\", \"symbols\": [\"SQLCompiler.get_select_for_update_of_arguments._get_parent_klass_info\", \"SQLCompiler.get_related_selections._get_field_choices\", \"SQLCompiler.get_related_selections.get_related_klass_infos\", \"SQLCompiler.get_select_for_update_of_arguments._get_field_choices\"], \"source\": \"1204:         \\\"\\\"\\\"\\n1205: \\n1206:         def _get_parent_klass_info(klass_info):\\n1207:             concrete_model = klass_info[\\\"model\\\"]._meta.concrete_model\\n1208:             for parent_model, parent_link in concrete_model._meta.parents.items():\\n1209:                 parent_list = parent_model._meta.get_parent_list()\\n1210:                 yield {\\n1230:             select_fields is filled recursively, so it also contains fields\\n1231:             from the parent models.\\n1232:             \\\"\\\"\\\"\\n1233:             concrete_model = klass_info[\\\"model\\\"]._meta.concrete_model\\n1234:             for select_index in klass_info[\\\"select_fields\\\"]:\\n1235:                 if self.select[select_index][0].target.model == concrete_model:\\n1236:                     return self.select[select_index][0]\"}, {\"path\": \"django/db/models/options.py\", \"symbols\": [\"Options._get_default_pk_class\", \"Options.fields.is_not_a_generic_foreign_key\", \"Options.get_base_chain\", \"Options.get_field\"], \"source\": \"621:         for field in fields:\\n622:             res[field.name] = field\\n623:             # Due to the way Django's internals work, get_field() should also\\n624:             # be able to fetch a field by attname. In the case of a concrete\\n625:             # field with relation, includes the *_id name too\\n626:             try:\\n627:                 res[field.attname] = field\\n636:         for field in fields:\\n637:             res[field.name] = field\\n638:             # Due to the way Django's internals work, get_field() should also\\n639:             # be able to fetch a field by attname. In the case of a concrete\\n640:             # field with relation, includes the *_id name too\\n641:             try:\\n642:                 res[field.attname] = field\"}, {\"path\": \"django/db/models/base.py\", \"symbols\": [\"Model._check_property_name_related_field_accessor_clashes\", \"Model._get_field_value_map\", \"ModelStateCacheDescriptor.__set_name__\", \"Model._check_field_name_clashes\"], \"source\": \"493:         # overrides it. It should be one or the other; don't duplicate the work\\n494:         # The reason for the kwargs check is that standard iterator passes in by\\n495:         # args, and instantiation for iteration is 33% faster.\\n496:         if len(args) > len(opts.concrete_fields):\\n497:             # Daft, but matches old exception sans the err msg.\\n498:             raise IndexError(\\\"Number of args exceeds number of fields\\\")\\n499: \\n1690:             f for f in cls._meta.local_fields if f.name == \\\"id\\\" and f != cls._meta.pk\\n1691:         ]\\n1692:         # fields is empty or consists of the invalid \\\"id\\\" field\\n1693:         if fields and not fields[0].primary_key and cls._meta.pk.name == \\\"id\\\":\\n1694:             return [\\n1695:                 checks.Error(\\n1696:                     \\\"'id' can only be used as a field name if the field also \\\"\"}, {\"path\": \"django/core/management/base.py\", \"symbols\": [\"BaseCommand.run_from_argv\", \"BaseCommand.__init__\", \"BaseCommand.execute\", \"BaseCommand.get_version\"], \"source\": \"200:        SQL statements, will be wrapped in ``BEGIN`` and ``COMMIT``.\\n201: \\n202:     4. If ``handle()`` or ``execute()`` raised any exception (e.g.\\n203:        ``CommandError``), ``run_from_argv()`` will  instead print an error\\n204:        message to ``stderr``.\\n205: \\n206:     Thus, the ``handle()`` method is typically the starting point for\\n583:                 )\\n584:             )\\n585:             self.stdout.write(\\n586:                 self.style.NOTICE(\\\"Run 'python manage.py migrate' to apply them.\\\")\\n587:             )\\n588: \\n589:     def handle(self, *args, **options):\"}, {\"path\": \"django/db/models/sql/subqueries.py\", \"symbols\": [\"UpdateQuery.get_related_updates\", \"AggregateQuery.__init__\", \"DeleteQuery\", \"DeleteQuery.delete_batch\"], \"source\": \"25: \\n26:     def delete_batch(self, pk_list, using):\\n27:         \\\"\\\"\\\"\\n28:         Set up and execute delete queries for all the objects in pk_list.\\n29: \\n30:         More than one physical query may be executed if there are a\\n31:         lot of values in pk_list.\\n134:             query = UpdateQuery(model)\\n135:             query.values = values\\n136:             if self.related_ids is not None:\\n137:                 query.add_filter(\\\"pk__in\\\", self.related_ids[model])\\n138:             result.append(query)\\n139:         return result\\n140: \"}, {\"path\": \"django/db/models/fields/related.py\", \"symbols\": [\"ForeignKey.get_db_prep_value\", \"RelatedField.get_cache_name\", \"ForeignKey.get_attname\", \"ForeignKey.get_attname_column\"], \"source\": \"185:         return errors\\n186: \\n187:     def _check_relation_model_exists(self):\\n188:         rel_is_missing = self.remote_field.model not in self.opts.apps.get_models()\\n189:         rel_is_string = isinstance(self.remote_field.model, str)\\n190:         model_name = (\\n191:             self.remote_field.model\\n298:         # Check clashes between accessors/reverse query names of `field` and\\n299:         # any other field accessor -- i. e. Model.foreign accessor clashes with\\n300:         # Model.m2m accessor.\\n301:         potential_clashes = (r for r in rel_opts.related_objects if r.field is not self)\\n302:         for clash_field in potential_clashes:\\n303:             # i.e. \\\"app_label.Model.m2m\\\".\\n304:             clash_name = \\\"%s.%s\\\" % (\"}, {\"path\": \"django/db/models/fields/__init__.py\", \"symbols\": [\"AutoFieldMixin.get_db_prep_value\", \"BinaryField.get_db_prep_value\", \"CharField._check_max_length_attribute\", \"CharField.get_prep_value\"], \"source\": \"97: # Code that introspects values, or does other dynamic things, should use\\n98: # attname. For example, this gets the primary key value of object \\\"obj\\\":\\n99: #\\n100: #     getattr(obj, opts.pk.attname)\\n101: \\n102: \\n103: def _empty(of_cls):\\n2303:         self.allow_unicode = allow_unicode\\n2304:         if self.allow_unicode:\\n2305:             self.default_validators = [validators.validate_unicode_slug]\\n2306:         super().__init__(*args, max_length=max_length, db_index=db_index, **kwargs)\\n2307: \\n2308:     def deconstruct(self):\\n2309:         name, path, args, kwargs = super().deconstruct()\"}, {\"path\": \"django/db/models/fields/related_descriptors.py\", \"symbols\": [\"ForeignKeyDeferredAttribute.__set__\", \"ManyToManyDescriptor.related_manager_cache_key\", \"ReverseManyToOneDescriptor.related_manager_cache_key\", \"ForeignKeyDeferredAttribute\"], \"source\": \"321:             # Because it's a parent link, all the data is available in the\\n322:             # instance, so populate the parent model with this data.\\n323:             rel_model = self.field.remote_field.model\\n324:             fields = [field.attname for field in rel_model._meta.concrete_fields]\\n325: \\n326:             # If any of the related model's fields are deferred, fallback to\\n327:             # fetching all fields from the related model. This avoids a query\\n347:                 if field.primary_key and field.remote_field\\n348:             ]\\n349:             for field in inherited_pk_fields:\\n350:                 rel_model_pk_name = field.remote_field.model._meta.pk.attname\\n351:                 raw_value = (\\n352:                     getattr(value, rel_model_pk_name) if value is not None else None\\n353:                 )\"}], \"actions\": [{\"id\": 1, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/__init__.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/__init__.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 19, \"source\": \"from django.core.management.base import (\", \"symbols\": [\"ManagementUtility.fetch_command\", \"ManagementUtility.__init__\", \"ManagementUtility.execute\", \"ManagementUtility.main_help_text\"], \"line_hint\": \"440:             self.fetch_command(subcommand).run_from_argv(self.argv)\"}, {\"id\": 2, \"from\": \"django/db/models/base.py\", \"path\": \"django/contrib/contenttypes/fields.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/fields.py\", \"imported\": \"django/db/models/base.py\", \"name\": \"django.db.models.base\", \"line\": 10, \"source\": \"from django.db.models.base import ModelBase, make_foreign_order_accessors\", \"symbols\": [\"GenericForeignKey.get_cache_name\", \"GenericForeignKey._check_field_name\", \"GenericForeignKey._check_object_id_field\", \"GenericForeignKey.get_forward_related_filter\"], \"line_hint\": \"520:     def bulk_related_objects(self, objs, using=DEFAULT_DB_ALIAS):\"}, {\"id\": 3, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/deletion.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/deletion.py\", \"name\": \"django.db.models.deletion\", \"line\": 25, \"source\": \"from django.db.models.deletion import Collector\", \"symbols\": [\"Collector.clear_restricted_objects_from_set\", \"Collector.related_objects\", \"ProtectedError.__init__\", \"RestrictedError.__init__\"], \"line_hint\": \"336:                             (rf.attname for rf in rel.field.foreign_related_fields)\"}, {\"id\": 4, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/query_utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/query_utils.py\", \"name\": \"django.db.models.query_utils\", \"line\": 28, \"source\": \"from django.db.models.query_utils import FilteredRelation, Q\", \"symbols\": [\"select_related_descend\", \"DeferredAttribute.__get__\", \"DeferredAttribute.__init__\", \"FilteredRelation.__init__\"], \"line_hint\": \"328:             or opts.concrete_model in model._meta.get_parent_list()\"}, {\"id\": 5, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/reverse_related.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/reverse_related.py\", \"name\": \"django.db.models.fields.reverse_related\", \"line\": 38, \"source\": \"from .reverse_related import ForeignObjectRel, ManyToManyRel, ManyToOneRel, OneToOneRel\", \"symbols\": [\"ForeignObjectRel.get_cache_name\", \"ForeignObjectRel.set_field_name\", \"ForeignObjectRel.get_accessor_name\", \"ForeignObjectRel.get_path_info\"], \"line_hint\": \"20: class ForeignObjectRel(FieldCacheMixin):\"}, {\"id\": 6, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/inspectdb.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/inspectdb.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.get_field_type\", \"Command.get_meta\", \"Command.handle_inspection.table2model\", \"Command.handle\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 7, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/migrations/state.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/options.py\", \"name\": \"django.db.models.options\", \"line\": 15, \"source\": \"from django.db.models.options import DEFAULT_NAMES, normalize_together\", \"symbols\": [\"ProjectState._get_concrete_models_mapping_and_proxy_models\", \"ProjectState.get_concrete_model_key\", \"ModelState.get_index_by_name\", \"ProjectState._find_concrete_model_from_proxy\"], \"line_hint\": \"53:         related_models.append(opts.concrete_model)\"}, {\"id\": 8, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/utils.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/utils.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 12, \"source\": \"from .base import CommandError, CommandParser\", \"symbols\": [\"get_command_line_option\", \"get_random_secret_key\", \"find_command\", \"handle_extensions\"], \"line_hint\": \"114: def get_command_line_option(argv, option):\"}, {\"id\": 9, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/fields/files.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/fields/files.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 11, \"source\": \"from django.db.models.fields import Field\", \"symbols\": [\"FileField.get_prep_value\", \"FieldFile.__init__\", \"FieldFile._get_file\", \"FieldFile._set_file\"], \"line_hint\": \"420:                         'or run command \\\"python -m pip install Pillow\\\".'\"}, {\"id\": 10, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/dumpdata.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/dumpdata.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 7, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle.get_objects\", \"Command.handle\", \"ProxyModelWarning\", \"Command\"], \"line_hint\": \"216:                     queryset = objects.using(using).order_by(model._meta.pk.name)\"}, {\"id\": 11, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/createcachetable.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/createcachetable.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\", \"Command.create_table\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 12, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/migrate.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/migrate.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 6, \"source\": \"from django.core.management.base import BaseCommand, CommandError, no_translations\", \"symbols\": [\"Command.handle\", \"Command.sync_apps.model_installed\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"216:                         \\\"  Re-run 'manage.py migrate' if they are not marked as \\\"\"}, {\"id\": 13, \"from\": \"django/core/management/base.py\", \"path\": \"django/db/migrations/questioner.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/questioner.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 7, \"source\": \"from django.core.management.base import OutputWrapper\", \"symbols\": [\"InteractiveMigrationQuestioner.__init__\", \"InteractiveMigrationQuestioner.ask_not_null_addition\", \"InteractiveMigrationQuestioner.ask_not_null_alteration\", \"InteractiveMigrationQuestioner.ask_rename_model\"], \"line_hint\": \"283:                     \\\"Quit and edit field options in models.py.\\\",\"}, {\"id\": 14, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/loaddata.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/loaddata.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 14, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.get_fixture_name_and_dirs\", \"Command.get_targets\", \"Command.handle\", \"Command.parse_name\"], \"line_hint\": \"14: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 15, \"from\": \"django/db/models/options.py\", \"path\": \"django/utils/datastructures.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/utils/datastructures.py\", \"name\": \"django.utils.datastructures\", \"line\": 12, \"source\": \"from django.utils.datastructures import ImmutableList, OrderedSet\", \"symbols\": [\"MultiValueDictKeyError\", \"MultiValueDict.__init__\", \"MultiValueDict.get\", \"OrderedSet.__init__\"], \"line_hint\": \"228:         Traceback (most recent call last):\"}, {\"id\": 16, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/makemigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/makemigrations.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 8, \"source\": \"from django.core.management.base import BaseCommand, CommandError, no_translations\", \"symbols\": [\"Command.get_relative_path\", \"Command.handle\", \"Command.handle_merge\", \"Command.log_output\"], \"line_hint\": \"180:                 \\\"'python manage.py makemigrations --merge'\\\" % name_str\"}, {\"id\": 17, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/contrib/admin/helpers.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/helpers.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 13, \"source\": \"from django.db.models.fields.related import (\", \"symbols\": [\"AdminErrorList.__init__\", \"AdminErrorList\", \"AdminField.__init__\", \"AdminReadonlyField.__init__\"], \"line_hint\": \"509:                 parent._meta.auto_field or not parent._meta.model._meta.pk.editable\"}, {\"id\": 18, \"from\": \"django/core/management/base.py\", \"path\": \"django/contrib/auth/management/commands/createsuperuser.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/management/commands/createsuperuser.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 12, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.__init__\", \"Command._get_input_message\", \"Command.execute\", \"Command.get_input_data\"], \"line_hint\": \"246:                 \\\"You can run `manage.py createsuperuser` in your project \\\"\"}, {\"id\": 19, \"from\": \"django/db/models/base.py\", \"path\": \"django/contrib/admin/sites.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/db/models/base.py\", \"name\": \"django.db.models.base\", \"line\": 11, \"source\": \"from django.db.models.base import ModelBase\", \"symbols\": [\"AdminSite.get_app_list\", \"AdminSite.__init__\", \"AdminSite.app_index\", \"AdminSite.get_action\"], \"line_hint\": \"489:             info = (app_label, model._meta.model_name)\"}, {\"id\": 20, \"from\": \"django/core/management/base.py\", \"path\": \"django/contrib/gis/management/commands/ogrinspect.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/management/commands/ogrinspect.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"ListOptionAction.__call__\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 21, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/fields/related_lookups.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/fields/related_lookups.py\", \"name\": \"django.db.models.fields.related_lookups\", \"line\": 33, \"source\": \"from django.db.models.fields.related_lookups import MultiColSource\", \"symbols\": [\"RelatedIn.as_sql\", \"RelatedIn.get_prep_lookup\", \"RelatedIsNull\", \"RelatedLookupMixin.as_sql\"], \"line_hint\": \"80:                 # We need to run the related field's get_prep_value(). Consider\"}, {\"id\": 22, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/manager.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/manager.py\", \"name\": \"django.db.models.manager\", \"line\": 322, \"source\": \"        from django.db.models.manager import Manager\", \"symbols\": [\"BaseManager._get_queryset_methods\", \"BaseManager._get_queryset_methods.create_method\", \"BaseManager._get_queryset_methods.create_method.manager_method\", \"BaseManager.__init__\"], \"line_hint\": \"158:         # We can't proxy this method through the `QuerySet` like we do for the\"}, {\"id\": 23, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/expressions.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/expressions.py\", \"name\": \"django.db.models.expressions\", \"line\": 26, \"source\": \"from django.db.models.expressions import Case, F, Ref, Value, When\", \"symbols\": [\"BaseExpression._output_field_or_none\", \"BaseExpression._resolve_output_field\", \"BaseExpression.get_db_converters\", \"BaseExpression.output_field\"], \"line_hint\": \"459:             return self.output_field.select_format(compiler, sql, params)\"}, {\"id\": 24, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/constraints.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/constraints.py\", \"imported\": \"django/db/models/sql/query.py\", \"name\": \"django.db.models.sql.query\", \"line\": 9, \"source\": \"from django.db.models.sql.query import Query\", \"symbols\": [\"BaseConstraint.get_violation_error_message\", \"BaseConstraint.__init__\", \"BaseConstraint.constraint_sql\", \"BaseConstraint.create_sql\"], \"line_hint\": \"9: from django.db.models.sql.query import Query\"}, {\"id\": 25, \"from\": \"django/core/management/base.py\", \"path\": \"django/db/migrations/executor.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/base.py\", \"imported\": \"django/db/migrations/executor.py\", \"name\": \"django.db.migrations.executor\", \"line\": 561, \"source\": \"        from django.db.migrations.executor import MigrationExecutor\", \"symbols\": [\"MigrationExecutor.__init__\", \"MigrationExecutor._create_project_state\", \"MigrationExecutor.detect_soft_applied.should_skip_detecting_model\", \"MigrationExecutor\"], \"line_hint\": \"360:                     # We have to fetch the model to test with from the\"}, {\"id\": 26, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/squashmigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/squashmigrations.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 6, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\", \"Command.find_migration\"], \"line_hint\": \"6: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 27, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/makemessages.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/makemessages.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 13, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"BuildFile.__init__\", \"Command.handle\", \"Command.write_po_file\", \"TranslatableFile.__init__\"], \"line_hint\": \"13: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 28, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/runserver.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/runserver.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 9, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.execute\", \"Command.get_handler\", \"Command.handle\", \"Command.inner_run\"], \"line_hint\": \"123:         # If an exception was silenced in ManagementUtility.execute in order\"}, {\"id\": 29, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/lookups.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/lookups.py\", \"name\": \"django.db.models.lookups\", \"line\": 34, \"source\": \"from django.db.models.lookups import Lookup\", \"symbols\": [\"FieldGetDbPrepValueIterableMixin\", \"FieldGetDbPrepValueIterableMixin.batch_process_rhs\", \"FieldGetDbPrepValueIterableMixin.get_prep_lookup\", \"FieldGetDbPrepValueIterableMixin.process_rhs\"], \"line_hint\": \"258: class FieldGetDbPrepValueIterableMixin(FieldGetDbPrepValueMixin):\"}, {\"id\": 30, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/__init__.py\", \"name\": \"django.db.models\", \"line\": 23, \"source\": \"from django.db.models import AutoField, DateField, DateTimeField, sql\", \"symbols\": [\"__all__\"], \"line_hint\": \"47: from django.db.models.query import Prefetch, QuerySet, prefetch_related_objects\"}, {\"id\": 31, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/backends/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/db/backends/utils.py\", \"name\": \"django.db.backends.utils\", \"line\": 171, \"source\": \"        from django.db.backends.utils import truncate_name\", \"symbols\": [\"CursorDebugWrapper.debug_sql\", \"CursorDebugWrapper.execute\", \"CursorWrapper.__init__\", \"CursorWrapper.__iter__\"], \"line_hint\": \"120:                 sql = self.db.ops.last_executed_query(self.cursor, sql, params)\"}, {\"id\": 32, \"from\": \"django/db/models/query.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 13, \"source\": \"from django.conf import settings\", \"symbols\": [\"Settings.__init__\", \"SettingsReference.__init__\", \"UserSettingsHolder.__init__\", \"CSRF_COOKIE_MASKED_DEPRECATED_MSG\"], \"line_hint\": \"58:     A lazy proxy for either global Django settings or a custom settings object.\"}, {\"id\": 33, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/flush.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/flush.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 34, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/sql/where.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/sql/where.py\", \"name\": \"django.db.models.sql.where\", \"line\": 42, \"source\": \"from django.db.models.sql.where import AND, OR, ExtraWhere, NothingNode, WhereNode\", \"symbols\": [\"WhereNode.get_db_converters\", \"WhereNode.output_field\", \"ExtraWhere.__init__\", \"ExtraWhere.as_sql\"], \"line_hint\": \"2: Code to manage the creation and SQL rendering of 'where' constraints.\"}, {\"id\": 35, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/optimizemigration.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/optimizemigration.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 5, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"5: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 36, \"from\": \"django/db/models/options.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 15, \"source\": \"from django.utils.text import camel_case_to_spaces, format_lazy\", \"symbols\": [\"get_text_list\", \"Truncator.__init__\", \"get_valid_filename\", \"StreamingBuffer\"], \"line_hint\": \"369:     >>> list(smart_split(r\\\"Another 'person\\\\'s' test.\\\"))\"}, {\"id\": 37, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/templates.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/templates.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 13, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"TemplateCommand.handle\", \"TemplateCommand.handle_template\", \"TemplateCommand.validate_name\", \"TemplateCommand\"], \"line_hint\": \"13: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 38, \"from\": \"django/core/management/base.py\", \"path\": \"django/contrib/staticfiles/management/commands/collectstatic.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/staticfiles/management/commands/collectstatic.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 8, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.delete_file\", \"Command.set_options\", \"Command.__init__\", \"Command.copy_file\"], \"line_hint\": \"151:                     # Add a blank line before the traceback, otherwise it's\"}, {\"id\": 39, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/showmigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/showmigrations.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand\", \"symbols\": [\"Command.handle\", \"Command.show_list\", \"Command\", \"Command._validate_app_names\"], \"line_hint\": \"115:                                 title += \\\" Run 'manage.py migrate' to finish recording.\\\"\"}, {\"id\": 40, \"from\": \"django/db/models/query.py\", \"path\": \"django/utils/functional.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/utils/functional.py\", \"name\": \"django.utils.functional\", \"line\": 33, \"source\": \"from django.utils.functional import cached_property, partition\", \"symbols\": [\"cached_property.__set_name__\", \"lazy.__proxy__.__init__\", \"LazyObject.__init__\", \"SimpleLazyObject.__init__\"], \"line_hint\": \"98:         Encapsulate a function call and act as a proxy for methods that are\"}, {\"id\": 41, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/migrations/operations/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/operations/models.py\", \"imported\": \"django/db/models/options.py\", \"name\": \"django.db.models.options\", \"line\": 5, \"source\": \"from django.db.models.options import normalize_together\", \"symbols\": [\"AlterModelOptions.__init__\", \"AlterModelOptions.migration_name_fragment\", \"DeleteModel.migration_name_fragment\", \"IndexOperation.model_name_lower\"], \"line_hint\": \"392:                 to_field = to_state.apps.get_model(*related_key)._meta.get_field(\"}, {\"id\": 42, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/functions/text.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/functions/text.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 3, \"source\": \"from django.db.models.fields import CharField, IntegerField\", \"symbols\": [\"Replace.__init__\", \"Concat.__init__\", \"LPad.__init__\", \"Left.__init__\"], \"line_hint\": \"3: from django.db.models.fields import CharField, IntegerField\"}, {\"id\": 43, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/utils/regex_helper.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/utils/regex_helper.py\", \"name\": \"django.utils.regex_helper\", \"line\": 44, \"source\": \"from django.utils.regex_helper import _lazy_re_compile\", \"symbols\": [\"flatten_result\", \"get_quantifier\", \"next_char\", \"Choice\"], \"line_hint\": \"67:     pattern_iter = next_char(iter(pattern))\"}, {\"id\": 44, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/sqlmigrate.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/sqlmigrate.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 2, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.execute\", \"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"2: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 45, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/aggregates.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/aggregates.py\", \"name\": \"django.db.models.aggregates\", \"line\": 20, \"source\": \"from django.db.models.aggregates import Count\", \"symbols\": [\"Aggregate._get_repr_options\", \"StdDev._get_repr_options\", \"Variance._get_repr_options\", \"Aggregate.__init__\"], \"line_hint\": \"32:     empty_result_set_value = None\"}, {\"id\": 46, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/fields/json.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/fields/json.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 10, \"source\": \"from . import Field\", \"symbols\": [\"JSONField.from_db_value\", \"JSONField.get_prep_value\", \"HasKeyLookup.as_sql\", \"HasKeyOrArrayIndex\"], \"line_hint\": \"410:         return HasKeyOrArrayIndex(self.lhs.lhs, self.lhs.key_name).as_sql(\"}, {\"id\": 47, \"from\": \"django/core/management/base.py\", \"path\": \"django/contrib/auth/management/commands/changepassword.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/management/commands/changepassword.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 6, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command._get_pass\", \"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"6: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 48, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/testserver.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/testserver.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 2, \"source\": \"from django.core.management.base import BaseCommand\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"1: from django.core.management import call_command\"}, {\"id\": 49, \"from\": \"django/db/models/query.py\", \"path\": \"django/utils/timezone.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/utils/timezone.py\", \"name\": \"django.utils.timezone\", \"line\": 31, \"source\": \"from django.utils import timezone\", \"symbols\": [\"_get_timezone_name\", \"get_current_timezone_name\", \"get_default_timezone_name\", \"get_current_timezone\"], \"line_hint\": \"171:     def __exit__(self, exc_type, exc_value, traceback):\"}, {\"id\": 50, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/check.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/check.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 51, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/core/validators.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/__init__.py\", \"imported\": \"django/core/validators.py\", \"name\": \"django.core.validators\", \"line\": 15, \"source\": \"from django.core import checks, exceptions, validators\", \"symbols\": [\"BaseValidator.__call__\", \"BaseValidator.__init__\", \"FileExtensionValidator.__call__\", \"FileExtensionValidator.__init__\"], \"line_hint\": \"433: class MaxLengthValidator(BaseValidator):\"}, {\"id\": 52, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/compilemessages.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/compilemessages.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 7, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\", \"Command.compile_messages\"], \"line_hint\": \"7: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 53, \"from\": \"django/db/models/options.py\", \"path\": \"django/utils/translation/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/utils/translation/__init__.py\", \"name\": \"django.utils.translation\", \"line\": 16, \"source\": \"from django.utils.translation import override\", \"symbols\": [\"get_language_info\", \"get_language\", \"get_language_bidi\", \"get_language_from_path\"], \"line_hint\": \"200:     def __exit__(self, exc_type, exc_value, traceback):\"}, {\"id\": 54, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/transaction.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/transaction.py\", \"name\": \"django.db.transaction\", \"line\": 15, \"source\": \"from django.db import (\", \"symbols\": [\"TransactionManagementError\", \"Atomic.__init__\", \"get_autocommit\", \"get_connection\"], \"line_hint\": \"59:     Roll back the most recent savepoint (if one exists). Do nothing if\"}, {\"id\": 55, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/dbshell.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/dbshell.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 3, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"3: from django.core.management.base import BaseCommand, CommandError\"}, {\"id\": 56, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/sqlsequencereset.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/sqlsequencereset.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 1, \"source\": \"from django.core.management.base import AppCommand\", \"symbols\": [\"Command.handle_app_config\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"1: from django.core.management.base import AppCommand\"}, {\"id\": 57, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/sqlflush.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/sqlflush.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 1, \"source\": \"from django.core.management.base import BaseCommand\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"1: from django.core.management.base import BaseCommand\"}, {\"id\": 58, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/diffsettings.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/diffsettings.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 1, \"source\": \"from django.core.management.base import BaseCommand\", \"symbols\": [\"Command.handle\", \"Command.output_hash\", \"Command.output_unified\", \"Command\"], \"line_hint\": \"1: from django.core.management.base import BaseCommand\"}, {\"id\": 59, \"from\": \"django/db/models/query.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 14, \"source\": \"from django.core import exceptions\", \"symbols\": [\"EmptyResultSet\", \"FieldError\", \"ValidationError.__init__\", \"ValidationError.__iter__\"], \"line_hint\": \"28:     \\\"\\\"\\\"The query returned multiple objects when only one was expected.\\\"\\\"\\\"\"}, {\"id\": 60, \"from\": \"django/db/models/sql/query.py\", \"path\": \"django/db/models/sql/datastructures.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/sql/datastructures.py\", \"name\": \"django.db.models.sql.datastructures\", \"line\": 41, \"source\": \"from django.db.models.sql.datastructures import BaseTable, Empty, Join, MultiJoin\", \"symbols\": [\"BaseTable.__init__\", \"BaseTable.as_sql\", \"BaseTable\", \"BaseTable.__eq__\"], \"line_hint\": \"64:         # Along which field (or ForeignObjectRel in the reverse join case)\"}, {\"id\": 61, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/functions/datetime.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/functions/datetime.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 5, \"source\": \"from django.db.models.fields import (\", \"symbols\": [\"TruncBase.__init__\", \"TruncBase.as_sql\", \"TruncBase.convert_value\", \"Extract.__init__\"], \"line_hint\": \"263:         # DateTimeField is a subclass of DateField so this works for both.\"}, {\"id\": 62, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/encoding.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 50, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"DjangoUnicodeDecodeError.__init__\", \"DjangoUnicodeDecodeError\", \"DjangoUnicodeDecodeError.__str__\", \"get_system_encoding\"], \"line_hint\": \"31:         # The input is the result of a gettext_lazy() call.\"}, {\"id\": 63, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/color.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/base.py\", \"imported\": \"django/core/management/color.py\", \"name\": \"django.core.management.color\", \"line\": 14, \"source\": \"from django.core.management.color import color_style, no_style\", \"symbols\": [\"supports_color.vt_codes_enabled_in_windows_registry\", \"Style\", \"color_style\", \"make_style\"], \"line_hint\": \"40:                 reg_key_value, _ = winreg.QueryValueEx(reg_key, \\\"VirtualTerminalLevel\\\")\"}, {\"id\": 64, \"from\": \"django/core/management/base.py\", \"path\": \"django/core/management/commands/sendtestemail.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/sendtestemail.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 4, \"source\": \"from django.core.management.base import BaseCommand\", \"symbols\": [\"Command.handle\", \"Command\", \"Command.add_arguments\"], \"line_hint\": \"4: from django.core.management.base import BaseCommand\"}]}",
+  "neighbors": 97,
+  "action_estimate": 12456,
+  "query_estimate": 3443
+}

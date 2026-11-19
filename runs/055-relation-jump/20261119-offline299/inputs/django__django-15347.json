@@ -1,0 +1,2014 @@
+{
+  "online": {
+    "issue": "Messages framework incorrectly serializes/deserializes extra_tags when it's an empty string\nDescription\n\t\nWhen a message is serialised and then deserialised with any of the built in storage backends, then extra_tags==\"\" is converted to extra_tags==None. This is because MessageEncoder checks for the truthyness of extra_tags rather than checking it is not None.\nTo replicate this bug\n>>> from django.conf import settings\n>>> settings.configure() # Just to allow the following import\n>>> from django.contrib.messages.storage.base import Message\n>>> from django.contrib.messages.storage.cookie import MessageEncoder, MessageDecoder\n>>> original_message = Message(10, \"Here is a message\", extra_tags=\"\")\n>>> encoded_message = MessageEncoder().encode(original_message)\n>>> decoded_message = MessageDecoder().decode(encoded_message)\n>>> original_message.extra_tags == \"\"\nTrue\n>>> decoded_message.extra_tags is None\nTrue\nEffect of the bug in application behaviour\nThis error occurred in the wild with a template tag similar to the following:\n{% if x not in message.extra_tags %}\nWhen the message was displayed as part of a redirect, it had been serialised and deserialized which meant that extra_tags was None instead of the empty string. This caused an error.\nIt's important to note that this bug affects all of the standard API (messages.debug, messages.info etc. all have a default value of extra_tags equal to \"\").\n",
+    "seeds": [
+      "django/contrib/messages/storage/cookie.py",
+      "django/contrib/messages/storage/base.py",
+      "django/contrib/messages/api.py",
+      "django/conf/global_settings.py",
+      "django/contrib/sessions/backends/base.py",
+      "django/core/mail/message.py",
+      "django/contrib/messages/storage/session.py",
+      "django/template/base.py",
+      "django/contrib/messages/middleware.py",
+      "django/contrib/admin/options.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/contrib/messages/storage/cookie.py",
+        "symbols": [
+          "CookieStorage._decode",
+          "CookieStorage._encode",
+          "MessageDecoder.decode",
+          "MessageDecoder.process_messages"
+        ],
+        "source": "2: import json\n3: \n4: from django.conf import settings\n5: from django.contrib.messages.storage.base import BaseStorage, Message\n6: from django.core import signing\n7: from django.http import SimpleCookie\n8: from django.utils.safestring import SafeData, mark_safe\n56:         ).encode('latin-1')\n57: \n58:     def loads(self, data):\n59:         return json.loads(data.decode('latin-1'), cls=MessageDecoder)\n60: \n61: \n62: class CookieStorage(BaseStorage):"
+      },
+      {
+        "path": "django/contrib/messages/storage/base.py",
+        "symbols": [
+          "BaseStorage._loaded_messages",
+          "BaseStorage._prepare_messages",
+          "BaseStorage",
+          "BaseStorage.__contains__"
+        ],
+        "source": "11:     or template.\n12:     \"\"\"\n13: \n14:     def __init__(self, level, message, extra_tags=None):\n15:         self.level = int(level)\n16:         self.message = message\n17:         self.extra_tags = extra_tags\n34: \n35:     @property\n36:     def tags(self):\n37:         return ' '.join(tag for tag in [self.extra_tags, self.level_tag] if tag)\n38: \n39:     @property\n40:     def level_tag(self):"
+      },
+      {
+        "path": "django/contrib/messages/api.py",
+        "symbols": [
+          "MessageFailure",
+          "add_message",
+          "debug",
+          "error"
+        ],
+        "source": "31:                 'django.contrib.messages.middleware.MessageMiddleware'\n32:             )\n33:     else:\n34:         return messages.add(level, message, extra_tags)\n35: \n36: \n37: def get_messages(request):\n66:     return True\n67: \n68: \n69: def debug(request, message, extra_tags='', fail_silently=False):\n70:     \"\"\"Add a message with the ``DEBUG`` level.\"\"\"\n71:     add_message(request, constants.DEBUG, message, extra_tags=extra_tags,\n72:                 fail_silently=fail_silently)"
+      },
+      {
+        "path": "django/conf/global_settings.py",
+        "symbols": [
+          "DEFAULT_FILE_STORAGE",
+          "MESSAGE_STORAGE",
+          "AUTHENTICATION_BACKENDS",
+          "CSRF_COOKIE_AGE"
+        ],
+        "source": "464: SESSION_COOKIE_NAME = 'sessionid'\n465: # Age of cookie, in seconds (default: 2 weeks).\n466: SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 2\n467: # A string like \"example.com\", or None for standard domain cookie.\n468: SESSION_COOKIE_DOMAIN = None\n469: # Whether the session cookie should be secure (https:// only).\n470: SESSION_COOKIE_SECURE = False\n566: ############\n567: \n568: # Class to use as messages backend\n569: MESSAGE_STORAGE = 'django.contrib.messages.storage.fallback.FallbackStorage'\n570: \n571: # Default values of MESSAGE_LEVEL and MESSAGE_TAGS are defined within\n572: # django.contrib.messages to avoid imports in this settings file."
+      },
+      {
+        "path": "django/contrib/sessions/backends/base.py",
+        "symbols": [
+          "SessionBase.decode",
+          "SessionBase.delete_test_cookie",
+          "SessionBase.encode",
+          "SessionBase.get_session_cookie_age"
+        ],
+        "source": "87:         del self[self.TEST_COOKIE_NAME]\n88: \n89:     def encode(self, session_dict):\n90:         \"Return the given session dictionary serialized and encoded as a string.\"\n91:         return signing.dumps(\n92:             session_dict, salt=self.key_salt, serializer=self.serializer,\n93:             compress=True,\n188:     _session = property(_get_session)\n189: \n190:     def get_session_cookie_age(self):\n191:         return settings.SESSION_COOKIE_AGE\n192: \n193:     def get_expiry_age(self, **kwargs):\n194:         \"\"\"Get the number of seconds until the session expires."
+      },
+      {
+        "path": "django/core/mail/message.py",
+        "symbols": [
+          "EmailMessage._set_list_header_if_not_empty",
+          "BadHeaderError",
+          "DEFAULT_ATTACHMENT_MIME_TYPE",
+          "EmailMessage"
+        ],
+        "source": "18: from django.core.mail.utils import DNS_NAME\n19: from django.utils.encoding import force_str, punycode\n20: \n21: # Don't BASE64-encode UTF-8 messages so that we avoid unwanted attention from\n22: # some spam filters.\n23: utf8_charset = Charset.Charset('utf-8')\n24: utf8_charset.body_encoding = None  # Python defaults to BASE64\n364:             encoding = self.encoding or settings.DEFAULT_CHARSET\n365:             attachment = SafeMIMEText(content, subtype, encoding)\n366:         elif basetype == 'message' and subtype == 'rfc822':\n367:             # Bug #18967: per RFC2046 s5.2.1, message/rfc822 attachments\n368:             # must not be base64 encoded.\n369:             if isinstance(content, EmailMessage):\n370:                 # convert content into an email.Message first"
+      },
+      {
+        "path": "django/contrib/messages/storage/session.py",
+        "symbols": [
+          "SessionStorage.deserialize_messages",
+          "SessionStorage.serialize_messages",
+          "SessionStorage",
+          "SessionStorage.__init__"
+        ],
+        "source": "2: \n3: from django.contrib.messages.storage.base import BaseStorage\n4: from django.contrib.messages.storage.cookie import (\n5:     MessageDecoder, MessageEncoder,\n6: )\n7: from django.core.exceptions import ImproperlyConfigured\n8: \n42: \n43:     def serialize_messages(self, messages):\n44:         encoder = MessageEncoder()\n45:         return encoder.encode(messages)\n46: \n47:     def deserialize_messages(self, data):\n48:         if data and isinstance(data, str):"
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "DebugLexer._tag_re_split",
+          "DebugLexer._tag_re_split_positions",
+          "Template.get_exception_info",
+          "BLOCK_TAG_END"
+        ],
+        "source": "205:     def get_exception_info(self, exception, token):\n206:         \"\"\"\n207:         Return a dictionary containing contextual line information of where\n208:         the exception occurred in the template. The following information is\n209:         provided:\n210: \n211:         message\n946:                     not hasattr(e, 'template_debug') and\n947:                     context.render_context.template.origin == e._culprit_node.origin\n948:                 ):\n949:                     e.template_debug = context.render_context.template.get_exception_info(\n950:                         e, e._culprit_node.token,\n951:                     )\n952:             raise"
+      },
+      {
+        "path": "django/contrib/messages/middleware.py",
+        "symbols": [
+          "MessageMiddleware",
+          "MessageMiddleware.process_request",
+          "MessageMiddleware.process_response"
+        ],
+        "source": "1: from django.conf import settings\n2: from django.contrib.messages.storage import default_storage\n3: from django.utils.deprecation import MiddlewareMixin\n4: \n5: \n15:         \"\"\"\n16:         Update the storage backend (i.e., save the messages).\n17: \n18:         Raise ValueError if not all messages could be stored and DEBUG is True.\n19:         \"\"\"\n20:         # A higher middleware layer may return a request which does not contain\n21:         # messages storage, so make no assumption that it will be there."
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "BaseModelAdmin.get_empty_value_display",
+          "BaseModelAdmin",
+          "BaseModelAdmin.__init__",
+          "BaseModelAdmin.check"
+        ],
+        "source": "1071:         \"\"\"\n1072:         return construct_change_message(form, formsets, add)\n1073: \n1074:     def message_user(self, request, message, level=messages.INFO, extra_tags='',\n1075:                      fail_silently=False):\n1076:         \"\"\"\n1077:         Send a message to the user. The default implementation\n1094:                     % (level, levels_repr)\n1095:                 )\n1096: \n1097:         messages.add_message(request, level, message, extra_tags=extra_tags, fail_silently=fail_silently)\n1098: \n1099:     def save_form(self, request, form, change):\n1100:         \"\"\""
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/contrib/auth/hashers.py",
+        "symbols": [
+          "BasePasswordHasher._check_encode_args",
+          "BasePasswordHasher.decode",
+          "BasePasswordHasher.encode",
+          "Argon2PasswordHasher.decode"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "296:         encoded_2 = self.encode(password, decoded['salt'], decoded['iterations'])"
+      },
+      {
+        "path": "django/http/request.py",
+        "symbols": [
+          "HttpRequest._mark_post_parse_error",
+          "HttpRequest.get_full_path_info",
+          "HttpRequest.get_signed_cookie",
+          "RAISE_ERROR"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "121:         # Allow variants of localhost if ALLOWED_HOSTS is empty and DEBUG=True."
+      },
+      {
+        "path": "django/http/response.py",
+        "symbols": [
+          "HttpResponseBase.delete_cookie",
+          "HttpResponseBase.set_cookie",
+          "HttpResponseBase.set_signed_cookie",
+          "HttpResponseRedirectBase"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "260:         # Handle string types -- we can't rely on force_bytes here because:"
+      },
+      {
+        "path": "django/core/signing.py",
+        "symbols": [
+          "BASE62_ALPHABET",
+          "b62_decode",
+          "b62_encode",
+          "b64_decode"
+        ],
+        "distance": 1,
+        "via": "django/contrib/messages/storage/cookie.py",
+        "line": "13: signing.loads(s) checks the signature and returns the deserialized object."
+      },
+      {
+        "path": "django/utils/http.py",
+        "symbols": [
+          "urlsafe_base64_decode",
+          "urlsafe_base64_encode",
+          "base36_to_int",
+          "int_to_base36"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "185:     Decode a base64 encoded string. Add back any trailing equal signs that"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "BinaryField._check_str_default_value",
+          "BinaryField.value_to_string",
+          "DateField._check_fix_default_value",
+          "DateField.value_to_string"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "2369:         return b64encode(self.value_from_object(obj)).decode('ascii')"
+      },
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "ALL_CHECKS",
+          "BaseCommand",
+          "BaseCommand.__init__",
+          "BaseCommand.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "531:     missing_args_message = \"Enter at least one application label.\""
+      },
+      {
+        "path": "django/core/handlers/asgi.py",
+        "symbols": [
+          "ASGIHandler",
+          "ASGIHandler.__call__",
+          "ASGIHandler.__init__",
+          "ASGIHandler.chunk_bytes"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "238:                 (b'Set-Cookie', c.output(header='').encode('ascii').strip())"
+      },
+      {
+        "path": "django/views/csrf.py",
+        "symbols": [
+          "CSRF_FAILURE_TEMPLATE",
+          "CSRF_FAILURE_TEMPLATE_NAME",
+          "csrf_failure"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "89:   and only the initial error message will be displayed.  </p>"
+      },
+      {
+        "path": "django/forms/fields.py",
+        "symbols": [
+          "BaseTemporalField",
+          "BaseTemporalField.__init__",
+          "BaseTemporalField.strptime",
+          "BaseTemporalField.to_python"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "1250:             converted = json.loads(value, cls=self.decoder)"
+      },
+      {
+        "path": "django/core/handlers/wsgi.py",
+        "symbols": [
+          "get_path_info",
+          "LimitedStream",
+          "LimitedStream.__init__",
+          "LimitedStream._read_limited"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "198:     # Re-encode to recover the original bytestring."
+      },
+      {
+        "path": "django/db/utils.py",
+        "symbols": [
+          "ConnectionHandler.configure_settings",
+          "ConnectionHandler.prepare_test_settings",
+          "ConnectionRouter.allow_migrate",
+          "ConnectionRouter.allow_migrate_model"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "143:     def configure_settings(self, databases):"
+      },
+      {
+        "path": "django/template/defaulttags.py",
+        "symbols": [
+          "TemplateTagNode",
+          "TemplateTagNode.__init__",
+          "TemplateTagNode.render",
+          "DebugNode"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "1238:     the bits used in template tags, you must use the ``{% templatetag %}`` tag."
+      },
+      {
+        "path": "django/db/backends/sqlite3/base.py",
+        "symbols": [
+          "DatabaseWrapper.disable_constraint_checking",
+          "DatabaseWrapper.enable_constraint_checking",
+          "decoder",
+          "DatabaseWrapper"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "25: def decoder(conv_func):"
+      },
+      {
+        "path": "django/templatetags/i18n.py",
+        "symbols": [
+          "BlockTranslateNode.render.render_value",
+          "GetLanguageInfoListNode",
+          "GetLanguageInfoListNode.__init__",
+          "GetLanguageInfoListNode.get_language_info"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "537:             raise TemplateSyntaxError(\"%r doesn't allow other block tags inside it\" % bits[0])"
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.allow_thread_sharing",
+          "BaseDatabaseWrapper.check_settings",
+          "BaseDatabaseWrapper.constraint_checks_disabled",
+          "BaseDatabaseWrapper.disable_constraint_checking"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "64:         # NAME, USER, etc. It's called `settings_dict` instead of `settings`"
+      },
+      {
+        "path": "django/conf/__init__.py",
+        "symbols": [
+          "LazySettings.configure",
+          "CSRF_COOKIE_MASKED_DEPRECATED_MSG",
+          "LazySettings",
+          "LazySettings.USE_L10N"
+        ],
+        "distance": 1,
+        "via": "django/contrib/messages/storage/cookie.py",
+        "line": "46:     the value in memory but serializes to a settings.NAME attribute reference."
+      },
+      {
+        "path": "django/contrib/admin/checks.py",
+        "symbols": [
+          "BaseModelAdminChecks._check_prepopulated_fields_value",
+          "BaseModelAdminChecks._check_prepopulated_fields_value_item",
+          "BaseModelAdminChecks._check_radio_fields_value",
+          "BaseModelAdminChecks"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "125:     if not _contains_subclass('django.contrib.messages.middleware.MessageMiddleware', settings.MIDDLEWARE):"
+      },
+      {
+        "path": "django/contrib/staticfiles/storage.py",
+        "symbols": [
+          "ConfiguredStorage",
+          "ConfiguredStorage._setup",
+          "ManifestStaticFilesStorage",
+          "StaticFilesStorage"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "18:     Standard file system storage for static files."
+      },
+      {
+        "path": "django/utils/log.py",
+        "symbols": [
+          "DEFAULT_LOGGING",
+          "RequireDebugFalse",
+          "RequireDebugFalse.filter",
+          "RequireDebugTrue"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "67: def configure_logging(logging_config, logging_settings):"
+      },
+      {
+        "path": "django/forms/forms.py",
+        "symbols": [
+          "BaseForm._widget_data_value",
+          "BaseForm.add_error",
+          "BaseForm.has_error",
+          "BaseForm"
+        ],
+        "distance": 2,
+        "via": "django/utils/safestring.py",
+        "line": "442:         Hook for doing any extra form-wide cleaning after Field.clean() has been"
+      },
+      {
+        "path": "django/http/multipartparser.py",
+        "symbols": [
+          "MultiPartParserError",
+          "MultiPartParser",
+          "MultiPartParser.__init__",
+          "MultiPartParser._close_files"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "258:                                     raise MultiPartParserError(\"Could not decode base64 data.\") from exc"
+      },
+      {
+        "path": "django/contrib/gis/geos/geometry.py",
+        "symbols": [
+          "GEOSGeometryBase.empty",
+          "GEOSGeometryBase",
+          "GEOSGeometryBase.__and__",
+          "GEOSGeometryBase.__copy__"
+        ],
+        "distance": 2,
+        "via": "django/utils/encoding.py",
+        "line": "524:         Mitre ratio limit only affects mitered join style."
+      },
+      {
+        "path": "django/views/debug.py",
+        "symbols": [
+          "DEBUG_ENGINE",
+          "ExceptionReporter.html_template_path",
+          "ExceptionReporter.text_template_path",
+          "SafeExceptionReporterFilter.get_safe_settings"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "283:         self.template_info = getattr(self.exc_value, 'template_debug', None)"
+      },
+      {
+        "path": "django/template/response.py",
+        "symbols": [
+          "ContentNotRenderedError",
+          "SimpleTemplateResponse",
+          "SimpleTemplateResponse.__getstate__",
+          "SimpleTemplateResponse.__init__"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "30:         # _request should not be considered part of the public API."
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseInlineFormSet.get_unique_error_message",
+          "BaseModelFormSet.get_date_error_message",
+          "BaseModelFormSet.get_unique_error_message",
+          "BaseInlineFormSet.get_default_prefix"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "384:                         message.code in error_messages):"
+      },
+      {
+        "path": "django/utils/html.py",
+        "symbols": [
+          "strip_spaces_between_tags",
+          "strip_tags",
+          "MLStripper",
+          "MLStripper.__init__"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "160:     Internal tag stripping utility used by strip_tags."
+      },
+      {
+        "path": "django/core/servers/basehttp.py",
+        "symbols": [
+          "WSGIRequestHandler.address_string",
+          "WSGIRequestHandler.log_message",
+          "WSGIServer.handle_error",
+          "get_internal_wsgi_application"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "30:     ``settings.WSGI_APPLICATION``. With the default ``startproject`` layout,"
+      },
+      {
+        "path": "django/db/models/fields/json.py",
+        "symbols": [
+          "JSONField.value_to_string",
+          "JSONField.from_db_value",
+          "JSONField.get_prep_value",
+          "CaseInsensitiveMixin"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "25:         self, verbose_name=None, name=None, encoder=None, decoder=None,"
+      },
+      {
+        "path": "django/db/models/fields/files.py",
+        "symbols": [
+          "FileField.get_prep_value",
+          "FieldFile",
+          "FieldFile.__eq__",
+          "FieldFile.__getstate__"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "83:     # In addition to the standard File API, FieldFiles have extra methods"
+      },
+      {
+        "path": "django/utils/encoding.py",
+        "symbols": [
+          "DjangoUnicodeDecodeError",
+          "DjangoUnicodeDecodeError.__init__",
+          "DjangoUnicodeDecodeError.__str__",
+          "DEFAULT_LOCALE_ENCODING"
+        ],
+        "distance": 1,
+        "via": "django/core/mail/message.py",
+        "line": "92:             return s.decode('utf-8', errors).encode(encoding, errors)"
+      },
+      {
+        "path": "django/core/checks/security/base.py",
+        "symbols": [
+          "check_debug",
+          "check_ssl_redirect",
+          "CROSS_ORIGIN_OPENER_POLICY_VALUES",
+          "E023"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "61:     \"browser from identifying content types incorrectly.\","
+      },
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation.deserialize_db_from_string",
+          "BaseDatabaseCreation.get_test_db_clone_settings",
+          "BaseDatabaseCreation.serialize_db_to_string",
+          "BaseDatabaseCreation.serialize_db_to_string.get_objects"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "55:         # create it, then just not destroy it. If we instead skip"
+      },
+      {
+        "path": "django/utils/timezone.py",
+        "symbols": [
+          "get_default_timezone",
+          "get_default_timezone_name",
+          "template_localtime",
+          "NOT_PASSED"
+        ],
+        "distance": 1,
+        "via": "django/contrib/sessions/backends/base.py",
+        "line": "160:     be converted (or not), overriding the value of settings.USE_TZ."
+      },
+      {
+        "path": "django/apps/config.py",
+        "symbols": [
+          "AppConfig._is_default_auto_field_overridden",
+          "AppConfig.default_auto_field",
+          "APPS_MODULE_NAME",
+          "AppConfig"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "195:         # Obtain app name here rather than in AppClass.__init__ to keep"
+      },
+      {
+        "path": "django/core/files/storage.py",
+        "symbols": [
+          "DefaultStorage",
+          "DefaultStorage._setup",
+          "FileSystemStorage._value_or_setting",
+          "FileSystemStorage.base_location"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "130:     # The following methods form the public API for storage systems, but with"
+      },
+      {
+        "path": "django/contrib/sessions/backends/file.py",
+        "symbols": [
+          "SessionStore._get_storage_path",
+          "SessionStore",
+          "SessionStore.__init__",
+          "SessionStore._expiry_date"
+        ],
+        "distance": 1,
+        "via": "django/contrib/sessions/backends/base.py",
+        "line": "139:         # Note: Locking the session file was explored, but rejected in part"
+      },
+      {
+        "path": "django/core/management/commands/check.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "55:                     tag for tag in tags if not checks.tag_exists(tag, include_deployment_checks)"
+      },
+      {
+        "path": "django/contrib/admin/sites.py",
+        "symbols": [
+          "DefaultAdminSite",
+          "DefaultAdminSite.__repr__",
+          "DefaultAdminSite._setup",
+          "AdminSite"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "9: from django.contrib.auth import REDIRECT_FIELD_NAME"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "DEFAULT_NAMES",
+          "EMPTY_RELATION_TREE",
+          "Options._get_default_pk_class",
+          "Options.base_manager"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "165:                 # over it, so we loop over the *original* dictionary instead."
+      },
+      {
+        "path": "django/core/handlers/exception.py",
+        "symbols": [
+          "convert_exception_to_response",
+          "get_exception_response",
+          "handle_uncaught_exception",
+          "response_for_exception"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "81:             response = debug.technical_500_response(request, *sys.exc_info(), status_code=400)"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.disable_constraint_checking",
+          "DatabaseWrapper.enable_constraint_checking",
+          "DatabaseWrapper.mysql_server_info",
+          "django_conversions"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "165:     # Note: we use str.format() here for readability as '%' is used as a wildcard for"
+      },
+      {
+        "path": "django/views/generic/dates.py",
+        "symbols": [
+          "BaseArchiveIndexView",
+          "BaseArchiveIndexView.get_dated_items",
+          "BaseDateDetailView",
+          "BaseDateDetailView.get_object"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "645:         * If allow_empty and allow_future are both true, this is easy: just"
+      },
+      {
+        "path": "django/core/management/commands/runserver.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.execute",
+          "Command.get_handler"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "148:             # Use helpful error messages instead of ugly tracebacks."
+      },
+      {
+        "path": "django/contrib/postgres/fields/array.py",
+        "symbols": [
+          "ArrayField.value_to_string",
+          "ArrayField._choices_is_value",
+          "ArrayField._from_db_value",
+          "ArrayField.description"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "64:             # Remove the field name checks as they are not needed here."
+      },
+      {
+        "path": "django/utils/translation/trans_real.py",
+        "symbols": [
+          "DjangoTranslation",
+          "DjangoTranslation.__init__",
+          "DjangoTranslation.__repr__",
+          "DjangoTranslation._add_fallback"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "332:     whole message catalog instead of just translating one string."
+      },
+      {
+        "path": "django/db/backends/postgresql/base.py",
+        "symbols": [
+          "CursorDebugWrapper",
+          "CursorDebugWrapper.copy_expert",
+          "CursorDebugWrapper.copy_to",
+          "DatabaseWrapper.make_debug_cursor"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "216:         # to json.dumps() to json.loads(), when using a custom decoder in"
+      },
+      {
+        "path": "django/contrib/auth/admin.py",
+        "symbols": [
+          "GroupAdmin",
+          "GroupAdmin.formfield_for_manytomany",
+          "UserAdmin",
+          "UserAdmin._add_view"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "50:         (_('Important dates'), {'fields': ('last_login', 'date_joined')}),"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_default_columns",
+          "SQLCompiler.get_extra_select",
+          "SQLCompiler.get_select_for_update_of_arguments._get_parent_klass_info",
+          "SQLDeleteCompiler._expr_refs_base_model"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "39:         # these are set as a side-effect of executing the query. Note that we calculate"
+      },
+      {
+        "path": "django/forms/formsets.py",
+        "symbols": [
+          "BaseFormSet.empty_form",
+          "BaseFormSet.extra_forms",
+          "BaseFormSet.get_default_prefix",
+          "BaseFormSet.total_error_count"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "208:         # Allow extra forms to be empty, unless they're part of"
+      },
+      {
+        "path": "django/core/checks/messages.py",
+        "symbols": [
+          "CheckMessage",
+          "CheckMessage.__eq__",
+          "CheckMessage.__init__",
+          "CheckMessage.__repr__"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "54: class Debug(CheckMessage):"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "ExplainInfo",
+          "JoinInfo",
+          "Query.add_extra",
+          "Query.base_table"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "1239:                 suggestion = ', perhaps you meant %s?' % ' or '.join(suggested_lookups)"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model.date_error_message",
+          "Model.unique_error_message",
+          "ModelBase._default_manager",
+          "Model._check_default_pk"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "1208:             message=field.error_messages['unique_for_date'],"
+      },
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "ManagementUtility",
+          "ManagementUtility.__init__",
+          "ManagementUtility.autocomplete",
+          "ManagementUtility.execute"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "225:             # Output an extra note if settings are not properly configured"
+      },
+      {
+        "path": "django/core/management/templates.py",
+        "symbols": [
+          "TemplateCommand",
+          "TemplateCommand.add_arguments",
+          "TemplateCommand.apply_umask",
+          "TemplateCommand.download"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "126:             settings.configure()"
+      },
+      {
+        "path": "django/contrib/messages/storage/fallback.py",
+        "symbols": [
+          "FallbackStorage",
+          "FallbackStorage.__init__",
+          "FallbackStorage._get",
+          "FallbackStorage._store"
+        ],
+        "distance": 1,
+        "via": "django/contrib/messages/storage/cookie.py",
+        "line": "2: from django.contrib.messages.storage.cookie import CookieStorage"
+      },
+      {
+        "path": "django/contrib/messages/utils.py",
+        "symbols": [
+          "get_level_tags"
+        ],
+        "distance": 1,
+        "via": "django/contrib/messages/storage/base.py",
+        "line": "11:         **getattr(settings, 'MESSAGE_TAGS', {}),"
+      },
+      {
+        "path": "django/utils/translation/__init__.py",
+        "symbols": [
+          "get_language_info",
+          "Trans",
+          "Trans.__getattr__",
+          "TranslatorCommentWarning"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "30: # without having to first configure Django, and (2) if some other code creates"
+      },
+      {
+        "path": "django/middleware/csrf.py",
+        "symbols": [
+          "CsrfViewMiddleware._bad_token_message",
+          "CsrfViewMiddleware._set_csrf_cookie",
+          "REASON_NO_CSRF_COOKIE",
+          "_add_new_csrf_cookie"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "415:         # Wait until request.META[\"CSRF_COOKIE\"] has been manipulated before"
+      },
+      {
+        "path": "django/core/checks/__init__.py",
+        "symbols": [
+          "__all__"
+        ],
+        "distance": 2,
+        "via": "django/contrib/admin/checks.py",
+        "line": "2:     CRITICAL, DEBUG, ERROR, INFO, WARNING, CheckMessage, Critical, Debug,"
+      },
+      {
+        "path": "django/contrib/auth/views.py",
+        "symbols": [
+          "LoginView.get_default_redirect_url",
+          "LoginView.get_redirect_url",
+          "redirect_to_login",
+          "INTERNAL_RESET_SESSION_TOKEN"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "125:             # Redirect to this page until the session has been cleared."
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper",
+          "DatabaseWrapper.__init__",
+          "DatabaseWrapper._commit",
+          "DatabaseWrapper._savepoint_commit"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "372:     from being converted into a string when used to instantiate an OracleParam."
+      },
+      {
+        "path": "django/utils/text.py",
+        "symbols": [
+          "compress_string",
+          "re_tag",
+          "unescape_string_literal",
+          "StreamingBuffer"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "373:         value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')"
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.convert_empty_strings",
+          "ForeignKey.get_db_prep_value",
+          "ForeignKey.get_default",
+          "ForeignKey.get_prep_value"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "427:             # If this is a callable, do not invoke it here. Just pass"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/contrib/messages/storage/cookie.py",
+      "path": "django/core/signing.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/cookie.py",
+      "imported": "django/core/signing.py",
+      "name": "django.core.signing",
+      "line": 6,
+      "source": "from django.core import signing",
+      "symbols": [
+        "BASE62_ALPHABET",
+        "b62_decode",
+        "b62_encode",
+        "b64_decode"
+      ],
+      "line_hint": "13: signing.loads(s) checks the signature and returns the deserialized object."
+    },
+    {
+      "id": 2,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/http/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/http/response.py",
+      "name": "django.http.response",
+      "line": 39,
+      "source": "from django.http.response import HttpResponseBase",
+      "symbols": [
+        "HttpResponseBase.delete_cookie",
+        "HttpResponseBase.set_cookie",
+        "HttpResponseBase.set_signed_cookie",
+        "HttpResponseRedirectBase"
+      ],
+      "line_hint": "260:         # Handle string types -- we can't rely on force_bytes here because:"
+    },
+    {
+      "id": 3,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 44,
+      "source": "from django.utils.http import urlencode",
+      "symbols": [
+        "urlsafe_base64_decode",
+        "urlsafe_base64_encode",
+        "base36_to_int",
+        "int_to_base36"
+      ],
+      "line_hint": "185:     Decode a base64 encoded string. Add back any trailing equal signs that"
+    },
+    {
+      "id": 4,
+      "from": "django/template/base.py",
+      "path": "django/templatetags/i18n.py",
+      "direction": "imported_by",
+      "importer": "django/templatetags/i18n.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 5,
+      "source": "from django.template.base import TokenType, render_value_in_context",
+      "symbols": [
+        "BlockTranslateNode.render.render_value",
+        "GetLanguageInfoListNode",
+        "GetLanguageInfoListNode.__init__",
+        "GetLanguageInfoListNode.get_language_info"
+      ],
+      "line_hint": "537:             raise TemplateSyntaxError(\"%r doesn't allow other block tags inside it\" % bits[0])"
+    },
+    {
+      "id": 5,
+      "from": "django/template/base.py",
+      "path": "django/template/defaulttags.py",
+      "direction": "imported_by",
+      "importer": "django/template/defaulttags.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 15,
+      "source": "from .base import (",
+      "symbols": [
+        "TemplateTagNode",
+        "TemplateTagNode.__init__",
+        "TemplateTagNode.render",
+        "DebugNode"
+      ],
+      "line_hint": "1238:     the bits used in template tags, you must use the ``{% templatetag %}`` tag."
+    },
+    {
+      "id": 6,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/auth/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 3,
+      "source": "from django.contrib.admin.options import IS_POPUP_VAR",
+      "symbols": [
+        "GroupAdmin",
+        "GroupAdmin.formfield_for_manytomany",
+        "UserAdmin",
+        "UserAdmin._add_view"
+      ],
+      "line_hint": "50:         (_('Important dates'), {'fields': ('last_login', 'date_joined')}),"
+    },
+    {
+      "id": 7,
+      "from": "django/template/base.py",
+      "path": "django/utils/html.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/html.py",
+      "name": "django.utils.html",
+      "line": 60,
+      "source": "from django.utils.html import conditional_escape, escape",
+      "symbols": [
+        "strip_spaces_between_tags",
+        "strip_tags",
+        "MLStripper",
+        "MLStripper.__init__"
+      ],
+      "line_hint": "160:     Internal tag stripping utility used by strip_tags."
+    },
+    {
+      "id": 8,
+      "from": "django/core/mail/message.py",
+      "path": "django/utils/encoding.py",
+      "direction": "imports",
+      "importer": "django/core/mail/message.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 19,
+      "source": "from django.utils.encoding import force_str, punycode",
+      "symbols": [
+        "DjangoUnicodeDecodeError",
+        "DjangoUnicodeDecodeError.__init__",
+        "DjangoUnicodeDecodeError.__str__",
+        "DEFAULT_LOCALE_ENCODING"
+      ],
+      "line_hint": "92:             return s.decode('utf-8', errors).encode(encoding, errors)"
+    },
+    {
+      "id": 9,
+      "from": "django/contrib/messages/storage/cookie.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/cookie.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 4,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "LazySettings.configure",
+        "CSRF_COOKIE_MASKED_DEPRECATED_MSG",
+        "LazySettings",
+        "LazySettings.USE_L10N"
+      ],
+      "line_hint": "46:     the value in memory but serializes to a settings.NAME attribute reference."
+    },
+    {
+      "id": 10,
+      "from": "django/template/base.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 67,
+      "source": "from django.utils.translation import gettext_lazy, pgettext_lazy",
+      "symbols": [
+        "get_language_info",
+        "Trans",
+        "Trans.__getattr__",
+        "TranslatorCommentWarning"
+      ],
+      "line_hint": "30: # without having to first configure Django, and (2) if some other code creates"
+    },
+    {
+      "id": 11,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/contrib/sessions/backends/file.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sessions/backends/file.py",
+      "imported": "django/contrib/sessions/backends/base.py",
+      "name": "django.contrib.sessions.backends.base",
+      "line": 8,
+      "source": "from django.contrib.sessions.backends.base import (",
+      "symbols": [
+        "SessionStore._get_storage_path",
+        "SessionStore",
+        "SessionStore.__init__",
+        "SessionStore._expiry_date"
+      ],
+      "line_hint": "139:         # Note: Locking the session file was explored, but rejected in part"
+    },
+    {
+      "id": 12,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/models.py",
+      "name": "django.forms.models",
+      "line": 33,
+      "source": "from django.forms.models import (",
+      "symbols": [
+        "BaseInlineFormSet.get_unique_error_message",
+        "BaseModelFormSet.get_date_error_message",
+        "BaseModelFormSet.get_unique_error_message",
+        "BaseInlineFormSet.get_default_prefix"
+      ],
+      "line_hint": "384:                         message.code in error_messages):"
+    },
+    {
+      "id": 13,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/contrib/sessions/backends/base.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 7,
+      "source": "from django.utils import timezone",
+      "symbols": [
+        "get_default_timezone",
+        "get_default_timezone_name",
+        "template_localtime",
+        "NOT_PASSED"
+      ],
+      "line_hint": "160:     be converted (or not), overriding the value of settings.USE_TZ."
+    },
+    {
+      "id": 14,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/formsets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/formsets.py",
+      "name": "django.forms.formsets",
+      "line": 32,
+      "source": "from django.forms.formsets import DELETION_FIELD_NAME, all_valid",
+      "symbols": [
+        "BaseFormSet.empty_form",
+        "BaseFormSet.extra_forms",
+        "BaseFormSet.get_default_prefix",
+        "BaseFormSet.total_error_count"
+      ],
+      "line_hint": "208:         # Allow extra forms to be empty, unless they're part of"
+    },
+    {
+      "id": 15,
+      "from": "django/template/base.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 63,
+      "source": "from django.utils.text import (",
+      "symbols": [
+        "compress_string",
+        "re_tag",
+        "unescape_string_literal",
+        "StreamingBuffer"
+      ],
+      "line_hint": "373:         value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')"
+    },
+    {
+      "id": 16,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/utils.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 17,
+      "source": "from django.contrib.admin.utils import (",
+      "symbols": [
+        "construct_change_message",
+        "display_for_value",
+        "prepare_lookup_value",
+        "FieldIsAForeignKeyColumnName"
+      ],
+      "line_hint": "405:             return json.dumps(value, ensure_ascii=False, cls=field.encoder)"
+    },
+    {
+      "id": 17,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/template/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/template/response.py",
+      "name": "django.template.response",
+      "line": 40,
+      "source": "from django.template.response import SimpleTemplateResponse, TemplateResponse",
+      "symbols": [
+        "ContentNotRenderedError",
+        "SimpleTemplateResponse",
+        "SimpleTemplateResponse.__getstate__",
+        "SimpleTemplateResponse.__init__"
+      ],
+      "line_hint": "30:         # _request should not be considered part of the public API."
+    },
+    {
+      "id": 18,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/checks.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/checks.py",
+      "name": "django.contrib.admin.checks",
+      "line": 11,
+      "source": "from django.contrib.admin.checks import (",
+      "symbols": [
+        "BaseModelAdminChecks._check_prepopulated_fields_value",
+        "BaseModelAdminChecks._check_prepopulated_fields_value_item",
+        "BaseModelAdminChecks._check_radio_fields_value",
+        "BaseModelAdminChecks"
+      ],
+      "line_hint": "125:     if not _contains_subclass('django.contrib.messages.middleware.MessageMiddleware', settings.MIDDLEWARE):"
+    },
+    {
+      "id": 19,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/widgets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/widgets.py",
+      "name": "django.contrib.admin.widgets",
+      "line": 10,
+      "source": "from django.contrib.admin import helpers, widgets",
+      "symbols": [
+        "ForeignKeyRawIdWidget.base_url_parameters",
+        "ForeignKeyRawIdWidget.label_and_url_for_value",
+        "ManyToManyRawIdWidget.format_value",
+        "ManyToManyRawIdWidget.label_and_url_for_value"
+      ],
+      "line_hint": "456:         extra = '' if settings.DEBUG else '.min'"
+    },
+    {
+      "id": 20,
+      "from": "django/template/base.py",
+      "path": "django/template/defaultfilters.py",
+      "direction": "imported_by",
+      "importer": "django/template/defaultfilters.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 26,
+      "source": "from .base import VARIABLE_ATTRIBUTE_SEPARATOR",
+      "symbols": [
+        "default",
+        "default_if_none",
+        "_property_resolver",
+        "add"
+      ],
+      "line_hint": "84:     Output value JSON-encoded, wrapped in a <script type=\"application/json\">"
+    },
+    {
+      "id": 21,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/auth/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/auth/__init__.py",
+      "name": "django.contrib.auth",
+      "line": 25,
+      "source": "from django.contrib.auth import get_permission_codename",
+      "symbols": [
+        "REDIRECT_FIELD_NAME",
+        "_get_backends",
+        "get_backends",
+        "BACKEND_SESSION_KEY"
+      ],
+      "line_hint": "31:             'No authentication backends have been defined. Does '"
+    },
+    {
+      "id": 22,
+      "from": "django/contrib/messages/storage/cookie.py",
+      "path": "django/contrib/messages/storage/fallback.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/messages/storage/fallback.py",
+      "imported": "django/contrib/messages/storage/cookie.py",
+      "name": "django.contrib.messages.storage.cookie",
+      "line": 2,
+      "source": "from django.contrib.messages.storage.cookie import CookieStorage",
+      "symbols": [
+        "FallbackStorage",
+        "FallbackStorage.__init__",
+        "FallbackStorage._get",
+        "FallbackStorage._store"
+      ],
+      "line_hint": "2: from django.contrib.messages.storage.cookie import CookieStorage"
+    },
+    {
+      "id": 23,
+      "from": "django/core/mail/message.py",
+      "path": "django/core/mail/__init__.py",
+      "direction": "imports",
+      "importer": "django/core/mail/message.py",
+      "imported": "django/core/mail/__init__.py",
+      "name": "django.core.mail",
+      "line": 239,
+      "source": "        from django.core.mail import get_connection",
+      "symbols": [
+        "__all__",
+        "get_connection",
+        "mail_admins",
+        "mail_managers"
+      ],
+      "line_hint": "49:     Note: The API for this method is frozen. New code wanting to extend the"
+    },
+    {
+      "id": 24,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/contrib/sessions/backends/signed_cookies.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sessions/backends/signed_cookies.py",
+      "imported": "django/contrib/sessions/backends/base.py",
+      "name": "django.contrib.sessions.backends.base",
+      "line": 1,
+      "source": "from django.contrib.sessions.backends.base import SessionBase",
+      "symbols": [
+        "SessionStore",
+        "SessionStore._get_session_key",
+        "SessionStore.clear_expired",
+        "SessionStore.create"
+      ],
+      "line_hint": "71:         base64-encoded string of data as our session key."
+    },
+    {
+      "id": 25,
+      "from": "django/template/base.py",
+      "path": "django/template/__init__.py",
+      "direction": "imported_by",
+      "importer": "django/template/__init__.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 55,
+      "source": "from .base import VariableDoesNotExist                                  # NOQA isort:skip",
+      "symbols": [
+        "__all__",
+        "engines"
+      ],
+      "line_hint": "9:    built-in loaders, context processors, tags and filters."
+    },
+    {
+      "id": 26,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/utils/crypto.py",
+      "direction": "imports",
+      "importer": "django/contrib/sessions/backends/base.py",
+      "imported": "django/utils/crypto.py",
+      "name": "django.utils.crypto",
+      "line": 8,
+      "source": "from django.utils.crypto import get_random_string",
+      "symbols": [
+        "RANDOM_STRING_CHARS",
+        "get_random_string",
+        "InvalidAlgorithm",
+        "constant_time_compare"
+      ],
+      "line_hint": "8: from django.conf import settings"
+    },
+    {
+      "id": 27,
+      "from": "django/template/base.py",
+      "path": "django/template/context.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/template/context.py",
+      "name": "django.template.context",
+      "line": 58,
+      "source": "from django.template.context import BaseContext",
+      "symbols": [
+        "BaseContext",
+        "BaseContext.__contains__",
+        "BaseContext.__copy__",
+        "BaseContext.__delitem__"
+      ],
+      "line_hint": "141:         # Set to the original template -- as opposed to extended or included"
+    },
+    {
+      "id": 28,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/contrib/sessions/middleware.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sessions/middleware.py",
+      "imported": "django/contrib/sessions/backends/base.py",
+      "name": "django.contrib.sessions.backends.base",
+      "line": 5,
+      "source": "from django.contrib.sessions.backends.base import UpdateError",
+      "symbols": [
+        "SessionMiddleware",
+        "SessionMiddleware.__init__",
+        "SessionMiddleware.process_request",
+        "SessionMiddleware.process_response"
+      ],
+      "line_hint": "36:         if settings.SESSION_COOKIE_NAME in request.COOKIES and empty:"
+    },
+    {
+      "id": 29,
+      "from": "django/contrib/messages/api.py",
+      "path": "django/contrib/messages/storage/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/api.py",
+      "imported": "django/contrib/messages/storage/__init__.py",
+      "name": "django.contrib.messages.storage",
+      "line": 2,
+      "source": "from django.contrib.messages.storage import default_storage",
+      "symbols": [
+        "default_storage"
+      ],
+      "line_hint": "9:     This isn't just default_storage = import_string(settings.MESSAGE_STORAGE)"
+    },
+    {
+      "id": 30,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/forms/widgets.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 37,
+      "source": "from django.forms.widgets import CheckboxSelectMultiple, SelectMultiple",
+      "symbols": [
+        "DateTimeBaseInput.format_value",
+        "Select._choice_has_empty_value",
+        "CheckboxInput.format_value",
+        "CheckboxInput.value_from_datadict"
+      ],
+      "line_hint": "120:         For static assets it can be important to have them included in the DOM"
+    },
+    {
+      "id": 31,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/decorators.py",
+      "name": "django.contrib.admin.decorators",
+      "line": 14,
+      "source": "from django.contrib.admin.decorators import display",
+      "symbols": [
+        "action",
+        "action.decorator",
+        "display",
+        "display.decorator"
+      ],
+      "line_hint": "32: def display(function=None, *, boolean=None, ordering=None, description=None, empty_value=None):"
+    },
+    {
+      "id": 32,
+      "from": "django/contrib/messages/storage/base.py",
+      "path": "django/contrib/messages/apps.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/messages/apps.py",
+      "imported": "django/contrib/messages/storage/base.py",
+      "name": "django.contrib.messages.storage.base",
+      "line": 2,
+      "source": "from django.contrib.messages.storage import base",
+      "symbols": [
+        "MessagesConfig",
+        "MessagesConfig.ready",
+        "update_level_tags"
+      ],
+      "line_hint": "2: from django.contrib.messages.storage import base"
+    },
+    {
+      "id": 33,
+      "from": "django/contrib/messages/storage/base.py",
+      "path": "django/contrib/messages/utils.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/base.py",
+      "imported": "django/contrib/messages/utils.py",
+      "name": "django.contrib.messages.utils",
+      "line": 2,
+      "source": "from django.contrib.messages import constants, utils",
+      "symbols": [
+        "get_level_tags"
+      ],
+      "line_hint": "11:         **getattr(settings, 'MESSAGE_TAGS', {}),"
+    },
+    {
+      "id": 34,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/helpers.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/helpers.py",
+      "name": "django.contrib.admin.helpers",
+      "line": 10,
+      "source": "from django.contrib.admin import helpers, widgets",
+      "symbols": [
+        "AdminErrorList",
+        "AdminErrorList.__init__",
+        "AdminField.label_tag",
+        "AdminReadonlyField.label_tag"
+      ],
+      "line_hint": "81:                  description=None, model_admin=None):"
+    },
+    {
+      "id": 35,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/core/paginator.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/core/paginator.py",
+      "name": "django.core.paginator",
+      "line": 29,
+      "source": "from django.core.paginator import Paginator",
+      "symbols": [
+        "EmptyPage",
+        "InvalidPage",
+        "Page",
+        "Page.__getitem__"
+      ],
+      "line_hint": "33:                  allow_empty_first_page=True):"
+    },
+    {
+      "id": 36,
+      "from": "django/template/base.py",
+      "path": "django/utils/translation/template.py",
+      "direction": "imported_by",
+      "importer": "django/utils/translation/template.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 4,
+      "source": "from django.template.base import Lexer, TokenType",
+      "symbols": [
+        "TRANSLATOR_COMMENT_MARK",
+        "blankout",
+        "block_re",
+        "constant_re"
+      ],
+      "line_hint": "40:     does so by translating the Django translation tags into standard gettext"
+    },
+    {
+      "id": 37,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/views/main.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/views/main.py",
+      "name": "django.contrib.admin.views.main",
+      "line": 727,
+      "source": "        from django.contrib.admin.views.main import ChangeList",
+      "symbols": [
+        "ChangeList._get_default_ordering",
+        "ChangeList.get_query_string",
+        "ERROR_FLAG",
+        "ALL_VAR"
+      ],
+      "line_hint": "5: from django.contrib import messages"
+    },
+    {
+      "id": 38,
+      "from": "django/template/base.py",
+      "path": "django/template/loader_tags.py",
+      "direction": "imported_by",
+      "importer": "django/template/loader_tags.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 6,
+      "source": "from .base import (",
+      "symbols": [
+        "ExtendsNode.find_template",
+        "BLOCK_CONTEXT_KEY",
+        "BlockContext",
+        "BlockContext.__init__"
+      ],
+      "line_hint": "209:     # token.split_contents() isn't useful here because this tag doesn't accept variable as arguments"
+    },
+    {
+      "id": 39,
+      "from": "django/template/base.py",
+      "path": "django/template/engine.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/template/engine.py",
+      "name": "django.template.engine",
+      "line": 147,
+      "source": "            from .engine import Engine",
+      "symbols": [
+        "Engine.find_template",
+        "Engine.find_template_loader",
+        "Engine.from_string",
+        "Engine.get_default"
+      ],
+      "line_hint": "17:         'django.template.loader_tags',"
+    },
+    {
+      "id": 40,
+      "from": "django/template/base.py",
+      "path": "django/template/library.py",
+      "direction": "imported_by",
+      "importer": "django/template/library.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 8,
+      "source": "from .base import Node, Template, token_kwargs",
+      "symbols": [
+        "InvalidTemplateLibrary",
+        "Library.inclusion_tag",
+        "Library.inclusion_tag.dec",
+        "Library.inclusion_tag.dec.compile_func"
+      ],
+      "line_hint": "19:     template tag functions are stored in the filters and tags attributes."
+    },
+    {
+      "id": 41,
+      "from": "django/contrib/messages/storage/session.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/session.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 7,
+      "source": "from django.core.exceptions import ImproperlyConfigured",
+      "symbols": [
+        "ValidationError.message_dict",
+        "ValidationError.messages",
+        "DisallowedRedirect",
+        "EmptyResultSet"
+      ],
+      "line_hint": "130:             for field, messages in message.items():"
+    },
+    {
+      "id": 42,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/models.py",
+      "name": "django.contrib.admin.models",
+      "line": 817,
+      "source": "        from django.contrib.admin.models import ADDITION, LogEntry",
+      "symbols": [
+        "LogEntry.get_change_message",
+        "ACTION_FLAG_CHOICES",
+        "ADDITION",
+        "CHANGE"
+      ],
+      "line_hint": "111:                         messages.append(gettext('Added {name} “{object}”.').format(**sub_message['added']))"
+    },
+    {
+      "id": 43,
+      "from": "django/core/mail/message.py",
+      "path": "django/core/mail/backends/smtp.py",
+      "direction": "imported_by",
+      "importer": "django/core/mail/backends/smtp.py",
+      "imported": "django/core/mail/message.py",
+      "name": "django.core.mail.message",
+      "line": 8,
+      "source": "from django.core.mail.message import sanitize_address",
+      "symbols": [
+        "EmailBackend.send_messages",
+        "EmailBackend",
+        "EmailBackend.__init__",
+        "EmailBackend._send"
+      ],
+      "line_hint": "120:         encoding = email_message.encoding or settings.DEFAULT_CHARSET"
+    },
+    {
+      "id": 44,
+      "from": "django/template/base.py",
+      "path": "django/utils/formats.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/formats.py",
+      "name": "django.utils.formats",
+      "line": 59,
+      "source": "from django.utils.formats import localize",
+      "symbols": [
+        "FORMAT_SETTINGS",
+        "ISO_INPUT_FORMATS",
+        "_format_cache",
+        "_format_modules_cache"
+      ],
+      "line_hint": "289:                 # Special case where we suspect a dot meant decimal separator (see #22171)"
+    },
+    {
+      "id": 45,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/__init__.py",
+      "name": "django",
+      "line": 7,
+      "source": "from django import forms",
+      "symbols": [
+        "VERSION",
+        "__version__",
+        "setup"
+      ],
+      "line_hint": "10:     Configure the settings (this happens as a side effect of accessing the"
+    },
+    {
+      "id": 46,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/filters.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/filters.py",
+      "name": "django.contrib.admin.filters",
+      "line": 377,
+      "source": "        from django.contrib.admin.filters import SimpleListFilter",
+      "symbols": [
+        "EmptyFieldListFilter",
+        "EmptyFieldListFilter.__init__",
+        "EmptyFieldListFilter.choices",
+        "EmptyFieldListFilter.expected_parameters"
+      ],
+      "line_hint": "44:         `changelist` is the ChangeList to be displayed."
+    },
+    {
+      "id": 47,
+      "from": "django/conf/global_settings.py",
+      "path": "django/core/management/commands/diffsettings.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/diffsettings.py",
+      "imported": "django/conf/global_settings.py",
+      "name": "django.conf.global_settings",
+      "line": 42,
+      "source": "        from django.conf import Settings, global_settings, settings",
+      "symbols": [
+        "Command",
+        "Command.add_arguments",
+        "Command.handle",
+        "Command.output_hash"
+      ],
+      "line_hint": "42:         from django.conf import Settings, global_settings, settings"
+    },
+    {
+      "id": 48,
+      "from": "django/contrib/messages/api.py",
+      "path": "django/contrib/messages/context_processors.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/messages/context_processors.py",
+      "imported": "django/contrib/messages/api.py",
+      "name": "django.contrib.messages.api",
+      "line": 1,
+      "source": "from django.contrib.messages.api import get_messages",
+      "symbols": [
+        "messages"
+      ],
+      "line_hint": "1: from django.contrib.messages.api import get_messages"
+    },
+    {
+      "id": 49,
+      "from": "django/contrib/messages/storage/base.py",
+      "path": "django/contrib/messages/constants.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/base.py",
+      "imported": "django/contrib/messages/constants.py",
+      "name": "django.contrib.messages.constants",
+      "line": 2,
+      "source": "from django.contrib.messages import constants, utils",
+      "symbols": [
+        "DEFAULT_TAGS",
+        "DEBUG",
+        "DEFAULT_LEVELS",
+        "ERROR"
+      ],
+      "line_hint": "7: DEFAULT_TAGS = {"
+    },
+    {
+      "id": 50,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 4,
+      "source": "from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets",
+      "symbols": [
+        "GenericInlineModelAdminChecks",
+        "GenericInlineModelAdminChecks._check_exclude_of_parent_model",
+        "GenericInlineModelAdminChecks._check_relation",
+        "GenericInlineModelAdmin"
+      ],
+      "line_hint": "3: from django.contrib.admin.checks import InlineModelAdminChecks"
+    },
+    {
+      "id": 51,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/decorators.py",
+      "name": "django.utils.decorators",
+      "line": 42,
+      "source": "from django.utils.decorators import method_decorator",
+      "symbols": [
+        "_multi_decorate",
+        "_multi_decorate._wrapper",
+        "_update_method_wrapper",
+        "_update_method_wrapper.dummy"
+      ],
+      "line_hint": "79:     # Don't worry about making _dec look similar to a list/tuple as it's rather"
+    },
+    {
+      "id": 52,
+      "from": "django/template/base.py",
+      "path": "django/utils/regex_helper.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/regex_helper.py",
+      "name": "django.utils.regex_helper",
+      "line": 61,
+      "source": "from django.utils.regex_helper import _lazy_re_compile",
+      "symbols": [
+        "Choice",
+        "ESCAPE_MAPPINGS",
+        "Group",
+        "NonCapture"
+      ],
+      "line_hint": "70:     # A \"while\" loop is used here because later on we need to be able to peek"
+    },
+    {
+      "id": 53,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/contrib/sessions/backends/cache.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sessions/backends/cache.py",
+      "imported": "django/contrib/sessions/backends/base.py",
+      "name": "django.contrib.sessions.backends.base",
+      "line": 2,
+      "source": "from django.contrib.sessions.backends.base import (",
+      "symbols": [
+        "KEY_PREFIX",
+        "SessionStore",
+        "SessionStore.__init__",
+        "SessionStore.cache_key"
+      ],
+      "line_hint": "2: from django.contrib.sessions.backends.base import ("
+    },
+    {
+      "id": 54,
+      "from": "django/contrib/sessions/backends/base.py",
+      "path": "django/contrib/sessions/backends/db.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sessions/backends/db.py",
+      "imported": "django/contrib/sessions/backends/base.py",
+      "name": "django.contrib.sessions.backends.base",
+      "line": 3,
+      "source": "from django.contrib.sessions.backends.base import (",
+      "symbols": [
+        "SessionStore",
+        "SessionStore.__init__",
+        "SessionStore._get_session_from_db",
+        "SessionStore.clear_expired"
+      ],
+      "line_hint": "3: from django.contrib.sessions.backends.base import ("
+    },
+    {
+      "id": 55,
+      "from": "django/contrib/messages/storage/cookie.py",
+      "path": "django/http/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/cookie.py",
+      "imported": "django/http/__init__.py",
+      "name": "django.http",
+      "line": 7,
+      "source": "from django.http import SimpleCookie",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "1: from django.http.cookie import SimpleCookie, parse_cookie"
+    },
+    {
+      "id": 56,
+      "from": "django/contrib/messages/storage/cookie.py",
+      "path": "django/utils/safestring.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/cookie.py",
+      "imported": "django/utils/safestring.py",
+      "name": "django.utils.safestring",
+      "line": 8,
+      "source": "from django.utils.safestring import SafeData, mark_safe",
+      "symbols": [
+        "SafeString",
+        "SafeString.__add__",
+        "SafeString.__str__",
+        "SafeData"
+      ],
+      "line_hint": "2: Functions for working with \"safe strings\": strings that can be displayed safely"
+    },
+    {
+      "id": 57,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 30,
+      "source": "from django.db import models, router, transaction",
+      "symbols": [
+        "TransactionManagementError",
+        "mark_for_rollback_on_error",
+        "Atomic",
+        "Atomic.__enter__"
+      ],
+      "line_hint": "16:     if no name is provided. This is a private API."
+    },
+    {
+      "id": 58,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/views/decorators/csrf.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/views/decorators/csrf.py",
+      "name": "django.views.decorators.csrf",
+      "line": 50,
+      "source": "from django.views.decorators.csrf import csrf_protect",
+      "symbols": [
+        "_EnsureCsrfCookie",
+        "_EnsureCsrfCookie._reject",
+        "_EnsureCsrfCookie.process_view",
+        "ensure_csrf_cookie"
+      ],
+      "line_hint": "45: uses the csrf_token template tag, or the CsrfViewMiddleware is used."
+    },
+    {
+      "id": 59,
+      "from": "django/template/base.py",
+      "path": "django/template/exceptions.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/template/exceptions.py",
+      "name": "django.template.exceptions",
+      "line": 69,
+      "source": "from .exceptions import TemplateSyntaxError",
+      "symbols": [
+        "TemplateSyntaxError",
+        "TemplateDoesNotExist",
+        "TemplateDoesNotExist.__init__"
+      ],
+      "line_hint": "2: This module contains generic exceptions used by template backends. Although,"
+    },
+    {
+      "id": 60,
+      "from": "django/contrib/messages/storage/base.py",
+      "path": "django/contrib/messages/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/storage/base.py",
+      "imported": "django/contrib/messages/__init__.py",
+      "name": "django.contrib.messages",
+      "line": 2,
+      "source": "from django.contrib.messages import constants, utils",
+      "symbols": [],
+      "line_hint": "1: from django.contrib.messages.api import *  # NOQA"
+    },
+    {
+      "id": 61,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/views/generic/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/views/generic/__init__.py",
+      "name": "django.views.generic",
+      "line": 51,
+      "source": "from django.views.generic import RedirectView",
+      "symbols": [
+        "GenericViewError",
+        "__all__"
+      ],
+      "line_hint": "1: from django.views.generic.base import RedirectView, TemplateView, View"
+    },
+    {
+      "id": 62,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/templatetags/admin_urls.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/templatetags/admin_urls.py",
+      "name": "django.contrib.admin.templatetags.admin_urls",
+      "line": 16,
+      "source": "from django.contrib.admin.templatetags.admin_urls import add_preserved_filters",
+      "symbols": [
+        "add_preserved_filters",
+        "admin_urlname",
+        "admin_urlquote",
+        "register"
+      ],
+      "line_hint": "21: @register.simple_tag(takes_context=True)"
+    },
+    {
+      "id": 63,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/contenttypes/models.py",
+      "name": "django.contrib.contenttypes.models",
+      "line": 63,
+      "source": "    from django.contrib.contenttypes.models import ContentType",
+      "symbols": [
+        "ContentType",
+        "ContentType.Meta",
+        "ContentType.__str__",
+        "ContentType.app_labeled_name"
+      ],
+      "line_hint": "127:         # Hence, there is no reliance on model._meta.app_label here, just using the model fields instead."
+    },
+    {
+      "id": 64,
+      "from": "django/contrib/messages/middleware.py",
+      "path": "django/utils/deprecation.py",
+      "direction": "imports",
+      "importer": "django/contrib/messages/middleware.py",
+      "imported": "django/utils/deprecation.py",
+      "name": "django.utils.deprecation",
+      "line": 3,
+      "source": "from django.utils.deprecation import MiddlewareMixin",
+      "symbols": [
+        "RemovedInDjango50Warning",
+        "RenameMethodsBase",
+        "RenameMethodsBase.__new__",
+        "DeprecationInstanceCheck"
+      ],
+      "line_hint": "37:     It does the following:"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Messages framework incorrectly serializes/deserializes extra_tags when it's an empty string\\nDescription\\n\\t\\nWhen a message is serialised and then deserialised with any of the built in storage backends, then extra_tags==\\\"\\\" is converted to extra_tags==None. This is because MessageEncoder checks for the truthyness of extra_tags rather than checking it is not None.\\nTo replicate this bug\\n>>> from django.conf import settings\\n>>> settings.configure() # Just to allow the following import\\n>>> from django.contrib.messages.storage.base import Message\\n>>> from django.contrib.messages.storage.cookie import MessageEncoder, MessageDecoder\\n>>> original_message = Message(10, \\\"Here is a message\\\", extra_tags=\\\"\\\")\\n>>> encoded_message = MessageEncoder().encode(original_message)\\n>>> decoded_message = MessageDecoder().decode(encoded_message)\\n>>> original_message.extra_tags == \\\"\\\"\\nTrue\\n>>> decoded_message.extra_tags is None\\nTrue\\nEffect of the bug in application behaviour\\nThis error occurred in the wild with a template tag similar to the following:\\n{% if x not in message.extra_tags %}\\nWhen the message was displayed as part of a redirect, it had been serialised and deserialized which meant that extra_tags was None instead of the empty string. This caused an error.\\nIt's important to note that this bug affects all of the standard API (messages.debug, messages.info etc. all have a default value of extra_tags equal to \\\"\\\").\\n\", \"initial_code\": [{\"path\": \"django/contrib/messages/storage/cookie.py\", \"symbols\": [\"CookieStorage._decode\", \"CookieStorage._encode\", \"MessageDecoder.decode\", \"MessageDecoder.process_messages\"], \"source\": \"2: import json\\n3: \\n4: from django.conf import settings\\n5: from django.contrib.messages.storage.base import BaseStorage, Message\\n6: from django.core import signing\\n7: from django.http import SimpleCookie\\n8: from django.utils.safestring import SafeData, mark_safe\\n56:         ).encode('latin-1')\\n57: \\n58:     def loads(self, data):\\n59:         return json.loads(data.decode('latin-1'), cls=MessageDecoder)\\n60: \\n61: \\n62: class CookieStorage(BaseStorage):\"}, {\"path\": \"django/contrib/messages/storage/base.py\", \"symbols\": [\"BaseStorage._loaded_messages\", \"BaseStorage._prepare_messages\", \"BaseStorage\", \"BaseStorage.__contains__\"], \"source\": \"11:     or template.\\n12:     \\\"\\\"\\\"\\n13: \\n14:     def __init__(self, level, message, extra_tags=None):\\n15:         self.level = int(level)\\n16:         self.message = message\\n17:         self.extra_tags = extra_tags\\n34: \\n35:     @property\\n36:     def tags(self):\\n37:         return ' '.join(tag for tag in [self.extra_tags, self.level_tag] if tag)\\n38: \\n39:     @property\\n40:     def level_tag(self):\"}, {\"path\": \"django/contrib/messages/api.py\", \"symbols\": [\"MessageFailure\", \"add_message\", \"debug\", \"error\"], \"source\": \"31:                 'django.contrib.messages.middleware.MessageMiddleware'\\n32:             )\\n33:     else:\\n34:         return messages.add(level, message, extra_tags)\\n35: \\n36: \\n37: def get_messages(request):\\n66:     return True\\n67: \\n68: \\n69: def debug(request, message, extra_tags='', fail_silently=False):\\n70:     \\\"\\\"\\\"Add a message with the ``DEBUG`` level.\\\"\\\"\\\"\\n71:     add_message(request, constants.DEBUG, message, extra_tags=extra_tags,\\n72:                 fail_silently=fail_silently)\"}, {\"path\": \"django/conf/global_settings.py\", \"symbols\": [\"DEFAULT_FILE_STORAGE\", \"MESSAGE_STORAGE\", \"AUTHENTICATION_BACKENDS\", \"CSRF_COOKIE_AGE\"], \"source\": \"464: SESSION_COOKIE_NAME = 'sessionid'\\n465: # Age of cookie, in seconds (default: 2 weeks).\\n466: SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 2\\n467: # A string like \\\"example.com\\\", or None for standard domain cookie.\\n468: SESSION_COOKIE_DOMAIN = None\\n469: # Whether the session cookie should be secure (https:// only).\\n470: SESSION_COOKIE_SECURE = False\\n566: ############\\n567: \\n568: # Class to use as messages backend\\n569: MESSAGE_STORAGE = 'django.contrib.messages.storage.fallback.FallbackStorage'\\n570: \\n571: # Default values of MESSAGE_LEVEL and MESSAGE_TAGS are defined within\\n572: # django.contrib.messages to avoid imports in this settings file.\"}, {\"path\": \"django/contrib/sessions/backends/base.py\", \"symbols\": [\"SessionBase.decode\", \"SessionBase.delete_test_cookie\", \"SessionBase.encode\", \"SessionBase.get_session_cookie_age\"], \"source\": \"87:         del self[self.TEST_COOKIE_NAME]\\n88: \\n89:     def encode(self, session_dict):\\n90:         \\\"Return the given session dictionary serialized and encoded as a string.\\\"\\n91:         return signing.dumps(\\n92:             session_dict, salt=self.key_salt, serializer=self.serializer,\\n93:             compress=True,\\n188:     _session = property(_get_session)\\n189: \\n190:     def get_session_cookie_age(self):\\n191:         return settings.SESSION_COOKIE_AGE\\n192: \\n193:     def get_expiry_age(self, **kwargs):\\n194:         \\\"\\\"\\\"Get the number of seconds until the session expires.\"}, {\"path\": \"django/core/mail/message.py\", \"symbols\": [\"EmailMessage._set_list_header_if_not_empty\", \"BadHeaderError\", \"DEFAULT_ATTACHMENT_MIME_TYPE\", \"EmailMessage\"], \"source\": \"18: from django.core.mail.utils import DNS_NAME\\n19: from django.utils.encoding import force_str, punycode\\n20: \\n21: # Don't BASE64-encode UTF-8 messages so that we avoid unwanted attention from\\n22: # some spam filters.\\n23: utf8_charset = Charset.Charset('utf-8')\\n24: utf8_charset.body_encoding = None  # Python defaults to BASE64\\n364:             encoding = self.encoding or settings.DEFAULT_CHARSET\\n365:             attachment = SafeMIMEText(content, subtype, encoding)\\n366:         elif basetype == 'message' and subtype == 'rfc822':\\n367:             # Bug #18967: per RFC2046 s5.2.1, message/rfc822 attachments\\n368:             # must not be base64 encoded.\\n369:             if isinstance(content, EmailMessage):\\n370:                 # convert content into an email.Message first\"}, {\"path\": \"django/contrib/messages/storage/session.py\", \"symbols\": [\"SessionStorage.deserialize_messages\", \"SessionStorage.serialize_messages\", \"SessionStorage\", \"SessionStorage.__init__\"], \"source\": \"2: \\n3: from django.contrib.messages.storage.base import BaseStorage\\n4: from django.contrib.messages.storage.cookie import (\\n5:     MessageDecoder, MessageEncoder,\\n6: )\\n7: from django.core.exceptions import ImproperlyConfigured\\n8: \\n42: \\n43:     def serialize_messages(self, messages):\\n44:         encoder = MessageEncoder()\\n45:         return encoder.encode(messages)\\n46: \\n47:     def deserialize_messages(self, data):\\n48:         if data and isinstance(data, str):\"}, {\"path\": \"django/template/base.py\", \"symbols\": [\"DebugLexer._tag_re_split\", \"DebugLexer._tag_re_split_positions\", \"Template.get_exception_info\", \"BLOCK_TAG_END\"], \"source\": \"205:     def get_exception_info(self, exception, token):\\n206:         \\\"\\\"\\\"\\n207:         Return a dictionary containing contextual line information of where\\n208:         the exception occurred in the template. The following information is\\n209:         provided:\\n210: \\n211:         message\\n946:                     not hasattr(e, 'template_debug') and\\n947:                     context.render_context.template.origin == e._culprit_node.origin\\n948:                 ):\\n949:                     e.template_debug = context.render_context.template.get_exception_info(\\n950:                         e, e._culprit_node.token,\\n951:                     )\\n952:             raise\"}, {\"path\": \"django/contrib/messages/middleware.py\", \"symbols\": [\"MessageMiddleware\", \"MessageMiddleware.process_request\", \"MessageMiddleware.process_response\"], \"source\": \"1: from django.conf import settings\\n2: from django.contrib.messages.storage import default_storage\\n3: from django.utils.deprecation import MiddlewareMixin\\n4: \\n5: \\n15:         \\\"\\\"\\\"\\n16:         Update the storage backend (i.e., save the messages).\\n17: \\n18:         Raise ValueError if not all messages could be stored and DEBUG is True.\\n19:         \\\"\\\"\\\"\\n20:         # A higher middleware layer may return a request which does not contain\\n21:         # messages storage, so make no assumption that it will be there.\"}, {\"path\": \"django/contrib/admin/options.py\", \"symbols\": [\"BaseModelAdmin.get_empty_value_display\", \"BaseModelAdmin\", \"BaseModelAdmin.__init__\", \"BaseModelAdmin.check\"], \"source\": \"1071:         \\\"\\\"\\\"\\n1072:         return construct_change_message(form, formsets, add)\\n1073: \\n1074:     def message_user(self, request, message, level=messages.INFO, extra_tags='',\\n1075:                      fail_silently=False):\\n1076:         \\\"\\\"\\\"\\n1077:         Send a message to the user. The default implementation\\n1094:                     % (level, levels_repr)\\n1095:                 )\\n1096: \\n1097:         messages.add_message(request, level, message, extra_tags=extra_tags, fail_silently=fail_silently)\\n1098: \\n1099:     def save_form(self, request, form, change):\\n1100:         \\\"\\\"\\\"\"}], \"actions\": [{\"id\": 1, \"from\": \"django/contrib/messages/storage/cookie.py\", \"path\": \"django/core/signing.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/cookie.py\", \"imported\": \"django/core/signing.py\", \"name\": \"django.core.signing\", \"line\": 6, \"source\": \"from django.core import signing\", \"symbols\": [\"BASE62_ALPHABET\", \"b62_decode\", \"b62_encode\", \"b64_decode\"], \"line_hint\": \"13: signing.loads(s) checks the signature and returns the deserialized object.\"}, {\"id\": 2, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/http/response.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/http/response.py\", \"name\": \"django.http.response\", \"line\": 39, \"source\": \"from django.http.response import HttpResponseBase\", \"symbols\": [\"HttpResponseBase.delete_cookie\", \"HttpResponseBase.set_cookie\", \"HttpResponseBase.set_signed_cookie\", \"HttpResponseRedirectBase\"], \"line_hint\": \"260:         # Handle string types -- we can't rely on force_bytes here because:\"}, {\"id\": 3, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/utils/http.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/utils/http.py\", \"name\": \"django.utils.http\", \"line\": 44, \"source\": \"from django.utils.http import urlencode\", \"symbols\": [\"urlsafe_base64_decode\", \"urlsafe_base64_encode\", \"base36_to_int\", \"int_to_base36\"], \"line_hint\": \"185:     Decode a base64 encoded string. Add back any trailing equal signs that\"}, {\"id\": 4, \"from\": \"django/template/base.py\", \"path\": \"django/templatetags/i18n.py\", \"direction\": \"imported_by\", \"importer\": \"django/templatetags/i18n.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 5, \"source\": \"from django.template.base import TokenType, render_value_in_context\", \"symbols\": [\"BlockTranslateNode.render.render_value\", \"GetLanguageInfoListNode\", \"GetLanguageInfoListNode.__init__\", \"GetLanguageInfoListNode.get_language_info\"], \"line_hint\": \"537:             raise TemplateSyntaxError(\\\"%r doesn't allow other block tags inside it\\\" % bits[0])\"}, {\"id\": 5, \"from\": \"django/template/base.py\", \"path\": \"django/template/defaulttags.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/defaulttags.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 15, \"source\": \"from .base import (\", \"symbols\": [\"TemplateTagNode\", \"TemplateTagNode.__init__\", \"TemplateTagNode.render\", \"DebugNode\"], \"line_hint\": \"1238:     the bits used in template tags, you must use the ``{% templatetag %}`` tag.\"}, {\"id\": 6, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/auth/admin.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/admin.py\", \"imported\": \"django/contrib/admin/options.py\", \"name\": \"django.contrib.admin.options\", \"line\": 3, \"source\": \"from django.contrib.admin.options import IS_POPUP_VAR\", \"symbols\": [\"GroupAdmin\", \"GroupAdmin.formfield_for_manytomany\", \"UserAdmin\", \"UserAdmin._add_view\"], \"line_hint\": \"50:         (_('Important dates'), {'fields': ('last_login', 'date_joined')}),\"}, {\"id\": 7, \"from\": \"django/template/base.py\", \"path\": \"django/utils/html.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/html.py\", \"name\": \"django.utils.html\", \"line\": 60, \"source\": \"from django.utils.html import conditional_escape, escape\", \"symbols\": [\"strip_spaces_between_tags\", \"strip_tags\", \"MLStripper\", \"MLStripper.__init__\"], \"line_hint\": \"160:     Internal tag stripping utility used by strip_tags.\"}, {\"id\": 8, \"from\": \"django/core/mail/message.py\", \"path\": \"django/utils/encoding.py\", \"direction\": \"imports\", \"importer\": \"django/core/mail/message.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 19, \"source\": \"from django.utils.encoding import force_str, punycode\", \"symbols\": [\"DjangoUnicodeDecodeError\", \"DjangoUnicodeDecodeError.__init__\", \"DjangoUnicodeDecodeError.__str__\", \"DEFAULT_LOCALE_ENCODING\"], \"line_hint\": \"92:             return s.decode('utf-8', errors).encode(encoding, errors)\"}, {\"id\": 9, \"from\": \"django/contrib/messages/storage/cookie.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/cookie.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 4, \"source\": \"from django.conf import settings\", \"symbols\": [\"LazySettings.configure\", \"CSRF_COOKIE_MASKED_DEPRECATED_MSG\", \"LazySettings\", \"LazySettings.USE_L10N\"], \"line_hint\": \"46:     the value in memory but serializes to a settings.NAME attribute reference.\"}, {\"id\": 10, \"from\": \"django/template/base.py\", \"path\": \"django/utils/translation/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/translation/__init__.py\", \"name\": \"django.utils.translation\", \"line\": 67, \"source\": \"from django.utils.translation import gettext_lazy, pgettext_lazy\", \"symbols\": [\"get_language_info\", \"Trans\", \"Trans.__getattr__\", \"TranslatorCommentWarning\"], \"line_hint\": \"30: # without having to first configure Django, and (2) if some other code creates\"}, {\"id\": 11, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/contrib/sessions/backends/file.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sessions/backends/file.py\", \"imported\": \"django/contrib/sessions/backends/base.py\", \"name\": \"django.contrib.sessions.backends.base\", \"line\": 8, \"source\": \"from django.contrib.sessions.backends.base import (\", \"symbols\": [\"SessionStore._get_storage_path\", \"SessionStore\", \"SessionStore.__init__\", \"SessionStore._expiry_date\"], \"line_hint\": \"139:         # Note: Locking the session file was explored, but rejected in part\"}, {\"id\": 12, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/forms/models.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/forms/models.py\", \"name\": \"django.forms.models\", \"line\": 33, \"source\": \"from django.forms.models import (\", \"symbols\": [\"BaseInlineFormSet.get_unique_error_message\", \"BaseModelFormSet.get_date_error_message\", \"BaseModelFormSet.get_unique_error_message\", \"BaseInlineFormSet.get_default_prefix\"], \"line_hint\": \"384:                         message.code in error_messages):\"}, {\"id\": 13, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/utils/timezone.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/sessions/backends/base.py\", \"imported\": \"django/utils/timezone.py\", \"name\": \"django.utils.timezone\", \"line\": 7, \"source\": \"from django.utils import timezone\", \"symbols\": [\"get_default_timezone\", \"get_default_timezone_name\", \"template_localtime\", \"NOT_PASSED\"], \"line_hint\": \"160:     be converted (or not), overriding the value of settings.USE_TZ.\"}, {\"id\": 14, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/forms/formsets.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/forms/formsets.py\", \"name\": \"django.forms.formsets\", \"line\": 32, \"source\": \"from django.forms.formsets import DELETION_FIELD_NAME, all_valid\", \"symbols\": [\"BaseFormSet.empty_form\", \"BaseFormSet.extra_forms\", \"BaseFormSet.get_default_prefix\", \"BaseFormSet.total_error_count\"], \"line_hint\": \"208:         # Allow extra forms to be empty, unless they're part of\"}, {\"id\": 15, \"from\": \"django/template/base.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 63, \"source\": \"from django.utils.text import (\", \"symbols\": [\"compress_string\", \"re_tag\", \"unescape_string_literal\", \"StreamingBuffer\"], \"line_hint\": \"373:         value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')\"}, {\"id\": 16, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/utils.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 17, \"source\": \"from django.contrib.admin.utils import (\", \"symbols\": [\"construct_change_message\", \"display_for_value\", \"prepare_lookup_value\", \"FieldIsAForeignKeyColumnName\"], \"line_hint\": \"405:             return json.dumps(value, ensure_ascii=False, cls=field.encoder)\"}, {\"id\": 17, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/template/response.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/template/response.py\", \"name\": \"django.template.response\", \"line\": 40, \"source\": \"from django.template.response import SimpleTemplateResponse, TemplateResponse\", \"symbols\": [\"ContentNotRenderedError\", \"SimpleTemplateResponse\", \"SimpleTemplateResponse.__getstate__\", \"SimpleTemplateResponse.__init__\"], \"line_hint\": \"30:         # _request should not be considered part of the public API.\"}, {\"id\": 18, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/checks.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/checks.py\", \"name\": \"django.contrib.admin.checks\", \"line\": 11, \"source\": \"from django.contrib.admin.checks import (\", \"symbols\": [\"BaseModelAdminChecks._check_prepopulated_fields_value\", \"BaseModelAdminChecks._check_prepopulated_fields_value_item\", \"BaseModelAdminChecks._check_radio_fields_value\", \"BaseModelAdminChecks\"], \"line_hint\": \"125:     if not _contains_subclass('django.contrib.messages.middleware.MessageMiddleware', settings.MIDDLEWARE):\"}, {\"id\": 19, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/widgets.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/widgets.py\", \"name\": \"django.contrib.admin.widgets\", \"line\": 10, \"source\": \"from django.contrib.admin import helpers, widgets\", \"symbols\": [\"ForeignKeyRawIdWidget.base_url_parameters\", \"ForeignKeyRawIdWidget.label_and_url_for_value\", \"ManyToManyRawIdWidget.format_value\", \"ManyToManyRawIdWidget.label_and_url_for_value\"], \"line_hint\": \"456:         extra = '' if settings.DEBUG else '.min'\"}, {\"id\": 20, \"from\": \"django/template/base.py\", \"path\": \"django/template/defaultfilters.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/defaultfilters.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 26, \"source\": \"from .base import VARIABLE_ATTRIBUTE_SEPARATOR\", \"symbols\": [\"default\", \"default_if_none\", \"_property_resolver\", \"add\"], \"line_hint\": \"84:     Output value JSON-encoded, wrapped in a <script type=\\\"application/json\\\">\"}, {\"id\": 21, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/auth/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/auth/__init__.py\", \"name\": \"django.contrib.auth\", \"line\": 25, \"source\": \"from django.contrib.auth import get_permission_codename\", \"symbols\": [\"REDIRECT_FIELD_NAME\", \"_get_backends\", \"get_backends\", \"BACKEND_SESSION_KEY\"], \"line_hint\": \"31:             'No authentication backends have been defined. Does '\"}, {\"id\": 22, \"from\": \"django/contrib/messages/storage/cookie.py\", \"path\": \"django/contrib/messages/storage/fallback.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/messages/storage/fallback.py\", \"imported\": \"django/contrib/messages/storage/cookie.py\", \"name\": \"django.contrib.messages.storage.cookie\", \"line\": 2, \"source\": \"from django.contrib.messages.storage.cookie import CookieStorage\", \"symbols\": [\"FallbackStorage\", \"FallbackStorage.__init__\", \"FallbackStorage._get\", \"FallbackStorage._store\"], \"line_hint\": \"2: from django.contrib.messages.storage.cookie import CookieStorage\"}, {\"id\": 23, \"from\": \"django/core/mail/message.py\", \"path\": \"django/core/mail/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/core/mail/message.py\", \"imported\": \"django/core/mail/__init__.py\", \"name\": \"django.core.mail\", \"line\": 239, \"source\": \"        from django.core.mail import get_connection\", \"symbols\": [\"__all__\", \"get_connection\", \"mail_admins\", \"mail_managers\"], \"line_hint\": \"49:     Note: The API for this method is frozen. New code wanting to extend the\"}, {\"id\": 24, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/contrib/sessions/backends/signed_cookies.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sessions/backends/signed_cookies.py\", \"imported\": \"django/contrib/sessions/backends/base.py\", \"name\": \"django.contrib.sessions.backends.base\", \"line\": 1, \"source\": \"from django.contrib.sessions.backends.base import SessionBase\", \"symbols\": [\"SessionStore\", \"SessionStore._get_session_key\", \"SessionStore.clear_expired\", \"SessionStore.create\"], \"line_hint\": \"71:         base64-encoded string of data as our session key.\"}, {\"id\": 25, \"from\": \"django/template/base.py\", \"path\": \"django/template/__init__.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/__init__.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 55, \"source\": \"from .base import VariableDoesNotExist                                  # NOQA isort:skip\", \"symbols\": [\"__all__\", \"engines\"], \"line_hint\": \"9:    built-in loaders, context processors, tags and filters.\"}, {\"id\": 26, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/utils/crypto.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/sessions/backends/base.py\", \"imported\": \"django/utils/crypto.py\", \"name\": \"django.utils.crypto\", \"line\": 8, \"source\": \"from django.utils.crypto import get_random_string\", \"symbols\": [\"RANDOM_STRING_CHARS\", \"get_random_string\", \"InvalidAlgorithm\", \"constant_time_compare\"], \"line_hint\": \"8: from django.conf import settings\"}, {\"id\": 27, \"from\": \"django/template/base.py\", \"path\": \"django/template/context.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/template/context.py\", \"name\": \"django.template.context\", \"line\": 58, \"source\": \"from django.template.context import BaseContext\", \"symbols\": [\"BaseContext\", \"BaseContext.__contains__\", \"BaseContext.__copy__\", \"BaseContext.__delitem__\"], \"line_hint\": \"141:         # Set to the original template -- as opposed to extended or included\"}, {\"id\": 28, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/contrib/sessions/middleware.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sessions/middleware.py\", \"imported\": \"django/contrib/sessions/backends/base.py\", \"name\": \"django.contrib.sessions.backends.base\", \"line\": 5, \"source\": \"from django.contrib.sessions.backends.base import UpdateError\", \"symbols\": [\"SessionMiddleware\", \"SessionMiddleware.__init__\", \"SessionMiddleware.process_request\", \"SessionMiddleware.process_response\"], \"line_hint\": \"36:         if settings.SESSION_COOKIE_NAME in request.COOKIES and empty:\"}, {\"id\": 29, \"from\": \"django/contrib/messages/api.py\", \"path\": \"django/contrib/messages/storage/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/api.py\", \"imported\": \"django/contrib/messages/storage/__init__.py\", \"name\": \"django.contrib.messages.storage\", \"line\": 2, \"source\": \"from django.contrib.messages.storage import default_storage\", \"symbols\": [\"default_storage\"], \"line_hint\": \"9:     This isn't just default_storage = import_string(settings.MESSAGE_STORAGE)\"}, {\"id\": 30, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/forms/widgets.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 37, \"source\": \"from django.forms.widgets import CheckboxSelectMultiple, SelectMultiple\", \"symbols\": [\"DateTimeBaseInput.format_value\", \"Select._choice_has_empty_value\", \"CheckboxInput.format_value\", \"CheckboxInput.value_from_datadict\"], \"line_hint\": \"120:         For static assets it can be important to have them included in the DOM\"}, {\"id\": 31, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/decorators.py\", \"name\": \"django.contrib.admin.decorators\", \"line\": 14, \"source\": \"from django.contrib.admin.decorators import display\", \"symbols\": [\"action\", \"action.decorator\", \"display\", \"display.decorator\"], \"line_hint\": \"32: def display(function=None, *, boolean=None, ordering=None, description=None, empty_value=None):\"}, {\"id\": 32, \"from\": \"django/contrib/messages/storage/base.py\", \"path\": \"django/contrib/messages/apps.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/messages/apps.py\", \"imported\": \"django/contrib/messages/storage/base.py\", \"name\": \"django.contrib.messages.storage.base\", \"line\": 2, \"source\": \"from django.contrib.messages.storage import base\", \"symbols\": [\"MessagesConfig\", \"MessagesConfig.ready\", \"update_level_tags\"], \"line_hint\": \"2: from django.contrib.messages.storage import base\"}, {\"id\": 33, \"from\": \"django/contrib/messages/storage/base.py\", \"path\": \"django/contrib/messages/utils.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/base.py\", \"imported\": \"django/contrib/messages/utils.py\", \"name\": \"django.contrib.messages.utils\", \"line\": 2, \"source\": \"from django.contrib.messages import constants, utils\", \"symbols\": [\"get_level_tags\"], \"line_hint\": \"11:         **getattr(settings, 'MESSAGE_TAGS', {}),\"}, {\"id\": 34, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/helpers.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/helpers.py\", \"name\": \"django.contrib.admin.helpers\", \"line\": 10, \"source\": \"from django.contrib.admin import helpers, widgets\", \"symbols\": [\"AdminErrorList\", \"AdminErrorList.__init__\", \"AdminField.label_tag\", \"AdminReadonlyField.label_tag\"], \"line_hint\": \"81:                  description=None, model_admin=None):\"}, {\"id\": 35, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/core/paginator.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/core/paginator.py\", \"name\": \"django.core.paginator\", \"line\": 29, \"source\": \"from django.core.paginator import Paginator\", \"symbols\": [\"EmptyPage\", \"InvalidPage\", \"Page\", \"Page.__getitem__\"], \"line_hint\": \"33:                  allow_empty_first_page=True):\"}, {\"id\": 36, \"from\": \"django/template/base.py\", \"path\": \"django/utils/translation/template.py\", \"direction\": \"imported_by\", \"importer\": \"django/utils/translation/template.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 4, \"source\": \"from django.template.base import Lexer, TokenType\", \"symbols\": [\"TRANSLATOR_COMMENT_MARK\", \"blankout\", \"block_re\", \"constant_re\"], \"line_hint\": \"40:     does so by translating the Django translation tags into standard gettext\"}, {\"id\": 37, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/views/main.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/views/main.py\", \"name\": \"django.contrib.admin.views.main\", \"line\": 727, \"source\": \"        from django.contrib.admin.views.main import ChangeList\", \"symbols\": [\"ChangeList._get_default_ordering\", \"ChangeList.get_query_string\", \"ERROR_FLAG\", \"ALL_VAR\"], \"line_hint\": \"5: from django.contrib import messages\"}, {\"id\": 38, \"from\": \"django/template/base.py\", \"path\": \"django/template/loader_tags.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/loader_tags.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 6, \"source\": \"from .base import (\", \"symbols\": [\"ExtendsNode.find_template\", \"BLOCK_CONTEXT_KEY\", \"BlockContext\", \"BlockContext.__init__\"], \"line_hint\": \"209:     # token.split_contents() isn't useful here because this tag doesn't accept variable as arguments\"}, {\"id\": 39, \"from\": \"django/template/base.py\", \"path\": \"django/template/engine.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/template/engine.py\", \"name\": \"django.template.engine\", \"line\": 147, \"source\": \"            from .engine import Engine\", \"symbols\": [\"Engine.find_template\", \"Engine.find_template_loader\", \"Engine.from_string\", \"Engine.get_default\"], \"line_hint\": \"17:         'django.template.loader_tags',\"}, {\"id\": 40, \"from\": \"django/template/base.py\", \"path\": \"django/template/library.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/library.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 8, \"source\": \"from .base import Node, Template, token_kwargs\", \"symbols\": [\"InvalidTemplateLibrary\", \"Library.inclusion_tag\", \"Library.inclusion_tag.dec\", \"Library.inclusion_tag.dec.compile_func\"], \"line_hint\": \"19:     template tag functions are stored in the filters and tags attributes.\"}, {\"id\": 41, \"from\": \"django/contrib/messages/storage/session.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/session.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 7, \"source\": \"from django.core.exceptions import ImproperlyConfigured\", \"symbols\": [\"ValidationError.message_dict\", \"ValidationError.messages\", \"DisallowedRedirect\", \"EmptyResultSet\"], \"line_hint\": \"130:             for field, messages in message.items():\"}, {\"id\": 42, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/models.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/models.py\", \"name\": \"django.contrib.admin.models\", \"line\": 817, \"source\": \"        from django.contrib.admin.models import ADDITION, LogEntry\", \"symbols\": [\"LogEntry.get_change_message\", \"ACTION_FLAG_CHOICES\", \"ADDITION\", \"CHANGE\"], \"line_hint\": \"111:                         messages.append(gettext('Added {name} “{object}”.').format(**sub_message['added']))\"}, {\"id\": 43, \"from\": \"django/core/mail/message.py\", \"path\": \"django/core/mail/backends/smtp.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/mail/backends/smtp.py\", \"imported\": \"django/core/mail/message.py\", \"name\": \"django.core.mail.message\", \"line\": 8, \"source\": \"from django.core.mail.message import sanitize_address\", \"symbols\": [\"EmailBackend.send_messages\", \"EmailBackend\", \"EmailBackend.__init__\", \"EmailBackend._send\"], \"line_hint\": \"120:         encoding = email_message.encoding or settings.DEFAULT_CHARSET\"}, {\"id\": 44, \"from\": \"django/template/base.py\", \"path\": \"django/utils/formats.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/formats.py\", \"name\": \"django.utils.formats\", \"line\": 59, \"source\": \"from django.utils.formats import localize\", \"symbols\": [\"FORMAT_SETTINGS\", \"ISO_INPUT_FORMATS\", \"_format_cache\", \"_format_modules_cache\"], \"line_hint\": \"289:                 # Special case where we suspect a dot meant decimal separator (see #22171)\"}, {\"id\": 45, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/__init__.py\", \"name\": \"django\", \"line\": 7, \"source\": \"from django import forms\", \"symbols\": [\"VERSION\", \"__version__\", \"setup\"], \"line_hint\": \"10:     Configure the settings (this happens as a side effect of accessing the\"}, {\"id\": 46, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/filters.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/filters.py\", \"name\": \"django.contrib.admin.filters\", \"line\": 377, \"source\": \"        from django.contrib.admin.filters import SimpleListFilter\", \"symbols\": [\"EmptyFieldListFilter\", \"EmptyFieldListFilter.__init__\", \"EmptyFieldListFilter.choices\", \"EmptyFieldListFilter.expected_parameters\"], \"line_hint\": \"44:         `changelist` is the ChangeList to be displayed.\"}, {\"id\": 47, \"from\": \"django/conf/global_settings.py\", \"path\": \"django/core/management/commands/diffsettings.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/diffsettings.py\", \"imported\": \"django/conf/global_settings.py\", \"name\": \"django.conf.global_settings\", \"line\": 42, \"source\": \"        from django.conf import Settings, global_settings, settings\", \"symbols\": [\"Command\", \"Command.add_arguments\", \"Command.handle\", \"Command.output_hash\"], \"line_hint\": \"42:         from django.conf import Settings, global_settings, settings\"}, {\"id\": 48, \"from\": \"django/contrib/messages/api.py\", \"path\": \"django/contrib/messages/context_processors.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/messages/context_processors.py\", \"imported\": \"django/contrib/messages/api.py\", \"name\": \"django.contrib.messages.api\", \"line\": 1, \"source\": \"from django.contrib.messages.api import get_messages\", \"symbols\": [\"messages\"], \"line_hint\": \"1: from django.contrib.messages.api import get_messages\"}, {\"id\": 49, \"from\": \"django/contrib/messages/storage/base.py\", \"path\": \"django/contrib/messages/constants.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/base.py\", \"imported\": \"django/contrib/messages/constants.py\", \"name\": \"django.contrib.messages.constants\", \"line\": 2, \"source\": \"from django.contrib.messages import constants, utils\", \"symbols\": [\"DEFAULT_TAGS\", \"DEBUG\", \"DEFAULT_LEVELS\", \"ERROR\"], \"line_hint\": \"7: DEFAULT_TAGS = {\"}, {\"id\": 50, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/contenttypes/admin.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/admin.py\", \"imported\": \"django/contrib/admin/options.py\", \"name\": \"django.contrib.admin.options\", \"line\": 4, \"source\": \"from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets\", \"symbols\": [\"GenericInlineModelAdminChecks\", \"GenericInlineModelAdminChecks._check_exclude_of_parent_model\", \"GenericInlineModelAdminChecks._check_relation\", \"GenericInlineModelAdmin\"], \"line_hint\": \"3: from django.contrib.admin.checks import InlineModelAdminChecks\"}, {\"id\": 51, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/utils/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/utils/decorators.py\", \"name\": \"django.utils.decorators\", \"line\": 42, \"source\": \"from django.utils.decorators import method_decorator\", \"symbols\": [\"_multi_decorate\", \"_multi_decorate._wrapper\", \"_update_method_wrapper\", \"_update_method_wrapper.dummy\"], \"line_hint\": \"79:     # Don't worry about making _dec look similar to a list/tuple as it's rather\"}, {\"id\": 52, \"from\": \"django/template/base.py\", \"path\": \"django/utils/regex_helper.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/regex_helper.py\", \"name\": \"django.utils.regex_helper\", \"line\": 61, \"source\": \"from django.utils.regex_helper import _lazy_re_compile\", \"symbols\": [\"Choice\", \"ESCAPE_MAPPINGS\", \"Group\", \"NonCapture\"], \"line_hint\": \"70:     # A \\\"while\\\" loop is used here because later on we need to be able to peek\"}, {\"id\": 53, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/contrib/sessions/backends/cache.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sessions/backends/cache.py\", \"imported\": \"django/contrib/sessions/backends/base.py\", \"name\": \"django.contrib.sessions.backends.base\", \"line\": 2, \"source\": \"from django.contrib.sessions.backends.base import (\", \"symbols\": [\"KEY_PREFIX\", \"SessionStore\", \"SessionStore.__init__\", \"SessionStore.cache_key\"], \"line_hint\": \"2: from django.contrib.sessions.backends.base import (\"}, {\"id\": 54, \"from\": \"django/contrib/sessions/backends/base.py\", \"path\": \"django/contrib/sessions/backends/db.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sessions/backends/db.py\", \"imported\": \"django/contrib/sessions/backends/base.py\", \"name\": \"django.contrib.sessions.backends.base\", \"line\": 3, \"source\": \"from django.contrib.sessions.backends.base import (\", \"symbols\": [\"SessionStore\", \"SessionStore.__init__\", \"SessionStore._get_session_from_db\", \"SessionStore.clear_expired\"], \"line_hint\": \"3: from django.contrib.sessions.backends.base import (\"}, {\"id\": 55, \"from\": \"django/contrib/messages/storage/cookie.py\", \"path\": \"django/http/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/cookie.py\", \"imported\": \"django/http/__init__.py\", \"name\": \"django.http\", \"line\": 7, \"source\": \"from django.http import SimpleCookie\", \"symbols\": [\"__all__\"], \"line_hint\": \"1: from django.http.cookie import SimpleCookie, parse_cookie\"}, {\"id\": 56, \"from\": \"django/contrib/messages/storage/cookie.py\", \"path\": \"django/utils/safestring.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/cookie.py\", \"imported\": \"django/utils/safestring.py\", \"name\": \"django.utils.safestring\", \"line\": 8, \"source\": \"from django.utils.safestring import SafeData, mark_safe\", \"symbols\": [\"SafeString\", \"SafeString.__add__\", \"SafeString.__str__\", \"SafeData\"], \"line_hint\": \"2: Functions for working with \\\"safe strings\\\": strings that can be displayed safely\"}, {\"id\": 57, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/db/transaction.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/db/transaction.py\", \"name\": \"django.db.transaction\", \"line\": 30, \"source\": \"from django.db import models, router, transaction\", \"symbols\": [\"TransactionManagementError\", \"mark_for_rollback_on_error\", \"Atomic\", \"Atomic.__enter__\"], \"line_hint\": \"16:     if no name is provided. This is a private API.\"}, {\"id\": 58, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/views/decorators/csrf.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/views/decorators/csrf.py\", \"name\": \"django.views.decorators.csrf\", \"line\": 50, \"source\": \"from django.views.decorators.csrf import csrf_protect\", \"symbols\": [\"_EnsureCsrfCookie\", \"_EnsureCsrfCookie._reject\", \"_EnsureCsrfCookie.process_view\", \"ensure_csrf_cookie\"], \"line_hint\": \"45: uses the csrf_token template tag, or the CsrfViewMiddleware is used.\"}, {\"id\": 59, \"from\": \"django/template/base.py\", \"path\": \"django/template/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/template/exceptions.py\", \"name\": \"django.template.exceptions\", \"line\": 69, \"source\": \"from .exceptions import TemplateSyntaxError\", \"symbols\": [\"TemplateSyntaxError\", \"TemplateDoesNotExist\", \"TemplateDoesNotExist.__init__\"], \"line_hint\": \"2: This module contains generic exceptions used by template backends. Although,\"}, {\"id\": 60, \"from\": \"django/contrib/messages/storage/base.py\", \"path\": \"django/contrib/messages/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/storage/base.py\", \"imported\": \"django/contrib/messages/__init__.py\", \"name\": \"django.contrib.messages\", \"line\": 2, \"source\": \"from django.contrib.messages import constants, utils\", \"symbols\": [], \"line_hint\": \"1: from django.contrib.messages.api import *  # NOQA\"}, {\"id\": 61, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/views/generic/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/views/generic/__init__.py\", \"name\": \"django.views.generic\", \"line\": 51, \"source\": \"from django.views.generic import RedirectView\", \"symbols\": [\"GenericViewError\", \"__all__\"], \"line_hint\": \"1: from django.views.generic.base import RedirectView, TemplateView, View\"}, {\"id\": 62, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/templatetags/admin_urls.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/templatetags/admin_urls.py\", \"name\": \"django.contrib.admin.templatetags.admin_urls\", \"line\": 16, \"source\": \"from django.contrib.admin.templatetags.admin_urls import add_preserved_filters\", \"symbols\": [\"add_preserved_filters\", \"admin_urlname\", \"admin_urlquote\", \"register\"], \"line_hint\": \"21: @register.simple_tag(takes_context=True)\"}, {\"id\": 63, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/contenttypes/models.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/contenttypes/models.py\", \"name\": \"django.contrib.contenttypes.models\", \"line\": 63, \"source\": \"    from django.contrib.contenttypes.models import ContentType\", \"symbols\": [\"ContentType\", \"ContentType.Meta\", \"ContentType.__str__\", \"ContentType.app_labeled_name\"], \"line_hint\": \"127:         # Hence, there is no reliance on model._meta.app_label here, just using the model fields instead.\"}, {\"id\": 64, \"from\": \"django/contrib/messages/middleware.py\", \"path\": \"django/utils/deprecation.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/messages/middleware.py\", \"imported\": \"django/utils/deprecation.py\", \"name\": \"django.utils.deprecation\", \"line\": 3, \"source\": \"from django.utils.deprecation import MiddlewareMixin\", \"symbols\": [\"RemovedInDjango50Warning\", \"RenameMethodsBase\", \"RenameMethodsBase.__new__\", \"DeprecationInstanceCheck\"], \"line_hint\": \"37:     It does the following:\"}]}",
+  "neighbors": 76,
+  "action_estimate": 11044,
+  "query_estimate": 2451
+}

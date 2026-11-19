@@ -1,0 +1,2045 @@
+{
+  "online": {
+    "issue": "Sympy incorrectly attempts to eval reprs in its __eq__ method\nPassing strings produced by unknown objects into eval is **very bad**. It is especially surprising for an equality check to trigger that kind of behavior. This should be fixed ASAP.\r\n\r\nRepro code:\r\n\r\n```\r\nimport sympy\r\nclass C:\r\n    def __repr__(self):\r\n        return 'x.y'\r\n_ = sympy.Symbol('x') == C()\r\n```\r\n\r\nResults in:\r\n\r\n```\r\nE   AttributeError: 'Symbol' object has no attribute 'y'\r\n```\r\n\r\nOn the line:\r\n\r\n```\r\n    expr = eval(\r\n        code, global_dict, local_dict)  # take local objects in preference\r\n```\r\n\r\nWhere code is:\r\n\r\n```\r\nSymbol ('x' ).y\r\n```\r\n\r\nFull trace:\r\n\r\n```\r\nFAILED                   [100%]\r\n        class C:\r\n            def __repr__(self):\r\n                return 'x.y'\r\n    \r\n>       _ = sympy.Symbol('x') == C()\r\n\r\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \r\nsympy/core/expr.py:124: in __eq__\r\n    other = sympify(other)\r\nsympy/core/sympify.py:385: in sympify\r\n    expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)\r\nsympy/parsing/sympy_parser.py:1011: in parse_expr\r\n    return eval_expr(code, local_dict, global_dict)\r\nsympy/parsing/sympy_parser.py:906: in eval_expr\r\n    code, global_dict, local_dict)  # take local objects in preference\r\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \r\n\r\n>   ???\r\nE   AttributeError: 'Symbol' object has no attribute 'y'\r\n\r\n<string>:1: AttributeError\r\n```\r\n\r\nRelated issue: an unknown object whose repr is `x` will incorrectly compare as equal to a sympy symbol x:\r\n\r\n```\r\n    class C:\r\n        def __repr__(self):\r\n            return 'x'\r\n\r\n    assert sympy.Symbol('x') != C()  # fails\r\n```\n",
+    "seeds": [
+      "sympy/core/expr.py",
+      "sympy/core/sympify.py",
+      "sympy/parsing/sympy_parser.py",
+      "sympy/core/relational.py",
+      "sympy/core/symbol.py",
+      "sympy/core/function.py",
+      "sympy/utilities/codegen.py",
+      "sympy/core/basic.py",
+      "sympy/core/numbers.py",
+      "sympy/utilities/runtests.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "sympy/core/expr.py",
+        "symbols": [
+          "AtomicExpr._eval_derivative",
+          "AtomicExpr._eval_derivative_n_times",
+          "AtomicExpr._eval_is_algebraic_expr",
+          "AtomicExpr._eval_is_polynomial"
+        ],
+        "source": "3865:     \"\"\"Return (a - b).evalf(2) if a and b are comparable, else None.\n3866:     This should only be used when a and b are already sympified.\n3867:     \"\"\"\n3868:     # /!\\ it is very important (see issue 8245) not to\n3869:     # use a re-evaluated number in the calculation of dif\n3870:     if a.is_comparable and b.is_comparable:\n3871:         dif = (a - b).evalf(2)\n3892: \n3893:     Comparison of args uses the builtin capabilities of the object's\n3894:     arguments to test for equality so args can be defined loosely. Here,\n3895:     the ExprCondPair arguments of Piecewise compare as equal to the\n3896:     tuples that can be used to create the Piecewise:\n3897: \n3898:     >>> unchanged(Piecewise, (x, x > 1), (0, True))"
+      },
+      {
+        "path": "sympy/core/sympify.py",
+        "symbols": [
+          "SympifyError",
+          "SympifyError.__init__",
+          "SympifyError.__str__",
+          "CantSympify"
+        ],
+        "source": "368:     except Exception as exc:\n369:         raise SympifyError(a, exc)\n370: \n371:     from sympy.parsing.sympy_parser import (parse_expr, TokenError,\n372:                                             standard_transformations)\n373:     from sympy.parsing.sympy_parser import convert_xor as t_convert_xor\n374:     from sympy.parsing.sympy_parser import rationalize as t_rationalize\n382: \n383:     try:\n384:         a = a.replace('\\n', '')\n385:         expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)\n386:     except (TokenError, SyntaxError) as exc:\n387:         raise SympifyError('could not parse %r' % a, exc)\n388: "
+      },
+      {
+        "path": "sympy/parsing/sympy_parser.py",
+        "symbols": [
+          "eval_expr",
+          "parse_expr",
+          "AppliedFunction.__repr__",
+          "EvaluateFalseTransformer"
+        ],
+        "source": "900:     Generally, ``parse_expr`` should be used.\n901:     \"\"\"\n902:     expr = eval(\n903:         code, global_dict, local_dict)  # take local objects in preference\n904: \n905:     return expr\n906: \n1000:                 raise TypeError(filldedent('''\n1001:                     a transformation should be function that\n1002:                     takes 3 arguments'''))\n1003:     code = stringify_expr(s, local_dict, global_dict, transformations)\n1004: \n1005:     if not evaluate:\n1006:         code = compile(evaluateFalse(code), '<string>', 'eval')"
+      },
+      {
+        "path": "sympy/core/relational.py",
+        "symbols": [
+          "Equality._eval_relation",
+          "Equality._eval_rewrite_as_Add",
+          "Equality._eval_simplify",
+          "Eq"
+        ],
+        "source": "440:     If either object defines an `_eval_Eq` method, it can be used in place of\n441:     the default algorithm.  If `lhs._eval_Eq(rhs)` or `rhs._eval_Eq(lhs)`\n442:     returns anything other than None, that return value will be substituted for\n443:     the Equality.  If None is returned by `_eval_Eq`, an Equality object will\n444:     be created as usual.\n445: \n446:     Since this object is already an expression, it does not respond to\n710: \n711:     def _eval_simplify(self, **kwargs):\n712:         # simplify as an equality\n713:         eq = Equality(*self.args)._eval_simplify(**kwargs)\n714:         if isinstance(eq, Equality):\n715:             # send back Ne with the new args\n716:             return self.func(*eq.args)"
+      },
+      {
+        "path": "sympy/core/symbol.py",
+        "symbols": [
+          "Symbol._eval_subs",
+          "Symbol",
+          "Symbol.__getnewargs__",
+          "Symbol.__getstate__"
+        ],
+        "source": "236: \n237:     def __new_stage2__(cls, name, **assumptions):\n238:         if not isinstance(name, string_types):\n239:             raise TypeError(\"name should be a string, not %s\" % repr(type(name)))\n240: \n241:         obj = Expr.__new__(cls)\n242:         obj.name = name\n507: \n508: def symbols(names, **args):\n509:     r\"\"\"\n510:     Transform strings into instances of :class:`Symbol` class.\n511: \n512:     :func:`symbols` function returns a sequence of symbols with names taken\n513:     from ``names`` argument, which can be a comma or whitespace delimited"
+      },
+      {
+        "path": "sympy/core/function.py",
+        "symbols": [
+          "BadArgumentsError",
+          "BadSignatureError",
+          "Application._eval_subs",
+          "Application.eval"
+        ],
+        "source": "176:         if is_sequence(nargs):\n177:             if not nargs:\n178:                 raise ValueError(filldedent('''\n179:                     Incorrectly specified nargs as %s:\n180:                     if there are no arguments, it should be\n181:                     `nargs = 0`;\n182:                     if there are any number of arguments,\n578:                 from mpmath import mpf, mpc\n579:                 # the precision of an mpf value is the last element\n580:                 # if that is 1 (and m[1] is not 1 which would indicate a\n581:                 # power of 2), then the eval failed; so check that none of\n582:                 # the arguments failed to compute to a finite precision.\n583:                 # Note: An mpc value has two parts, the re and imag tuple;\n584:                 # check each of those parts, too. Anything else is allowed to"
+      },
+      {
+        "path": "sympy/utilities/codegen.py",
+        "symbols": [
+          "CCodeGen._declare_locals",
+          "CodeGen._get_symbol",
+          "CodeGen._printer_method_with_settings",
+          "CodeGenArgumentListError"
+        ],
+        "source": "128: \n129:     \"\"\"\n130: \n131:     def __init__(self, name, arguments, results, local_vars, global_vars):\n132:         \"\"\"Initialize a Routine instance.\n133: \n134:         Parameters\n204:         self.global_vars = global_vars\n205: \n206:     def __str__(self):\n207:         return self.__class__.__name__ + \"({name!r}, {arguments}, {results}, {local_vars}, {global_vars})\".format(**self.__dict__)\n208: \n209:     __repr__ = __str__\n210: "
+      },
+      {
+        "path": "sympy/core/basic.py",
+        "symbols": [
+          "Atom._eval_simplify",
+          "Basic.__eq__",
+          "Basic.__repr__",
+          "Basic._accept_eval_derivative"
+        ],
+        "source": "285: \n286:         \"\"\"\n287: \n288:         # XXX: remove this when issue 5169 is fixed\n289:         def inner_key(arg):\n290:             if isinstance(arg, Basic):\n291:                 return arg.sort_key(order)\n1669: \n1670:     def doit(self, **hints):\n1671:         \"\"\"Evaluate objects that are not evaluated by default like limits,\n1672:         integrals, sums and products. All objects of this kind will be\n1673:         evaluated recursively, unless some species were excluded via 'hints'\n1674:         or unless the 'deep' hint was set to 'False'.\n1675: "
+      },
+      {
+        "path": "sympy/core/numbers.py",
+        "symbols": [
+          "NaN._eval_Eq",
+          "NumberSymbol.__eq__",
+          "NumberSymbol._eval_evalf",
+          "AlgebraicNumber._eval_evalf"
+        ],
+        "source": "156:     \"-inf\" and \"nan\" have a mantissa of zero, too.\n157: \n158:     Note: this is not intended to validate a given mpf tuple, so sending\n159:     mpf tuples that were not created by mpmath may produce bad results. This\n160:     is only a wrapper to ``mpf_normalize`` which provides the check for non-\n161:     zero mpfs that have a 0 for the mantissa.\n162:     \"\"\"\n3165:     nan\n3166:     >>> nan + 1\n3167:     nan\n3168:     >>> Eq(nan, nan)   # mathematical equality\n3169:     False\n3170:     >>> nan == nan     # structural equality\n3171:     True"
+      },
+      {
+        "path": "sympy/utilities/runtests.py",
+        "symbols": [
+          "PyTestReporter.import_error",
+          "SymPyDocTests._check_dependencies",
+          "SymPyOutputChecker.check_output",
+          "SymPyTestResults"
+        ],
+        "source": "714:     if import_module('antlr4') is None:\n715:         blacklist.extend([\n716:             \"sympy/parsing/autolev/__init__.py\",\n717:             \"sympy/parsing/latex/_parse_latex_antlr.py\",\n718:         ])\n719: \n720:     if import_module('lfortran') is None:\n1037:     class doctest.Tester, then merges the results into (or creates)\n1038:     global Tester instance doctest.master.  Methods of doctest.master\n1039:     can be called directly too, if you want to do something unusual.\n1040:     Passing report=0 to testmod is especially useful then, to delay\n1041:     displaying a summary.  Invoke doctest.master.summarize(verbose)\n1042:     when you're done fiddling.\n1043:     \"\"\""
+      }
+    ],
+    "cards": [
+      {
+        "path": "sympy/logic/boolalg.py",
+        "symbols": [
+          "to_int_repr.append_symbol",
+          "And._eval_as_set",
+          "And._eval_rewrite_as_Nor",
+          "And._eval_simplify"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "1236:     avoid this issue, use the SymPy objects ``true`` and ``false``."
+      },
+      {
+        "path": "sympy/matrices/matrices.py",
+        "symbols": [
+          "MatrixBase._eval_pinv_full_rank",
+          "MatrixReductions._eval_col_op_add_multiple_to_other_col",
+          "MatrixReductions._eval_col_op_add_multiple_to_other_col.entry",
+          "MatrixReductions._eval_row_op_add_multiple_to_other_row"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "2251:         Note that this method fails if the LU decomposition itself"
+      },
+      {
+        "path": "sympy/parsing/c/c_parser.py",
+        "symbols": [
+          "parse_c",
+          "cin"
+        ],
+        "distance": 2,
+        "via": "sympy/codegen/ast.py",
+        "line": "129:             \"\"\"Function to parse a string with C source code"
+      },
+      {
+        "path": "sympy/core/compatibility.py",
+        "symbols": [
+          "PY3",
+          "SYMPY_INTS",
+          "GROUND_TYPES",
+          "HAS_GMPY"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "594:     but for other objects is 1 (unless the object is an iterable or dict"
+      },
+      {
+        "path": "sympy/solvers/ode.py",
+        "symbols": [
+          "_nonlinear_2eq_order1_type5.check_type",
+          "check_linear_2eq_order1",
+          "check_linear_2eq_order2",
+          "check_linear_3eq_order1"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "2509:     It also attempts to integrate any :py:class:`~sympy.integrals.integrals.Integral`\\s"
+      },
+      {
+        "path": "sympy/utilities/lambdify.py",
+        "symbols": [
+          "SYMPY",
+          "SYMPY_DEFAULT",
+          "lambdastr.sub_expr",
+          "MATH"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "757:     callers_local_vars = inspect.currentframe().f_back.f_locals.items()"
+      },
+      {
+        "path": "sympy/solvers/solvers.py",
+        "symbols": [
+          "check_assumptions",
+          "check_assumptions._test",
+          "unrad._take",
+          "_invert"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1912:             bad_results = []"
+      },
+      {
+        "path": "sympy/utilities/autowrap.py",
+        "symbols": [
+          "CodeWrapError",
+          "CythonCodeWrapper._string_var",
+          "F2PyCodeWrapper",
+          "F2PyCodeWrapper.__init__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "413:         py_locals = []"
+      },
+      {
+        "path": "sympy/stats/rv.py",
+        "symbols": [
+          "RandomSymbol._eval_is_integer",
+          "RandomSymbol._eval_is_positive",
+          "RandomSymbol._eval_is_real",
+          "IndependentProductPSpace.rs_space_dict"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "19:                    Equality, Lambda, sympify, Dummy, Ne, KroneckerDelta,"
+      },
+      {
+        "path": "sympy/printing/fcode.py",
+        "symbols": [
+          "FCodePrinter._print_NumberSymbol",
+          "FCodePrinter._print_Symbol",
+          "FCodePrinter",
+          "FCodePrinter.__init__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "67:     \"\"\"A printer to convert sympy expressions to strings of Fortran code\"\"\""
+      },
+      {
+        "path": "sympy/matrices/expressions/matexpr.py",
+        "symbols": [
+          "MatrixExpr._eval_Eq",
+          "Identity._eval_trace",
+          "MatrixExpr._accept_eval_derivative",
+          "MatrixExpr._check_dim"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "878:     def _eval_trace(self):"
+      },
+      {
+        "path": "sympy/solvers/solveset.py",
+        "symbols": [
+          "_domain_check",
+          "domain_check",
+          "linear_eq_to_matrix",
+          "substitution._append_eq"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "2836:             # when this issue is fixed this try block should be"
+      },
+      {
+        "path": "sympy/functions/elementary/piecewise.py",
+        "symbols": [
+          "ExprCondPair._eval_simplify",
+          "ExprCondPair",
+          "ExprCondPair.__iter__",
+          "ExprCondPair.__new__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "96:     The folded version of this results in a Piecewise whose"
+      },
+      {
+        "path": "sympy/core/assumptions.py",
+        "symbols": [
+          "ManagedProperties",
+          "ManagedProperties.__init__",
+          "StdFactKB",
+          "StdFactKB.__init__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/symbol.py",
+        "line": "299:     # Store None into the assumptions so that recursive attempts at"
+      },
+      {
+        "path": "sympy/core/mul.py",
+        "symbols": [
+          "Mul._eval_is_algebraic_expr",
+          "Mul._combine_inverse.check",
+          "Mul._eval_adjoint",
+          "Mul._eval_as_leading_term"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "612:         # check for straggling Numbers that were produced"
+      },
+      {
+        "path": "sympy/printing/ccode.py",
+        "symbols": [
+          "C89CodePrinter._print_NumberSymbol",
+          "C89CodePrinter._print_Symbol",
+          "C11CodePrinter",
+          "C11CodePrinter._print_alignof"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "147:     \"\"\"A printer to convert python expressions to strings of c code\"\"\""
+      },
+      {
+        "path": "sympy/codegen/ast.py",
+        "symbols": [
+          "AssignmentBase._check_args",
+          "Attribute",
+          "Attribute._sympystr",
+          "CodeBlock"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "288:         arg_reprs = []"
+      },
+      {
+        "path": "sympy/integrals/integrals.py",
+        "symbols": [
+          "Integral._eval_as_leading_term",
+          "Integral._eval_derivative",
+          "Integral._eval_derivative._do",
+          "Integral._eval_integral"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1276:             raise ValueError(\"Unknown method %s\" % method)"
+      },
+      {
+        "path": "sympy/sets/sets.py",
+        "symbols": [
+          "FiniteSet._eval_Eq",
+          "FiniteSet._eval_Eq.all_in_both",
+          "Interval._eval_Eq",
+          "ProductSet._eval_Eq"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "354:             raise ValueError(\"Unknown argument '%s'\" % other)"
+      },
+      {
+        "path": "sympy/parsing/ast_parser.py",
+        "symbols": [
+          "parse_expr",
+          "Transform",
+          "Transform.__init__",
+          "Transform.visit_Lambda"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "68: def parse_expr(s, local_dict):"
+      },
+      {
+        "path": "sympy/physics/quantum/qexpr.py",
+        "symbols": [
+          "QExpr._eval_adjoint",
+          "QExpr._eval_args",
+          "QExpr._eval_hilbert_space",
+          "QExpr._print_label_repr"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "295:         \"\"\"Default printing behavior of QExpr objects"
+      },
+      {
+        "path": "sympy/physics/vector/vector.py",
+        "symbols": [
+          "Vector.__eq__",
+          "Vector._repr_latex_",
+          "VectorTypeError",
+          "VectorTypeError.__init__"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "204:                 # fashion, then bad things happen"
+      },
+      {
+        "path": "sympy/core/containers.py",
+        "symbols": [
+          "Tuple._eval_Eq",
+          "Dict",
+          "Dict.__contains__",
+          "Dict.__getitem__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "147:     def _eval_Eq(self, other):"
+      },
+      {
+        "path": "sympy/core/power.py",
+        "symbols": [
+          "Pow._eval_is_algebraic_expr",
+          "Pow._eval_subs._check",
+          "Pow._eval_Mod",
+          "Pow._eval_adjoint"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "461:                 # XXX Mod-Pow actually attempts to do a hanging evaluation"
+      },
+      {
+        "path": "sympy/core/singleton.py",
+        "symbols": [
+          "SingletonRegistry.__repr__",
+          "S",
+          "Singleton",
+          "Singleton.__call__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "92:         # initialization during import, but not trigger object creation until"
+      },
+      {
+        "path": "sympy/printing/octave.py",
+        "symbols": [
+          "OctaveCodePrinter",
+          "OctaveCodePrinter.__init__",
+          "OctaveCodePrinter._declare_number_const",
+          "OctaveCodePrinter._format_code"
+        ],
+        "distance": 1,
+        "via": "sympy/utilities/codegen.py",
+        "line": "66:     A printer to convert expressions to strings of Octave/Matlab code."
+      },
+      {
+        "path": "sympy/tensor/tensor.py",
+        "symbols": [
+          "TensExpr._check_add_Sum",
+          "TensExpr._match_indices_with_other_tensor",
+          "TensExpr._match_indices_with_other_tensor.contract_and_permute",
+          "TensExpr.fun_eval"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "2062:         # Check if variance of indices needs to be fixed:"
+      },
+      {
+        "path": "sympy/matrices/common.py",
+        "symbols": [
+          "MatrixOperations._eval_trace",
+          "MatrixArithmetic._eval_Abs",
+          "MatrixArithmetic._eval_Mod",
+          "MatrixArithmetic._eval_add"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1694:     def _eval_trace(self):"
+      },
+      {
+        "path": "sympy/integrals/rubi/parsetools/parse.py",
+        "symbols": [
+          "parse_full_form",
+          "generate_sympy_from_parsed",
+          "parse_freeq",
+          "rubi_rule_parser"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "4: This parser is customised to parse the output in MatchPy rules format. Multiple"
+      },
+      {
+        "path": "sympy/physics/secondquant.py",
+        "symbols": [
+          "FixedBosonicBasis.__repr__",
+          "AnnihilateBoson.__repr__",
+          "AnnihilateFermion.__repr__",
+          "AntiSymmetricTensor.symbol"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "2224:     The order of preference for these indices according to KroneckerDelta is"
+      },
+      {
+        "path": "sympy/simplify/simplify.py",
+        "symbols": [
+          "_separatevars_dict",
+          "nc_simplify.compare",
+          "_is_sum_surds",
+          "_nthroot_solve"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "527:     expression. You can avoid this behavior by passing ``doit=False`` as"
+      },
+      {
+        "path": "sympy/assumptions/ask.py",
+        "symbols": [
+          "ask_full_inference",
+          "AssumptionKeys",
+          "AssumptionKeys.algebraic",
+          "AssumptionKeys.antihermitian"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "1302:             if key in known_facts_dict[local_facts_]:"
+      },
+      {
+        "path": "sympy/physics/quantum/qubit.py",
+        "symbols": [
+          "Qubit._eval_trace",
+          "IntQubit._eval_innerproduct_IntQubitBra",
+          "IntQubitState._eval_args",
+          "IntQubitState._eval_args_with_nqubits"
+        ],
+        "distance": 1,
+        "via": "sympy/core/basic.py",
+        "line": "228:             #in case full trace was requested"
+      },
+      {
+        "path": "sympy/plotting/plot_implicit.py",
+        "symbols": [
+          "ImplicitSeries",
+          "ImplicitSeries.__init__",
+          "ImplicitSeries.__str__",
+          "ImplicitSeries._get_meshes_grid"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "253:     interval arithmetic, fails to plot with small line width."
+      },
+      {
+        "path": "sympy/categories/diagram_drawing.py",
+        "symbols": [
+          "ArrowStringDescription",
+          "ArrowStringDescription.__init__",
+          "ArrowStringDescription.__str__",
+          "DiagramGrid._other_vertex"
+        ],
+        "distance": 2,
+        "via": "sympy/core/__init__.py",
+        "line": "2443:         # produced by ``DiagramGrid``, so every object is mapped to a"
+      },
+      {
+        "path": "release/fabfile.py",
+        "symbols": [
+          "AuthenticationFailed",
+          "GitHub_check_authentication",
+          "check_tag_exists",
+          "compare_tar_against_git"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "76: # everywhere. Otherwise, you will get surprising results if you call one"
+      },
+      {
+        "path": "sympy/physics/units/dimensions.py",
+        "symbols": [
+          "DimensionSystem.__new__.parse_dict",
+          "Dimension.__eq__",
+          "Dimension.__repr__",
+          "Dimension._eval_power"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "373:         def parse_dict(d):"
+      },
+      {
+        "path": "sympy/printing/pretty/stringpict.py",
+        "symbols": [
+          "stringPict.__eq__",
+          "stringPict.__repr__",
+          "stringPict.equalLengths",
+          "stringPict.line_width"
+        ],
+        "distance": 2,
+        "via": "sympy/core/compatibility.py",
+        "line": "3: All objects have a method that create a \"stringPict\","
+      },
+      {
+        "path": "sympy/matrices/dense.py",
+        "symbols": [
+          "DenseMatrix.__eq__",
+          "DenseMatrix._eval_add",
+          "DenseMatrix._eval_extract",
+          "DenseMatrix._eval_inverse"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "55:             return _compare_sequence(self._mat,  other._mat)"
+      },
+      {
+        "path": "sympy/solvers/pde.py",
+        "symbols": [
+          "_handle_Integral",
+          "_helper_simplify",
+          "_separate",
+          "_simplify_variable_coeff"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "42: from sympy.core.relational import Equality, Eq"
+      },
+      {
+        "path": "sympy/printing/jscode.py",
+        "symbols": [
+          "JavascriptCodePrinter",
+          "JavascriptCodePrinter.__init__",
+          "JavascriptCodePrinter._declare_number_const",
+          "JavascriptCodePrinter._format_code"
+        ],
+        "distance": 2,
+        "via": "sympy/codegen/ast.py",
+        "line": "47:     \"\"\"\"A Printer to convert python expressions to strings of javascript code"
+      },
+      {
+        "path": "sympy/polys/rings.py",
+        "symbols": [
+          "PolyElement.as_expr_dict",
+          "PolyElement.__eq__",
+          "PolyElement.as_expr",
+          "PolyElement.evaluate"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "191:     raise GeneratorsError(\"expected a string, Symbol or expression or a non-empty sequence of strings, Symbols or expressions\")"
+      },
+      {
+        "path": "sympy/printing/rust.py",
+        "symbols": [
+          "RustCodePrinter._print_Symbol",
+          "RustCodePrinter",
+          "RustCodePrinter.__init__",
+          "RustCodePrinter._declare_number_const"
+        ],
+        "distance": 1,
+        "via": "sympy/utilities/codegen.py",
+        "line": "218:     \"\"\"A printer to convert python expressions to strings of Rust code\"\"\""
+      },
+      {
+        "path": "sympy/codegen/array_utils.py",
+        "symbols": [
+          "CodegenArrayContraction.expr",
+          "CodegenArrayDiagonal.expr",
+          "CodegenArrayPermuteDims.expr",
+          "_RecognizeMatMulLines.__repr__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "1049:     Parse indexed expression into a form useful for code generation."
+      },
+      {
+        "path": "sympy/printing/rcode.py",
+        "symbols": [
+          "RCodePrinter._print_Symbol",
+          "RCodePrinter",
+          "RCodePrinter.__init__",
+          "RCodePrinter._declare_number_const"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "78:     \"\"\"A printer to convert python expressions to strings of R code\"\"\""
+      },
+      {
+        "path": "sympy/core/exprtools.py",
+        "symbols": [
+          "Factors.__eq__",
+          "Factors.__repr__",
+          "Factors.as_expr",
+          "Term.__eq__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1111:     object will be separated into two objects."
+      },
+      {
+        "path": "sympy/printing/julia.py",
+        "symbols": [
+          "JuliaCodePrinter",
+          "JuliaCodePrinter.__init__",
+          "JuliaCodePrinter._declare_number_const",
+          "JuliaCodePrinter._format_code"
+        ],
+        "distance": 1,
+        "via": "sympy/utilities/codegen.py",
+        "line": "48:     A printer to convert expressions to strings of Julia code."
+      },
+      {
+        "path": "sympy/utilities/enumerative.py",
+        "symbols": [
+          "MultisetPartitionTraverser.db_trace",
+          "PartComponent.__eq__",
+          "PartComponent.__repr__",
+          "MultisetPartitionTraverser"
+        ],
+        "distance": 2,
+        "via": "sympy/core/compatibility.py",
+        "line": "575:                     self.db_trace(\"Decrement fails test 3\")"
+      },
+      {
+        "path": "sympy/tensor/indexed.py",
+        "symbols": [
+          "Indexed._eval_derivative",
+          "Indexed.expr_free_symbols",
+          "Idx",
+          "Idx.__ge__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "49: (symbolic or numerical) dimensions.  This can be done by passing an"
+      },
+      {
+        "path": "sympy/physics/vector/dyadic.py",
+        "symbols": [
+          "Dyadic.__eq__",
+          "Dyadic._repr_latex_",
+          "_check_dyadic",
+          "Dyadic"
+        ],
+        "distance": 2,
+        "via": "sympy/core/compatibility.py",
+        "line": "72:             The other Dyadic or Vector to take the inner product with"
+      },
+      {
+        "path": "sympy/parsing/latex/_antlr/latexparser.py",
+        "symbols": [
+          "LaTeXParser.EqualityContext.EQUAL",
+          "LaTeXParser.EqualityContext.expr",
+          "LaTeXParser.Eval_at_subContext.equality",
+          "LaTeXParser.Eval_at_subContext.expr"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "488:     class EqualityContext(ParserRuleContext):"
+      },
+      {
+        "path": "sympy/tensor/array/ndim_array.py",
+        "symbols": [
+          "NDimArray.__eq__",
+          "NDimArray.__repr__",
+          "NDimArray._accept_eval_derivative",
+          "NDimArray._check_index_for_getitem"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "329:         To change the behavior of this (e.g., pass in some settings to LaTeX),"
+      },
+      {
+        "path": "sympy/plotting/experimental_lambdify.py",
+        "symbols": [
+          "Lambdifier.get_dict_fun",
+          "Lambdifier.get_dict_str",
+          "Lambdifier.sympy_atoms_namespace",
+          "Lambdifier.sympy_expression_namespace"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "20: #  We parse the expression string into a tree that identifies functions. Then"
+      },
+      {
+        "path": "sympy/polys/rootoftools.py",
+        "symbols": [
+          "ComplexRootOf._eval_Eq",
+          "ComplexRootOf._eval_conjugate",
+          "ComplexRootOf._eval_evalf",
+          "ComplexRootOf._eval_is_imaginary"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "384:         # whose poly attribute should be a PurePoly with no free"
+      },
+      {
+        "path": "sympy/combinatorics/permutations.py",
+        "symbols": [
+          "Permutation._eval_Eq",
+          "Cycle.__repr__",
+          "Permutation.__repr__",
+          "Permutation.full_cyclic_form"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "607:     trigger an error. For this reason, it is better to start the cycle"
+      },
+      {
+        "path": "sympy/parsing/latex/_parse_latex_antlr.py",
+        "symbols": [
+          "ErrorListener",
+          "LaTeXParser",
+          "MathErrorListener",
+          "convert_expr"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "15:     LaTeXParser = import_module('sympy.parsing.latex._antlr.latexparser',"
+      },
+      {
+        "path": "sympy/simplify/trigsimp.py",
+        "symbols": [
+          "_is_Expr",
+          "trigsimp_groebner.parse_hints",
+          "__trigsimp",
+          "_dotrig"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "32:     total degree. Some attempts are made to choose the simplest possible"
+      },
+      {
+        "path": "sympy/physics/vector/frame.py",
+        "symbols": [
+          "CoordinateSym.__eq__",
+          "ReferenceFrame._dict_list",
+          "_check_frame",
+          "CoordinateSym"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "66:         #Check if the other object is a CoordinateSym of the same frame"
+      },
+      {
+        "path": "sympy/integrals/meijerint.py",
+        "symbols": [
+          "_CoeffExpValueError",
+          "_check_antecedents",
+          "_check_antecedents._c1",
+          "_check_antecedents.pr"
+        ],
+        "distance": 1,
+        "via": "sympy/core/symbol.py",
+        "line": "123:         # XXX the a**2 is bad for matching"
+      },
+      {
+        "path": "sympy/printing/repr.py",
+        "symbols": [
+          "ReprPrinter._print_AtomicExpr",
+          "ReprPrinter._print_NumberSymbol",
+          "ReprPrinter._print_Symbol",
+          "ReprPrinter"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "94:             use = full = str(expr.array_form)"
+      },
+      {
+        "path": "sympy/core/evalf.py",
+        "symbols": [
+          "EvalfMixin._eval_evalf",
+          "check_convergence",
+          "check_target",
+          "evalf_symbol"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "41: # passing these to mpmath functions or returning them in final results."
+      },
+      {
+        "path": "sympy/simplify/cse_main.py",
+        "symbols": [
+          "FuncArgTracker",
+          "FuncArgTracker.__init__",
+          "FuncArgTracker.get_args_in_value_order",
+          "FuncArgTracker.get_common_arg_candidates"
+        ],
+        "distance": 1,
+        "via": "sympy/core/sympify.py",
+        "line": "362:                 # do not compare equal to the evaluated equivalent. So"
+      },
+      {
+        "path": "sympy/utilities/iterables.py",
+        "symbols": [
+          "dict_merge",
+          "take",
+          "_iproduct2",
+          "_iproduct2.append"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1454:     in place or whether it needs to be reset to 0 and trigger a carry to"
+      },
+      {
+        "path": "sympy/series/gruntz.py",
+        "symbols": [
+          "SubsSet.__repr__",
+          "compare",
+          "SubsSet",
+          "SubsSet.__getitem__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "115: And check manually which line is wrong. Then go to the source code and"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/utilities/lambdify.py",
+      "direction": "imported_by",
+      "importer": "sympy/utilities/lambdify.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 1055,
+      "source": "        from sympy.core.expr import Expr",
+      "symbols": [
+        "SYMPY",
+        "SYMPY_DEFAULT",
+        "lambdastr.sub_expr",
+        "MATH"
+      ],
+      "line_hint": "757:     callers_local_vars = inspect.currentframe().f_back.f_locals.items()"
+    },
+    {
+      "id": 2,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/solvers/solvers.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/solvers/solvers.py",
+      "name": "sympy.solvers.solvers",
+      "line": 623,
+      "source": "            from sympy.solvers.solvers import denoms",
+      "symbols": [
+        "check_assumptions",
+        "check_assumptions._test",
+        "unrad._take",
+        "_invert"
+      ],
+      "line_hint": "1912:             bad_results = []"
+    },
+    {
+      "id": 3,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/matrices.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/matrices.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 13,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "MatrixBase._eval_pinv_full_rank",
+        "MatrixReductions._eval_col_op_add_multiple_to_other_col",
+        "MatrixReductions._eval_col_op_add_multiple_to_other_col.entry",
+        "MatrixReductions._eval_row_op_add_multiple_to_other_row"
+      ],
+      "line_hint": "2251:         Note that this method fails if the LU decomposition itself"
+    },
+    {
+      "id": 4,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/solvers/solveset.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/solvers/solveset.py",
+      "name": "sympy.solvers.solveset",
+      "line": 926,
+      "source": "        from sympy.solvers.solveset import solveset",
+      "symbols": [
+        "_domain_check",
+        "domain_check",
+        "linear_eq_to_matrix",
+        "substitution._append_eq"
+      ],
+      "line_hint": "2836:             # when this issue is fixed this try block should be"
+    },
+    {
+      "id": 5,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/logic/boolalg.py",
+      "direction": "imported_by",
+      "importer": "sympy/logic/boolalg.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 17,
+      "source": "from sympy.core.sympify import converter, _sympify, sympify",
+      "symbols": [
+        "to_int_repr.append_symbol",
+        "And._eval_as_set",
+        "And._eval_rewrite_as_Nor",
+        "And._eval_simplify"
+      ],
+      "line_hint": "1236:     avoid this issue, use the SymPy objects ``true`` and ``false``."
+    },
+    {
+      "id": 6,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/integrals/integrals.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/integrals.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 8,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "Integral._eval_as_leading_term",
+        "Integral._eval_derivative",
+        "Integral._eval_derivative._do",
+        "Integral._eval_integral"
+      ],
+      "line_hint": "1276:             raise ValueError(\"Unknown method %s\" % method)"
+    },
+    {
+      "id": 7,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/solvers/ode.py",
+      "direction": "imported_by",
+      "importer": "sympy/solvers/ode.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 243,
+      "source": "from sympy.core.expr import AtomicExpr, Expr",
+      "symbols": [
+        "_nonlinear_2eq_order1_type5.check_type",
+        "check_linear_2eq_order1",
+        "check_linear_2eq_order2",
+        "check_linear_3eq_order1"
+      ],
+      "line_hint": "2509:     It also attempts to integrate any :py:class:`~sympy.integrals.integrals.Integral`\\s"
+    },
+    {
+      "id": 8,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/compatibility.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/compatibility.py",
+      "name": "sympy.core.compatibility",
+      "line": 9,
+      "source": "from .compatibility import reduce, as_int, default_sort_key, range, Iterable",
+      "symbols": [
+        "PY3",
+        "SYMPY_INTS",
+        "GROUND_TYPES",
+        "HAS_GMPY"
+      ],
+      "line_hint": "594:     but for other objects is 1 (unless the object is an iterable or dict"
+    },
+    {
+      "id": 9,
+      "from": "sympy/core/symbol.py",
+      "path": "sympy/core/assumptions.py",
+      "direction": "imports",
+      "importer": "sympy/core/symbol.py",
+      "imported": "sympy/core/assumptions.py",
+      "name": "sympy.core.assumptions",
+      "line": 3,
+      "source": "from sympy.core.assumptions import StdFactKB, _assume_defined",
+      "symbols": [
+        "ManagedProperties",
+        "ManagedProperties.__init__",
+        "StdFactKB",
+        "StdFactKB.__init__"
+      ],
+      "line_hint": "299:     # Store None into the assumptions so that recursive attempts at"
+    },
+    {
+      "id": 10,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/stats/rv.py",
+      "direction": "imported_by",
+      "importer": "sympy/stats/rv.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 23,
+      "source": "from sympy.core.sympify import _sympify",
+      "symbols": [
+        "RandomSymbol._eval_is_integer",
+        "RandomSymbol._eval_is_positive",
+        "RandomSymbol._eval_is_real",
+        "IndependentProductPSpace.rs_space_dict"
+      ],
+      "line_hint": "19:                    Equality, Lambda, sympify, Dummy, Ne, KroneckerDelta,"
+    },
+    {
+      "id": 11,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/mul.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/mul.py",
+      "name": "sympy.core.mul",
+      "line": 1136,
+      "source": "        from .mul import Mul",
+      "symbols": [
+        "Mul._eval_is_algebraic_expr",
+        "Mul._combine_inverse.check",
+        "Mul._eval_adjoint",
+        "Mul._eval_as_leading_term"
+      ],
+      "line_hint": "612:         # check for straggling Numbers that were produced"
+    },
+    {
+      "id": 12,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/codegen/ast.py",
+      "direction": "imported_by",
+      "importer": "sympy/codegen/ast.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 132,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "AssignmentBase._check_args",
+        "Attribute",
+        "Attribute._sympystr",
+        "CodeBlock"
+      ],
+      "line_hint": "288:         arg_reprs = []"
+    },
+    {
+      "id": 13,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/singleton.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/singleton.py",
+      "name": "sympy.core.singleton",
+      "line": 5,
+      "source": "from .singleton import S",
+      "symbols": [
+        "SingletonRegistry.__repr__",
+        "S",
+        "Singleton",
+        "Singleton.__call__"
+      ],
+      "line_hint": "92:         # initialization during import, but not trigger object creation until"
+    },
+    {
+      "id": 14,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/simplify.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/simplify.py",
+      "name": "sympy.simplify.simplify",
+      "line": 734,
+      "source": "        from sympy.simplify.simplify import nsimplify, simplify",
+      "symbols": [
+        "_separatevars_dict",
+        "nc_simplify.compare",
+        "_is_sum_surds",
+        "_nthroot_solve"
+      ],
+      "line_hint": "527:     expression. You can avoid this behavior by passing ``doit=False`` as"
+    },
+    {
+      "id": 15,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/utilities/autowrap.py",
+      "direction": "imported_by",
+      "importer": "sympy/utilities/autowrap.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 81,
+      "source": "from sympy.core.relational import Eq",
+      "symbols": [
+        "CodeWrapError",
+        "CythonCodeWrapper._string_var",
+        "F2PyCodeWrapper",
+        "F2PyCodeWrapper.__init__"
+      ],
+      "line_hint": "413:         py_locals = []"
+    },
+    {
+      "id": 16,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/expressions/matexpr.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/matrices/expressions/matexpr.py",
+      "name": "sympy.matrices.expressions.matexpr",
+      "line": 3756,
+      "source": "        from sympy.matrices.expressions.matexpr import _LeftRightArgs",
+      "symbols": [
+        "MatrixExpr._eval_Eq",
+        "Identity._eval_trace",
+        "MatrixExpr._accept_eval_derivative",
+        "MatrixExpr._check_dim"
+      ],
+      "line_hint": "878:     def _eval_trace(self):"
+    },
+    {
+      "id": 17,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/printing/fcode.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/fcode.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 38,
+      "source": "from sympy.core.relational import Eq",
+      "symbols": [
+        "FCodePrinter._print_NumberSymbol",
+        "FCodePrinter._print_Symbol",
+        "FCodePrinter",
+        "FCodePrinter.__init__"
+      ],
+      "line_hint": "67:     \"\"\"A printer to convert sympy expressions to strings of Fortran code\"\"\""
+    },
+    {
+      "id": 18,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/tensor/tensor.py",
+      "direction": "imported_by",
+      "importer": "sympy/tensor/tensor.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 41,
+      "source": "from sympy.core import Basic, Expr, sympify, Add, Mul, S",
+      "symbols": [
+        "TensExpr._check_add_Sum",
+        "TensExpr._match_indices_with_other_tensor",
+        "TensExpr._match_indices_with_other_tensor.contract_and_permute",
+        "TensExpr.fun_eval"
+      ],
+      "line_hint": "2062:         # Check if variance of indices needs to be fixed:"
+    },
+    {
+      "id": 19,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/functions/elementary/piecewise.py",
+      "direction": "imported_by",
+      "importer": "sympy/functions/elementary/piecewise.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 7,
+      "source": "from sympy.core.relational import (Equality, Unequality, Relational,",
+      "symbols": [
+        "ExprCondPair._eval_simplify",
+        "ExprCondPair",
+        "ExprCondPair.__iter__",
+        "ExprCondPair.__new__"
+      ],
+      "line_hint": "96:     The folded version of this results in a Piecewise whose"
+    },
+    {
+      "id": 20,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/physics/units/dimensions.py",
+      "direction": "imported_by",
+      "importer": "sympy/physics/units/dimensions.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 19,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "DimensionSystem.__new__.parse_dict",
+        "Dimension.__eq__",
+        "Dimension.__repr__",
+        "Dimension._eval_power"
+      ],
+      "line_hint": "373:         def parse_dict(d):"
+    },
+    {
+      "id": 21,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/polys/rootoftools.py",
+      "direction": "imported_by",
+      "importer": "sympy/polys/rootoftools.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 5,
+      "source": "from sympy.core import (S, Expr, Integer, Float, I, oo, Add, Lambda,",
+      "symbols": [
+        "ComplexRootOf._eval_Eq",
+        "ComplexRootOf._eval_conjugate",
+        "ComplexRootOf._eval_evalf",
+        "ComplexRootOf._eval_is_imaginary"
+      ],
+      "line_hint": "384:         # whose poly attribute should be a PurePoly with no free"
+    },
+    {
+      "id": 22,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/plotting/plot_implicit.py",
+      "direction": "imported_by",
+      "importer": "sympy/plotting/plot_implicit.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 31,
+      "source": "from sympy.core.relational import (Equality, GreaterThan, LessThan,",
+      "symbols": [
+        "ImplicitSeries",
+        "ImplicitSeries.__init__",
+        "ImplicitSeries.__str__",
+        "ImplicitSeries._get_meshes_grid"
+      ],
+      "line_hint": "253:     interval arithmetic, fails to plot with small line width."
+    },
+    {
+      "id": 23,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/combinatorics/permutations.py",
+      "direction": "imported_by",
+      "importer": "sympy/combinatorics/permutations.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 8,
+      "source": "from sympy.core.sympify import _sympify",
+      "symbols": [
+        "Permutation._eval_Eq",
+        "Cycle.__repr__",
+        "Permutation.__repr__",
+        "Permutation.full_cyclic_form"
+      ],
+      "line_hint": "607:     trigger an error. For this reason, it is better to start the cycle"
+    },
+    {
+      "id": 24,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/assumptions/ask.py",
+      "direction": "imported_by",
+      "importer": "sympy/assumptions/ask.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 6,
+      "source": "from sympy.core import sympify",
+      "symbols": [
+        "ask_full_inference",
+        "AssumptionKeys",
+        "AssumptionKeys.algebraic",
+        "AssumptionKeys.antihermitian"
+      ],
+      "line_hint": "1302:             if key in known_facts_dict[local_facts_]:"
+    },
+    {
+      "id": 25,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/dense.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/dense.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 8,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "DenseMatrix.__eq__",
+        "DenseMatrix._eval_add",
+        "DenseMatrix._eval_extract",
+        "DenseMatrix._eval_inverse"
+      ],
+      "line_hint": "55:             return _compare_sequence(self._mat,  other._mat)"
+    },
+    {
+      "id": 26,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/printing/ccode.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/ccode.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 397,
+      "source": "        from sympy.core.relational import Ne",
+      "symbols": [
+        "C89CodePrinter._print_NumberSymbol",
+        "C89CodePrinter._print_Symbol",
+        "C11CodePrinter",
+        "C11CodePrinter._print_alignof"
+      ],
+      "line_hint": "147:     \"\"\"A printer to convert python expressions to strings of c code\"\"\""
+    },
+    {
+      "id": 27,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/trigsimp.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/trigsimp.py",
+      "name": "sympy.simplify.trigsimp",
+      "line": 3531,
+      "source": "        from sympy.simplify import trigsimp",
+      "symbols": [
+        "_is_Expr",
+        "trigsimp_groebner.parse_hints",
+        "__trigsimp",
+        "_dotrig"
+      ],
+      "line_hint": "32:     total degree. Some attempts are made to choose the simplest possible"
+    },
+    {
+      "id": 28,
+      "from": "sympy/core/basic.py",
+      "path": "sympy/physics/quantum/qubit.py",
+      "direction": "imported_by",
+      "importer": "sympy/physics/quantum/qubit.py",
+      "imported": "sympy/core/basic.py",
+      "name": "sympy.core.basic",
+      "line": 14,
+      "source": "from sympy.core.basic import sympify",
+      "symbols": [
+        "Qubit._eval_trace",
+        "IntQubit._eval_innerproduct_IntQubitBra",
+        "IntQubitState._eval_args",
+        "IntQubitState._eval_args_with_nqubits"
+      ],
+      "line_hint": "228:             #in case full trace was requested"
+    },
+    {
+      "id": 29,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/sets/sets.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/sets/sets.py",
+      "name": "sympy.sets.sets",
+      "line": 927,
+      "source": "        from sympy.sets.sets import Interval",
+      "symbols": [
+        "FiniteSet._eval_Eq",
+        "FiniteSet._eval_Eq.all_in_both",
+        "Interval._eval_Eq",
+        "ProductSet._eval_Eq"
+      ],
+      "line_hint": "354:             raise ValueError(\"Unknown argument '%s'\" % other)"
+    },
+    {
+      "id": 30,
+      "from": "sympy/core/symbol.py",
+      "path": "sympy/integrals/meijerint.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/meijerint.py",
+      "imported": "sympy/core/symbol.py",
+      "name": "sympy.core.symbol",
+      "line": 38,
+      "source": "from sympy.core.symbol import Dummy, Wild",
+      "symbols": [
+        "_CoeffExpValueError",
+        "_check_antecedents",
+        "_check_antecedents._c1",
+        "_check_antecedents.pr"
+      ],
+      "line_hint": "123:         # XXX the a**2 is bad for matching"
+    },
+    {
+      "id": 31,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/power.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/power.py",
+      "name": "sympy.core.power",
+      "line": 3958,
+      "source": "from .power import Pow",
+      "symbols": [
+        "Pow._eval_is_algebraic_expr",
+        "Pow._eval_subs._check",
+        "Pow._eval_Mod",
+        "Pow._eval_adjoint"
+      ],
+      "line_hint": "461:                 # XXX Mod-Pow actually attempts to do a hanging evaluation"
+    },
+    {
+      "id": 32,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/evalf.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/evalf.py",
+      "name": "sympy.core.evalf",
+      "line": 6,
+      "source": "from .evalf import EvalfMixin, pure_complex",
+      "symbols": [
+        "EvalfMixin._eval_evalf",
+        "check_convergence",
+        "check_target",
+        "evalf_symbol"
+      ],
+      "line_hint": "41: # passing these to mpmath functions or returning them in final results."
+    },
+    {
+      "id": 33,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/simplify/cse_main.py",
+      "direction": "imported_by",
+      "importer": "sympy/simplify/cse_main.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 5,
+      "source": "from sympy.core import Basic, Mul, Add, Pow, sympify, Symbol",
+      "symbols": [
+        "FuncArgTracker",
+        "FuncArgTracker.__init__",
+        "FuncArgTracker.get_args_in_value_order",
+        "FuncArgTracker.get_common_arg_candidates"
+      ],
+      "line_hint": "362:                 # do not compare equal to the evaluated equivalent. So"
+    },
+    {
+      "id": 34,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/utilities/iterables.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/utilities/iterables.py",
+      "name": "sympy.utilities.iterables",
+      "line": 1791,
+      "source": "        from sympy.utilities.iterables import sift",
+      "symbols": [
+        "dict_merge",
+        "take",
+        "_iproduct2",
+        "_iproduct2.append"
+      ],
+      "line_hint": "1454:     in place or whether it needs to be reset to 0 and trigger a carry to"
+    },
+    {
+      "id": 35,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/series/gruntz.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/series/gruntz.py",
+      "name": "sympy.series.gruntz",
+      "line": 3001,
+      "source": "        from sympy.series.gruntz import mrv, rewrite",
+      "symbols": [
+        "SubsSet.__repr__",
+        "compare",
+        "SubsSet",
+        "SubsSet.__getitem__"
+      ],
+      "line_hint": "115: And check manually which line is wrong. Then go to the source code and"
+    },
+    {
+      "id": 36,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/radsimp.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/radsimp.py",
+      "name": "sympy.simplify.radsimp",
+      "line": 3405,
+      "source": "        from sympy.simplify.radsimp import fraction",
+      "symbols": [
+        "collect.parse_derivative",
+        "collect.parse_expression",
+        "collect.parse_term",
+        "_split_gcd"
+      ],
+      "line_hint": "1116:     into a sum of terms whose surds squared have gcd equal to g"
+    },
+    {
+      "id": 37,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/series/sequences.py",
+      "direction": "imported_by",
+      "importer": "sympy/series/sequences.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 16,
+      "source": "from sympy.core.sympify import sympify",
+      "symbols": [
+        "RecursiveSeq._eval_coeff",
+        "SeqAdd._eval_coeff",
+        "SeqBase._eval_coeff",
+        "SeqExpr"
+      ],
+      "line_hint": "727:     for some fixed, positive integer d, where f is some function defined by a"
+    },
+    {
+      "id": 38,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/ntheory/factor_.py",
+      "direction": "imported_by",
+      "importer": "sympy/ntheory/factor_.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 13,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "_check_termination",
+        "core",
+        "divisor_sigma.eval",
+        "primenu.eval"
+      ],
+      "line_hint": "494:     Use the default setting with a bad value of ``a`` and no retries:"
+    },
+    {
+      "id": 39,
+      "from": "sympy/utilities/codegen.py",
+      "path": "sympy/printing/octave.py",
+      "direction": "imports",
+      "importer": "sympy/utilities/codegen.py",
+      "imported": "sympy/printing/octave.py",
+      "name": "sympy.printing.octave",
+      "line": 94,
+      "source": "from sympy.printing.octave import OctaveCodePrinter",
+      "symbols": [
+        "OctaveCodePrinter",
+        "OctaveCodePrinter.__init__",
+        "OctaveCodePrinter._declare_number_const",
+        "OctaveCodePrinter._format_code"
+      ],
+      "line_hint": "66:     A printer to convert expressions to strings of Octave/Matlab code."
+    },
+    {
+      "id": 40,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/series/formal.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/series/formal.py",
+      "name": "sympy.series.formal",
+      "line": 3332,
+      "source": "        from sympy.series.formal import fps",
+      "symbols": [
+        "Coeff.eval",
+        "FiniteFormalPowerSeries._eval_derivative",
+        "FiniteFormalPowerSeries._eval_term",
+        "FiniteFormalPowerSeries._eval_terms"
+      ],
+      "line_hint": "467:     Attempts to solve RE of the form"
+    },
+    {
+      "id": 41,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/physics/continuum_mechanics/beam.py",
+      "direction": "imported_by",
+      "importer": "sympy/physics/continuum_mechanics/beam.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 12,
+      "source": "from sympy.core import sympify",
+      "symbols": [
+        "Beam.plot_loading_results",
+        "Beam",
+        "Beam.__init__",
+        "Beam.__str__"
+      ],
+      "line_hint": "1711:        This class assumes that any kind of distributed load/moment is"
+    },
+    {
+      "id": 42,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/solvers/pde.py",
+      "direction": "imported_by",
+      "importer": "sympy/solvers/pde.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 42,
+      "source": "from sympy.core.relational import Equality, Eq",
+      "symbols": [
+        "_handle_Integral",
+        "_helper_simplify",
+        "_separate",
+        "_simplify_variable_coeff"
+      ],
+      "line_hint": "42: from sympy.core.relational import Equality, Eq"
+    },
+    {
+      "id": 43,
+      "from": "sympy/utilities/codegen.py",
+      "path": "sympy/printing/julia.py",
+      "direction": "imports",
+      "importer": "sympy/utilities/codegen.py",
+      "imported": "sympy/printing/julia.py",
+      "name": "sympy.printing.julia",
+      "line": 93,
+      "source": "from sympy.printing.julia import JuliaCodePrinter",
+      "symbols": [
+        "JuliaCodePrinter",
+        "JuliaCodePrinter.__init__",
+        "JuliaCodePrinter._declare_number_const",
+        "JuliaCodePrinter._format_code"
+      ],
+      "line_hint": "48:     A printer to convert expressions to strings of Julia code."
+    },
+    {
+      "id": 44,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/common.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/matrices/common.py",
+      "name": "sympy.matrices.common",
+      "line": 3780,
+      "source": "        from sympy.matrices.common import MatrixCommon",
+      "symbols": [
+        "MatrixOperations._eval_trace",
+        "MatrixArithmetic._eval_Abs",
+        "MatrixArithmetic._eval_Mod",
+        "MatrixArithmetic._eval_add"
+      ],
+      "line_hint": "1694:     def _eval_trace(self):"
+    },
+    {
+      "id": 45,
+      "from": "sympy/core/function.py",
+      "path": "sympy/printing/printer.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/printer.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 180,
+      "source": "from sympy.core.function import AppliedUndef, UndefinedFunction, Function",
+      "symbols": [
+        "Printer",
+        "Printer.__init__",
+        "Printer._as_ordered_terms",
+        "Printer._print"
+      ],
+      "line_hint": "288:             # Unknown object, fall back to the emptyPrinter. Checks what type of"
+    },
+    {
+      "id": 46,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/printing/codeprinter.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/codeprinter.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 5,
+      "source": "from sympy.core import Add, Mul, Pow, S, sympify, Float",
+      "symbols": [
+        "CodePrinter._print_NumberSymbol",
+        "CodePrinter._print_QuotedString",
+        "CodePrinter._print_String",
+        "CodePrinter._print_Symbol"
+      ],
+      "line_hint": "393:         elif expr.is_Function and self._settings.get('allow_unknown_functions', False):"
+    },
+    {
+      "id": 47,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/codegen/array_utils.py",
+      "direction": "imported_by",
+      "importer": "sympy/codegen/array_utils.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 11,
+      "source": "from sympy.core.sympify import _sympify",
+      "symbols": [
+        "CodegenArrayContraction.expr",
+        "CodegenArrayDiagonal.expr",
+        "CodegenArrayPermuteDims.expr",
+        "_RecognizeMatMulLines.__repr__"
+      ],
+      "line_hint": "1049:     Parse indexed expression into a form useful for code generation."
+    },
+    {
+      "id": 48,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/integrals/risch.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/risch.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 34,
+      "source": "from sympy.core.relational import Ne",
+      "symbols": [
+        "DifferentialExtension.__eq__",
+        "DifferentialExtension.__repr__",
+        "DecrementLevel",
+        "DecrementLevel.__enter__"
+      ],
+      "line_hint": "614:     # eval(repr(DE)) == DE, where DE is the DifferentialExtension object"
+    },
+    {
+      "id": 49,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/geometry/ellipse.py",
+      "direction": "imported_by",
+      "importer": "sympy/geometry/ellipse.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 12,
+      "source": "from sympy.core import S, pi, sympify",
+      "symbols": [
+        "Ellipse.__eq__",
+        "Circle",
+        "Circle.__new__",
+        "Circle.circumference"
+      ],
+      "line_hint": "70:         When `hradius`, `vradius` and `eccentricity` are incorrectly supplied"
+    },
+    {
+      "id": 50,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/printing/rcode.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/rcode.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 253,
+      "source": "        from sympy.core.relational import Ne",
+      "symbols": [
+        "RCodePrinter._print_Symbol",
+        "RCodePrinter",
+        "RCodePrinter.__init__",
+        "RCodePrinter._declare_number_const"
+      ],
+      "line_hint": "78:     \"\"\"A printer to convert python expressions to strings of R code\"\"\""
+    },
+    {
+      "id": 51,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/core/containers.py",
+      "direction": "imported_by",
+      "importer": "sympy/core/containers.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 16,
+      "source": "from sympy.core.sympify import sympify, converter",
+      "symbols": [
+        "Tuple._eval_Eq",
+        "Dict",
+        "Dict.__contains__",
+        "Dict.__getitem__"
+      ],
+      "line_hint": "147:     def _eval_Eq(self, other):"
+    },
+    {
+      "id": 52,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/add.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/add.py",
+      "name": "sympy.core.add",
+      "line": 1135,
+      "source": "        from .add import Add",
+      "symbols": [
+        "Add._eval_is_algebraic_expr",
+        "Add._eval_adjoint",
+        "Add._eval_as_leading_term",
+        "Add._eval_conjugate"
+      ],
+      "line_hint": "44:     purposes, output produced by this in some other function can only"
+    },
+    {
+      "id": 53,
+      "from": "sympy/utilities/runtests.py",
+      "path": "examples/all.py",
+      "direction": "imported_by",
+      "importer": "examples/all.py",
+      "imported": "sympy/utilities/runtests.py",
+      "name": "sympy.utilities.runtests",
+      "line": 136,
+      "source": "        from sympy.utilities.runtests import PyTestReporter",
+      "symbols": [
+        "sympy_dir",
+        "DESCRIPTION",
+        "DummyFile",
+        "DummyFile.write"
+      ],
+      "line_hint": "235:     (options, _) = parser.parse_args()"
+    },
+    {
+      "id": 54,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/geometry/polygon.py",
+      "direction": "imported_by",
+      "importer": "sympy/geometry/polygon.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 3,
+      "source": "from sympy.core import Expr, S, Symbol, oo, pi, sympify",
+      "symbols": [
+        "RegularPolygon.__eq__",
+        "RegularPolygon.__repr__",
+        "Polygon",
+        "Polygon.__contains__"
+      ],
+      "line_hint": "1016:             compare = eq.subs({x: point.x, y: point.y})/b if b \\"
+    },
+    {
+      "id": 55,
+      "from": "sympy/utilities/codegen.py",
+      "path": "sympy/printing/rust.py",
+      "direction": "imports",
+      "importer": "sympy/utilities/codegen.py",
+      "imported": "sympy/printing/rust.py",
+      "name": "sympy.printing.rust",
+      "line": 95,
+      "source": "from sympy.printing.rust import RustCodePrinter",
+      "symbols": [
+        "RustCodePrinter._print_Symbol",
+        "RustCodePrinter",
+        "RustCodePrinter.__init__",
+        "RustCodePrinter._declare_number_const"
+      ],
+      "line_hint": "218:     \"\"\"A printer to convert python expressions to strings of Rust code\"\"\""
+    },
+    {
+      "id": 56,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/tensor/array/ndim_array.py",
+      "direction": "imported_by",
+      "importer": "sympy/tensor/array/ndim_array.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 5,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "NDimArray.__eq__",
+        "NDimArray.__repr__",
+        "NDimArray._accept_eval_derivative",
+        "NDimArray._check_index_for_getitem"
+      ],
+      "line_hint": "329:         To change the behavior of this (e.g., pass in some settings to LaTeX),"
+    },
+    {
+      "id": 57,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/concrete/summations.py",
+      "direction": "imported_by",
+      "importer": "sympy/concrete/summations.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 12,
+      "source": "from sympy.core.relational import Eq",
+      "symbols": [
+        "Sum._eval_derivative",
+        "Sum._eval_difference_delta",
+        "Sum._eval_is_extended_real",
+        "Sum._eval_is_finite"
+      ],
+      "line_hint": "43:     follow the summation convention described by Karr [1], especially"
+    },
+    {
+      "id": 58,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/tensor/indexed.py",
+      "direction": "imported_by",
+      "importer": "sympy/tensor/indexed.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 110,
+      "source": "from sympy.core import Expr, Tuple, sympify, S",
+      "symbols": [
+        "Indexed._eval_derivative",
+        "Indexed.expr_free_symbols",
+        "Idx",
+        "Idx.__ge__"
+      ],
+      "line_hint": "49: (symbolic or numerical) dimensions.  This can be done by passing an"
+    },
+    {
+      "id": 59,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/polys/rings.py",
+      "direction": "imported_by",
+      "importer": "sympy/polys/rings.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 9,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "PolyElement.as_expr_dict",
+        "PolyElement.__eq__",
+        "PolyElement.as_expr",
+        "PolyElement.evaluate"
+      ],
+      "line_hint": "191:     raise GeneratorsError(\"expected a string, Symbol or expression or a non-empty sequence of strings, Symbols or expressions\")"
+    },
+    {
+      "id": 60,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/fu.py",
+      "direction": "imported_by",
+      "importer": "sympy/simplify/fu.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 196,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "CTR1",
+        "CTR2",
+        "CTR3",
+        "CTR4"
+      ],
+      "line_hint": "1827: FU = dict(list(zip(fufuncs, list(map(locals().get, fufuncs)))))"
+    },
+    {
+      "id": 61,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/parsing/ast_parser.py",
+      "direction": "imported_by",
+      "importer": "sympy/parsing/ast_parser.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 27,
+      "source": "from sympy.core.sympify import SympifyError",
+      "symbols": [
+        "parse_expr",
+        "Transform",
+        "Transform.__init__",
+        "Transform.visit_Lambda"
+      ],
+      "line_hint": "68: def parse_expr(s, local_dict):"
+    },
+    {
+      "id": 62,
+      "from": "sympy/core/basic.py",
+      "path": "sympy/vector/coordsysrect.py",
+      "direction": "imported_by",
+      "importer": "sympy/vector/coordsysrect.py",
+      "imported": "sympy/core/basic.py",
+      "name": "sympy.core.basic",
+      "line": 2,
+      "source": "from sympy.core.basic import Basic",
+      "symbols": [
+        "_check_strings",
+        "CoordSys3D._check_orthogonality",
+        "CoordSys3D",
+        "CoordSys3D.__init__"
+      ],
+      "line_hint": "199:         _check_strings('vector_names', vector_names)"
+    },
+    {
+      "id": 63,
+      "from": "sympy/core/sympify.py",
+      "path": "sympy/printing/latex.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/latex.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 14,
+      "source": "from sympy.core.sympify import SympifyError",
+      "symbols": [
+        "LatexPrinter._print_Dict",
+        "LatexPrinter._print_MatrixSymbol",
+        "LatexPrinter._print_Object",
+        "LatexPrinter._print_Symbol"
+      ],
+      "line_hint": "1596:     def _print_Trace(self, expr):"
+    },
+    {
+      "id": 64,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/stats/frv.py",
+      "direction": "imported_by",
+      "importer": "sympy/stats/frv.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 20,
+      "source": "from sympy.core.relational import Relational",
+      "symbols": [
+        "FiniteDensity.dict",
+        "FiniteDomain.dict",
+        "FinitePSpace.where",
+        "SingleFiniteDistribution.check"
+      ],
+      "line_hint": "307:             parse_domain = [expr.xreplace(dict(elem)) for elem in self.domain]"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Sympy incorrectly attempts to eval reprs in its __eq__ method\\nPassing strings produced by unknown objects into eval is **very bad**. It is especially surprising for an equality check to trigger that kind of behavior. This should be fixed ASAP.\\r\\n\\r\\nRepro code:\\r\\n\\r\\n```\\r\\nimport sympy\\r\\nclass C:\\r\\n    def __repr__(self):\\r\\n        return 'x.y'\\r\\n_ = sympy.Symbol('x') == C()\\r\\n```\\r\\n\\r\\nResults in:\\r\\n\\r\\n```\\r\\nE   AttributeError: 'Symbol' object has no attribute 'y'\\r\\n```\\r\\n\\r\\nOn the line:\\r\\n\\r\\n```\\r\\n    expr = eval(\\r\\n        code, global_dict, local_dict)  # take local objects in preference\\r\\n```\\r\\n\\r\\nWhere code is:\\r\\n\\r\\n```\\r\\nSymbol ('x' ).y\\r\\n```\\r\\n\\r\\nFull trace:\\r\\n\\r\\n```\\r\\nFAILED                   [100%]\\r\\n        class C:\\r\\n            def __repr__(self):\\r\\n                return 'x.y'\\r\\n    \\r\\n>       _ = sympy.Symbol('x') == C()\\r\\n\\r\\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \\r\\nsympy/core/expr.py:124: in __eq__\\r\\n    other = sympify(other)\\r\\nsympy/core/sympify.py:385: in sympify\\r\\n    expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)\\r\\nsympy/parsing/sympy_parser.py:1011: in parse_expr\\r\\n    return eval_expr(code, local_dict, global_dict)\\r\\nsympy/parsing/sympy_parser.py:906: in eval_expr\\r\\n    code, global_dict, local_dict)  # take local objects in preference\\r\\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \\r\\n\\r\\n>   ???\\r\\nE   AttributeError: 'Symbol' object has no attribute 'y'\\r\\n\\r\\n<string>:1: AttributeError\\r\\n```\\r\\n\\r\\nRelated issue: an unknown object whose repr is `x` will incorrectly compare as equal to a sympy symbol x:\\r\\n\\r\\n```\\r\\n    class C:\\r\\n        def __repr__(self):\\r\\n            return 'x'\\r\\n\\r\\n    assert sympy.Symbol('x') != C()  # fails\\r\\n```\\n\", \"initial_code\": [{\"path\": \"sympy/core/expr.py\", \"symbols\": [\"AtomicExpr._eval_derivative\", \"AtomicExpr._eval_derivative_n_times\", \"AtomicExpr._eval_is_algebraic_expr\", \"AtomicExpr._eval_is_polynomial\"], \"source\": \"3865:     \\\"\\\"\\\"Return (a - b).evalf(2) if a and b are comparable, else None.\\n3866:     This should only be used when a and b are already sympified.\\n3867:     \\\"\\\"\\\"\\n3868:     # /!\\\\ it is very important (see issue 8245) not to\\n3869:     # use a re-evaluated number in the calculation of dif\\n3870:     if a.is_comparable and b.is_comparable:\\n3871:         dif = (a - b).evalf(2)\\n3892: \\n3893:     Comparison of args uses the builtin capabilities of the object's\\n3894:     arguments to test for equality so args can be defined loosely. Here,\\n3895:     the ExprCondPair arguments of Piecewise compare as equal to the\\n3896:     tuples that can be used to create the Piecewise:\\n3897: \\n3898:     >>> unchanged(Piecewise, (x, x > 1), (0, True))\"}, {\"path\": \"sympy/core/sympify.py\", \"symbols\": [\"SympifyError\", \"SympifyError.__init__\", \"SympifyError.__str__\", \"CantSympify\"], \"source\": \"368:     except Exception as exc:\\n369:         raise SympifyError(a, exc)\\n370: \\n371:     from sympy.parsing.sympy_parser import (parse_expr, TokenError,\\n372:                                             standard_transformations)\\n373:     from sympy.parsing.sympy_parser import convert_xor as t_convert_xor\\n374:     from sympy.parsing.sympy_parser import rationalize as t_rationalize\\n382: \\n383:     try:\\n384:         a = a.replace('\\\\n', '')\\n385:         expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)\\n386:     except (TokenError, SyntaxError) as exc:\\n387:         raise SympifyError('could not parse %r' % a, exc)\\n388: \"}, {\"path\": \"sympy/parsing/sympy_parser.py\", \"symbols\": [\"eval_expr\", \"parse_expr\", \"AppliedFunction.__repr__\", \"EvaluateFalseTransformer\"], \"source\": \"900:     Generally, ``parse_expr`` should be used.\\n901:     \\\"\\\"\\\"\\n902:     expr = eval(\\n903:         code, global_dict, local_dict)  # take local objects in preference\\n904: \\n905:     return expr\\n906: \\n1000:                 raise TypeError(filldedent('''\\n1001:                     a transformation should be function that\\n1002:                     takes 3 arguments'''))\\n1003:     code = stringify_expr(s, local_dict, global_dict, transformations)\\n1004: \\n1005:     if not evaluate:\\n1006:         code = compile(evaluateFalse(code), '<string>', 'eval')\"}, {\"path\": \"sympy/core/relational.py\", \"symbols\": [\"Equality._eval_relation\", \"Equality._eval_rewrite_as_Add\", \"Equality._eval_simplify\", \"Eq\"], \"source\": \"440:     If either object defines an `_eval_Eq` method, it can be used in place of\\n441:     the default algorithm.  If `lhs._eval_Eq(rhs)` or `rhs._eval_Eq(lhs)`\\n442:     returns anything other than None, that return value will be substituted for\\n443:     the Equality.  If None is returned by `_eval_Eq`, an Equality object will\\n444:     be created as usual.\\n445: \\n446:     Since this object is already an expression, it does not respond to\\n710: \\n711:     def _eval_simplify(self, **kwargs):\\n712:         # simplify as an equality\\n713:         eq = Equality(*self.args)._eval_simplify(**kwargs)\\n714:         if isinstance(eq, Equality):\\n715:             # send back Ne with the new args\\n716:             return self.func(*eq.args)\"}, {\"path\": \"sympy/core/symbol.py\", \"symbols\": [\"Symbol._eval_subs\", \"Symbol\", \"Symbol.__getnewargs__\", \"Symbol.__getstate__\"], \"source\": \"236: \\n237:     def __new_stage2__(cls, name, **assumptions):\\n238:         if not isinstance(name, string_types):\\n239:             raise TypeError(\\\"name should be a string, not %s\\\" % repr(type(name)))\\n240: \\n241:         obj = Expr.__new__(cls)\\n242:         obj.name = name\\n507: \\n508: def symbols(names, **args):\\n509:     r\\\"\\\"\\\"\\n510:     Transform strings into instances of :class:`Symbol` class.\\n511: \\n512:     :func:`symbols` function returns a sequence of symbols with names taken\\n513:     from ``names`` argument, which can be a comma or whitespace delimited\"}, {\"path\": \"sympy/core/function.py\", \"symbols\": [\"BadArgumentsError\", \"BadSignatureError\", \"Application._eval_subs\", \"Application.eval\"], \"source\": \"176:         if is_sequence(nargs):\\n177:             if not nargs:\\n178:                 raise ValueError(filldedent('''\\n179:                     Incorrectly specified nargs as %s:\\n180:                     if there are no arguments, it should be\\n181:                     `nargs = 0`;\\n182:                     if there are any number of arguments,\\n578:                 from mpmath import mpf, mpc\\n579:                 # the precision of an mpf value is the last element\\n580:                 # if that is 1 (and m[1] is not 1 which would indicate a\\n581:                 # power of 2), then the eval failed; so check that none of\\n582:                 # the arguments failed to compute to a finite precision.\\n583:                 # Note: An mpc value has two parts, the re and imag tuple;\\n584:                 # check each of those parts, too. Anything else is allowed to\"}, {\"path\": \"sympy/utilities/codegen.py\", \"symbols\": [\"CCodeGen._declare_locals\", \"CodeGen._get_symbol\", \"CodeGen._printer_method_with_settings\", \"CodeGenArgumentListError\"], \"source\": \"128: \\n129:     \\\"\\\"\\\"\\n130: \\n131:     def __init__(self, name, arguments, results, local_vars, global_vars):\\n132:         \\\"\\\"\\\"Initialize a Routine instance.\\n133: \\n134:         Parameters\\n204:         self.global_vars = global_vars\\n205: \\n206:     def __str__(self):\\n207:         return self.__class__.__name__ + \\\"({name!r}, {arguments}, {results}, {local_vars}, {global_vars})\\\".format(**self.__dict__)\\n208: \\n209:     __repr__ = __str__\\n210: \"}, {\"path\": \"sympy/core/basic.py\", \"symbols\": [\"Atom._eval_simplify\", \"Basic.__eq__\", \"Basic.__repr__\", \"Basic._accept_eval_derivative\"], \"source\": \"285: \\n286:         \\\"\\\"\\\"\\n287: \\n288:         # XXX: remove this when issue 5169 is fixed\\n289:         def inner_key(arg):\\n290:             if isinstance(arg, Basic):\\n291:                 return arg.sort_key(order)\\n1669: \\n1670:     def doit(self, **hints):\\n1671:         \\\"\\\"\\\"Evaluate objects that are not evaluated by default like limits,\\n1672:         integrals, sums and products. All objects of this kind will be\\n1673:         evaluated recursively, unless some species were excluded via 'hints'\\n1674:         or unless the 'deep' hint was set to 'False'.\\n1675: \"}, {\"path\": \"sympy/core/numbers.py\", \"symbols\": [\"NaN._eval_Eq\", \"NumberSymbol.__eq__\", \"NumberSymbol._eval_evalf\", \"AlgebraicNumber._eval_evalf\"], \"source\": \"156:     \\\"-inf\\\" and \\\"nan\\\" have a mantissa of zero, too.\\n157: \\n158:     Note: this is not intended to validate a given mpf tuple, so sending\\n159:     mpf tuples that were not created by mpmath may produce bad results. This\\n160:     is only a wrapper to ``mpf_normalize`` which provides the check for non-\\n161:     zero mpfs that have a 0 for the mantissa.\\n162:     \\\"\\\"\\\"\\n3165:     nan\\n3166:     >>> nan + 1\\n3167:     nan\\n3168:     >>> Eq(nan, nan)   # mathematical equality\\n3169:     False\\n3170:     >>> nan == nan     # structural equality\\n3171:     True\"}, {\"path\": \"sympy/utilities/runtests.py\", \"symbols\": [\"PyTestReporter.import_error\", \"SymPyDocTests._check_dependencies\", \"SymPyOutputChecker.check_output\", \"SymPyTestResults\"], \"source\": \"714:     if import_module('antlr4') is None:\\n715:         blacklist.extend([\\n716:             \\\"sympy/parsing/autolev/__init__.py\\\",\\n717:             \\\"sympy/parsing/latex/_parse_latex_antlr.py\\\",\\n718:         ])\\n719: \\n720:     if import_module('lfortran') is None:\\n1037:     class doctest.Tester, then merges the results into (or creates)\\n1038:     global Tester instance doctest.master.  Methods of doctest.master\\n1039:     can be called directly too, if you want to do something unusual.\\n1040:     Passing report=0 to testmod is especially useful then, to delay\\n1041:     displaying a summary.  Invoke doctest.master.summarize(verbose)\\n1042:     when you're done fiddling.\\n1043:     \\\"\\\"\\\"\"}], \"actions\": [{\"id\": 1, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/utilities/lambdify.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/utilities/lambdify.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 1055, \"source\": \"        from sympy.core.expr import Expr\", \"symbols\": [\"SYMPY\", \"SYMPY_DEFAULT\", \"lambdastr.sub_expr\", \"MATH\"], \"line_hint\": \"757:     callers_local_vars = inspect.currentframe().f_back.f_locals.items()\"}, {\"id\": 2, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/solvers/solvers.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/solvers/solvers.py\", \"name\": \"sympy.solvers.solvers\", \"line\": 623, \"source\": \"            from sympy.solvers.solvers import denoms\", \"symbols\": [\"check_assumptions\", \"check_assumptions._test\", \"unrad._take\", \"_invert\"], \"line_hint\": \"1912:             bad_results = []\"}, {\"id\": 3, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/matrices.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/matrices.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 13, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"MatrixBase._eval_pinv_full_rank\", \"MatrixReductions._eval_col_op_add_multiple_to_other_col\", \"MatrixReductions._eval_col_op_add_multiple_to_other_col.entry\", \"MatrixReductions._eval_row_op_add_multiple_to_other_row\"], \"line_hint\": \"2251:         Note that this method fails if the LU decomposition itself\"}, {\"id\": 4, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/solvers/solveset.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/solvers/solveset.py\", \"name\": \"sympy.solvers.solveset\", \"line\": 926, \"source\": \"        from sympy.solvers.solveset import solveset\", \"symbols\": [\"_domain_check\", \"domain_check\", \"linear_eq_to_matrix\", \"substitution._append_eq\"], \"line_hint\": \"2836:             # when this issue is fixed this try block should be\"}, {\"id\": 5, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/logic/boolalg.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/logic/boolalg.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 17, \"source\": \"from sympy.core.sympify import converter, _sympify, sympify\", \"symbols\": [\"to_int_repr.append_symbol\", \"And._eval_as_set\", \"And._eval_rewrite_as_Nor\", \"And._eval_simplify\"], \"line_hint\": \"1236:     avoid this issue, use the SymPy objects ``true`` and ``false``.\"}, {\"id\": 6, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/integrals/integrals.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/integrals.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 8, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"Integral._eval_as_leading_term\", \"Integral._eval_derivative\", \"Integral._eval_derivative._do\", \"Integral._eval_integral\"], \"line_hint\": \"1276:             raise ValueError(\\\"Unknown method %s\\\" % method)\"}, {\"id\": 7, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/solvers/ode.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/solvers/ode.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 243, \"source\": \"from sympy.core.expr import AtomicExpr, Expr\", \"symbols\": [\"_nonlinear_2eq_order1_type5.check_type\", \"check_linear_2eq_order1\", \"check_linear_2eq_order2\", \"check_linear_3eq_order1\"], \"line_hint\": \"2509:     It also attempts to integrate any :py:class:`~sympy.integrals.integrals.Integral`\\\\s\"}, {\"id\": 8, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/compatibility.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/compatibility.py\", \"name\": \"sympy.core.compatibility\", \"line\": 9, \"source\": \"from .compatibility import reduce, as_int, default_sort_key, range, Iterable\", \"symbols\": [\"PY3\", \"SYMPY_INTS\", \"GROUND_TYPES\", \"HAS_GMPY\"], \"line_hint\": \"594:     but for other objects is 1 (unless the object is an iterable or dict\"}, {\"id\": 9, \"from\": \"sympy/core/symbol.py\", \"path\": \"sympy/core/assumptions.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/symbol.py\", \"imported\": \"sympy/core/assumptions.py\", \"name\": \"sympy.core.assumptions\", \"line\": 3, \"source\": \"from sympy.core.assumptions import StdFactKB, _assume_defined\", \"symbols\": [\"ManagedProperties\", \"ManagedProperties.__init__\", \"StdFactKB\", \"StdFactKB.__init__\"], \"line_hint\": \"299:     # Store None into the assumptions so that recursive attempts at\"}, {\"id\": 10, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/stats/rv.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/stats/rv.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 23, \"source\": \"from sympy.core.sympify import _sympify\", \"symbols\": [\"RandomSymbol._eval_is_integer\", \"RandomSymbol._eval_is_positive\", \"RandomSymbol._eval_is_real\", \"IndependentProductPSpace.rs_space_dict\"], \"line_hint\": \"19:                    Equality, Lambda, sympify, Dummy, Ne, KroneckerDelta,\"}, {\"id\": 11, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/mul.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/mul.py\", \"name\": \"sympy.core.mul\", \"line\": 1136, \"source\": \"        from .mul import Mul\", \"symbols\": [\"Mul._eval_is_algebraic_expr\", \"Mul._combine_inverse.check\", \"Mul._eval_adjoint\", \"Mul._eval_as_leading_term\"], \"line_hint\": \"612:         # check for straggling Numbers that were produced\"}, {\"id\": 12, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/codegen/ast.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/codegen/ast.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 132, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"AssignmentBase._check_args\", \"Attribute\", \"Attribute._sympystr\", \"CodeBlock\"], \"line_hint\": \"288:         arg_reprs = []\"}, {\"id\": 13, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/singleton.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/singleton.py\", \"name\": \"sympy.core.singleton\", \"line\": 5, \"source\": \"from .singleton import S\", \"symbols\": [\"SingletonRegistry.__repr__\", \"S\", \"Singleton\", \"Singleton.__call__\"], \"line_hint\": \"92:         # initialization during import, but not trigger object creation until\"}, {\"id\": 14, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/simplify.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/simplify.py\", \"name\": \"sympy.simplify.simplify\", \"line\": 734, \"source\": \"        from sympy.simplify.simplify import nsimplify, simplify\", \"symbols\": [\"_separatevars_dict\", \"nc_simplify.compare\", \"_is_sum_surds\", \"_nthroot_solve\"], \"line_hint\": \"527:     expression. You can avoid this behavior by passing ``doit=False`` as\"}, {\"id\": 15, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/utilities/autowrap.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/utilities/autowrap.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 81, \"source\": \"from sympy.core.relational import Eq\", \"symbols\": [\"CodeWrapError\", \"CythonCodeWrapper._string_var\", \"F2PyCodeWrapper\", \"F2PyCodeWrapper.__init__\"], \"line_hint\": \"413:         py_locals = []\"}, {\"id\": 16, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/expressions/matexpr.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/matrices/expressions/matexpr.py\", \"name\": \"sympy.matrices.expressions.matexpr\", \"line\": 3756, \"source\": \"        from sympy.matrices.expressions.matexpr import _LeftRightArgs\", \"symbols\": [\"MatrixExpr._eval_Eq\", \"Identity._eval_trace\", \"MatrixExpr._accept_eval_derivative\", \"MatrixExpr._check_dim\"], \"line_hint\": \"878:     def _eval_trace(self):\"}, {\"id\": 17, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/printing/fcode.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/fcode.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 38, \"source\": \"from sympy.core.relational import Eq\", \"symbols\": [\"FCodePrinter._print_NumberSymbol\", \"FCodePrinter._print_Symbol\", \"FCodePrinter\", \"FCodePrinter.__init__\"], \"line_hint\": \"67:     \\\"\\\"\\\"A printer to convert sympy expressions to strings of Fortran code\\\"\\\"\\\"\"}, {\"id\": 18, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/tensor/tensor.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/tensor/tensor.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 41, \"source\": \"from sympy.core import Basic, Expr, sympify, Add, Mul, S\", \"symbols\": [\"TensExpr._check_add_Sum\", \"TensExpr._match_indices_with_other_tensor\", \"TensExpr._match_indices_with_other_tensor.contract_and_permute\", \"TensExpr.fun_eval\"], \"line_hint\": \"2062:         # Check if variance of indices needs to be fixed:\"}, {\"id\": 19, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/functions/elementary/piecewise.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/functions/elementary/piecewise.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 7, \"source\": \"from sympy.core.relational import (Equality, Unequality, Relational,\", \"symbols\": [\"ExprCondPair._eval_simplify\", \"ExprCondPair\", \"ExprCondPair.__iter__\", \"ExprCondPair.__new__\"], \"line_hint\": \"96:     The folded version of this results in a Piecewise whose\"}, {\"id\": 20, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/physics/units/dimensions.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/physics/units/dimensions.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 19, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"DimensionSystem.__new__.parse_dict\", \"Dimension.__eq__\", \"Dimension.__repr__\", \"Dimension._eval_power\"], \"line_hint\": \"373:         def parse_dict(d):\"}, {\"id\": 21, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/polys/rootoftools.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/polys/rootoftools.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 5, \"source\": \"from sympy.core import (S, Expr, Integer, Float, I, oo, Add, Lambda,\", \"symbols\": [\"ComplexRootOf._eval_Eq\", \"ComplexRootOf._eval_conjugate\", \"ComplexRootOf._eval_evalf\", \"ComplexRootOf._eval_is_imaginary\"], \"line_hint\": \"384:         # whose poly attribute should be a PurePoly with no free\"}, {\"id\": 22, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/plotting/plot_implicit.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/plotting/plot_implicit.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 31, \"source\": \"from sympy.core.relational import (Equality, GreaterThan, LessThan,\", \"symbols\": [\"ImplicitSeries\", \"ImplicitSeries.__init__\", \"ImplicitSeries.__str__\", \"ImplicitSeries._get_meshes_grid\"], \"line_hint\": \"253:     interval arithmetic, fails to plot with small line width.\"}, {\"id\": 23, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/combinatorics/permutations.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/combinatorics/permutations.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 8, \"source\": \"from sympy.core.sympify import _sympify\", \"symbols\": [\"Permutation._eval_Eq\", \"Cycle.__repr__\", \"Permutation.__repr__\", \"Permutation.full_cyclic_form\"], \"line_hint\": \"607:     trigger an error. For this reason, it is better to start the cycle\"}, {\"id\": 24, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/assumptions/ask.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/assumptions/ask.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 6, \"source\": \"from sympy.core import sympify\", \"symbols\": [\"ask_full_inference\", \"AssumptionKeys\", \"AssumptionKeys.algebraic\", \"AssumptionKeys.antihermitian\"], \"line_hint\": \"1302:             if key in known_facts_dict[local_facts_]:\"}, {\"id\": 25, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/dense.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/dense.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 8, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"DenseMatrix.__eq__\", \"DenseMatrix._eval_add\", \"DenseMatrix._eval_extract\", \"DenseMatrix._eval_inverse\"], \"line_hint\": \"55:             return _compare_sequence(self._mat,  other._mat)\"}, {\"id\": 26, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/printing/ccode.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/ccode.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 397, \"source\": \"        from sympy.core.relational import Ne\", \"symbols\": [\"C89CodePrinter._print_NumberSymbol\", \"C89CodePrinter._print_Symbol\", \"C11CodePrinter\", \"C11CodePrinter._print_alignof\"], \"line_hint\": \"147:     \\\"\\\"\\\"A printer to convert python expressions to strings of c code\\\"\\\"\\\"\"}, {\"id\": 27, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/trigsimp.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/trigsimp.py\", \"name\": \"sympy.simplify.trigsimp\", \"line\": 3531, \"source\": \"        from sympy.simplify import trigsimp\", \"symbols\": [\"_is_Expr\", \"trigsimp_groebner.parse_hints\", \"__trigsimp\", \"_dotrig\"], \"line_hint\": \"32:     total degree. Some attempts are made to choose the simplest possible\"}, {\"id\": 28, \"from\": \"sympy/core/basic.py\", \"path\": \"sympy/physics/quantum/qubit.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/physics/quantum/qubit.py\", \"imported\": \"sympy/core/basic.py\", \"name\": \"sympy.core.basic\", \"line\": 14, \"source\": \"from sympy.core.basic import sympify\", \"symbols\": [\"Qubit._eval_trace\", \"IntQubit._eval_innerproduct_IntQubitBra\", \"IntQubitState._eval_args\", \"IntQubitState._eval_args_with_nqubits\"], \"line_hint\": \"228:             #in case full trace was requested\"}, {\"id\": 29, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/sets/sets.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/sets/sets.py\", \"name\": \"sympy.sets.sets\", \"line\": 927, \"source\": \"        from sympy.sets.sets import Interval\", \"symbols\": [\"FiniteSet._eval_Eq\", \"FiniteSet._eval_Eq.all_in_both\", \"Interval._eval_Eq\", \"ProductSet._eval_Eq\"], \"line_hint\": \"354:             raise ValueError(\\\"Unknown argument '%s'\\\" % other)\"}, {\"id\": 30, \"from\": \"sympy/core/symbol.py\", \"path\": \"sympy/integrals/meijerint.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/meijerint.py\", \"imported\": \"sympy/core/symbol.py\", \"name\": \"sympy.core.symbol\", \"line\": 38, \"source\": \"from sympy.core.symbol import Dummy, Wild\", \"symbols\": [\"_CoeffExpValueError\", \"_check_antecedents\", \"_check_antecedents._c1\", \"_check_antecedents.pr\"], \"line_hint\": \"123:         # XXX the a**2 is bad for matching\"}, {\"id\": 31, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/power.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/power.py\", \"name\": \"sympy.core.power\", \"line\": 3958, \"source\": \"from .power import Pow\", \"symbols\": [\"Pow._eval_is_algebraic_expr\", \"Pow._eval_subs._check\", \"Pow._eval_Mod\", \"Pow._eval_adjoint\"], \"line_hint\": \"461:                 # XXX Mod-Pow actually attempts to do a hanging evaluation\"}, {\"id\": 32, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/evalf.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/evalf.py\", \"name\": \"sympy.core.evalf\", \"line\": 6, \"source\": \"from .evalf import EvalfMixin, pure_complex\", \"symbols\": [\"EvalfMixin._eval_evalf\", \"check_convergence\", \"check_target\", \"evalf_symbol\"], \"line_hint\": \"41: # passing these to mpmath functions or returning them in final results.\"}, {\"id\": 33, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/simplify/cse_main.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/simplify/cse_main.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 5, \"source\": \"from sympy.core import Basic, Mul, Add, Pow, sympify, Symbol\", \"symbols\": [\"FuncArgTracker\", \"FuncArgTracker.__init__\", \"FuncArgTracker.get_args_in_value_order\", \"FuncArgTracker.get_common_arg_candidates\"], \"line_hint\": \"362:                 # do not compare equal to the evaluated equivalent. So\"}, {\"id\": 34, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/utilities/iterables.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/utilities/iterables.py\", \"name\": \"sympy.utilities.iterables\", \"line\": 1791, \"source\": \"        from sympy.utilities.iterables import sift\", \"symbols\": [\"dict_merge\", \"take\", \"_iproduct2\", \"_iproduct2.append\"], \"line_hint\": \"1454:     in place or whether it needs to be reset to 0 and trigger a carry to\"}, {\"id\": 35, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/series/gruntz.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/series/gruntz.py\", \"name\": \"sympy.series.gruntz\", \"line\": 3001, \"source\": \"        from sympy.series.gruntz import mrv, rewrite\", \"symbols\": [\"SubsSet.__repr__\", \"compare\", \"SubsSet\", \"SubsSet.__getitem__\"], \"line_hint\": \"115: And check manually which line is wrong. Then go to the source code and\"}, {\"id\": 36, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/radsimp.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/radsimp.py\", \"name\": \"sympy.simplify.radsimp\", \"line\": 3405, \"source\": \"        from sympy.simplify.radsimp import fraction\", \"symbols\": [\"collect.parse_derivative\", \"collect.parse_expression\", \"collect.parse_term\", \"_split_gcd\"], \"line_hint\": \"1116:     into a sum of terms whose surds squared have gcd equal to g\"}, {\"id\": 37, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/series/sequences.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/series/sequences.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 16, \"source\": \"from sympy.core.sympify import sympify\", \"symbols\": [\"RecursiveSeq._eval_coeff\", \"SeqAdd._eval_coeff\", \"SeqBase._eval_coeff\", \"SeqExpr\"], \"line_hint\": \"727:     for some fixed, positive integer d, where f is some function defined by a\"}, {\"id\": 38, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/ntheory/factor_.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/ntheory/factor_.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 13, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"_check_termination\", \"core\", \"divisor_sigma.eval\", \"primenu.eval\"], \"line_hint\": \"494:     Use the default setting with a bad value of ``a`` and no retries:\"}, {\"id\": 39, \"from\": \"sympy/utilities/codegen.py\", \"path\": \"sympy/printing/octave.py\", \"direction\": \"imports\", \"importer\": \"sympy/utilities/codegen.py\", \"imported\": \"sympy/printing/octave.py\", \"name\": \"sympy.printing.octave\", \"line\": 94, \"source\": \"from sympy.printing.octave import OctaveCodePrinter\", \"symbols\": [\"OctaveCodePrinter\", \"OctaveCodePrinter.__init__\", \"OctaveCodePrinter._declare_number_const\", \"OctaveCodePrinter._format_code\"], \"line_hint\": \"66:     A printer to convert expressions to strings of Octave/Matlab code.\"}, {\"id\": 40, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/series/formal.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/series/formal.py\", \"name\": \"sympy.series.formal\", \"line\": 3332, \"source\": \"        from sympy.series.formal import fps\", \"symbols\": [\"Coeff.eval\", \"FiniteFormalPowerSeries._eval_derivative\", \"FiniteFormalPowerSeries._eval_term\", \"FiniteFormalPowerSeries._eval_terms\"], \"line_hint\": \"467:     Attempts to solve RE of the form\"}, {\"id\": 41, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/physics/continuum_mechanics/beam.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/physics/continuum_mechanics/beam.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 12, \"source\": \"from sympy.core import sympify\", \"symbols\": [\"Beam.plot_loading_results\", \"Beam\", \"Beam.__init__\", \"Beam.__str__\"], \"line_hint\": \"1711:        This class assumes that any kind of distributed load/moment is\"}, {\"id\": 42, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/solvers/pde.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/solvers/pde.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 42, \"source\": \"from sympy.core.relational import Equality, Eq\", \"symbols\": [\"_handle_Integral\", \"_helper_simplify\", \"_separate\", \"_simplify_variable_coeff\"], \"line_hint\": \"42: from sympy.core.relational import Equality, Eq\"}, {\"id\": 43, \"from\": \"sympy/utilities/codegen.py\", \"path\": \"sympy/printing/julia.py\", \"direction\": \"imports\", \"importer\": \"sympy/utilities/codegen.py\", \"imported\": \"sympy/printing/julia.py\", \"name\": \"sympy.printing.julia\", \"line\": 93, \"source\": \"from sympy.printing.julia import JuliaCodePrinter\", \"symbols\": [\"JuliaCodePrinter\", \"JuliaCodePrinter.__init__\", \"JuliaCodePrinter._declare_number_const\", \"JuliaCodePrinter._format_code\"], \"line_hint\": \"48:     A printer to convert expressions to strings of Julia code.\"}, {\"id\": 44, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/common.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/matrices/common.py\", \"name\": \"sympy.matrices.common\", \"line\": 3780, \"source\": \"        from sympy.matrices.common import MatrixCommon\", \"symbols\": [\"MatrixOperations._eval_trace\", \"MatrixArithmetic._eval_Abs\", \"MatrixArithmetic._eval_Mod\", \"MatrixArithmetic._eval_add\"], \"line_hint\": \"1694:     def _eval_trace(self):\"}, {\"id\": 45, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/printing/printer.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/printer.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 180, \"source\": \"from sympy.core.function import AppliedUndef, UndefinedFunction, Function\", \"symbols\": [\"Printer\", \"Printer.__init__\", \"Printer._as_ordered_terms\", \"Printer._print\"], \"line_hint\": \"288:             # Unknown object, fall back to the emptyPrinter. Checks what type of\"}, {\"id\": 46, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/printing/codeprinter.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/codeprinter.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 5, \"source\": \"from sympy.core import Add, Mul, Pow, S, sympify, Float\", \"symbols\": [\"CodePrinter._print_NumberSymbol\", \"CodePrinter._print_QuotedString\", \"CodePrinter._print_String\", \"CodePrinter._print_Symbol\"], \"line_hint\": \"393:         elif expr.is_Function and self._settings.get('allow_unknown_functions', False):\"}, {\"id\": 47, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/codegen/array_utils.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/codegen/array_utils.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 11, \"source\": \"from sympy.core.sympify import _sympify\", \"symbols\": [\"CodegenArrayContraction.expr\", \"CodegenArrayDiagonal.expr\", \"CodegenArrayPermuteDims.expr\", \"_RecognizeMatMulLines.__repr__\"], \"line_hint\": \"1049:     Parse indexed expression into a form useful for code generation.\"}, {\"id\": 48, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/integrals/risch.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/risch.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 34, \"source\": \"from sympy.core.relational import Ne\", \"symbols\": [\"DifferentialExtension.__eq__\", \"DifferentialExtension.__repr__\", \"DecrementLevel\", \"DecrementLevel.__enter__\"], \"line_hint\": \"614:     # eval(repr(DE)) == DE, where DE is the DifferentialExtension object\"}, {\"id\": 49, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/geometry/ellipse.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/geometry/ellipse.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 12, \"source\": \"from sympy.core import S, pi, sympify\", \"symbols\": [\"Ellipse.__eq__\", \"Circle\", \"Circle.__new__\", \"Circle.circumference\"], \"line_hint\": \"70:         When `hradius`, `vradius` and `eccentricity` are incorrectly supplied\"}, {\"id\": 50, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/printing/rcode.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/rcode.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 253, \"source\": \"        from sympy.core.relational import Ne\", \"symbols\": [\"RCodePrinter._print_Symbol\", \"RCodePrinter\", \"RCodePrinter.__init__\", \"RCodePrinter._declare_number_const\"], \"line_hint\": \"78:     \\\"\\\"\\\"A printer to convert python expressions to strings of R code\\\"\\\"\\\"\"}, {\"id\": 51, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/core/containers.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/core/containers.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 16, \"source\": \"from sympy.core.sympify import sympify, converter\", \"symbols\": [\"Tuple._eval_Eq\", \"Dict\", \"Dict.__contains__\", \"Dict.__getitem__\"], \"line_hint\": \"147:     def _eval_Eq(self, other):\"}, {\"id\": 52, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/add.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/add.py\", \"name\": \"sympy.core.add\", \"line\": 1135, \"source\": \"        from .add import Add\", \"symbols\": [\"Add._eval_is_algebraic_expr\", \"Add._eval_adjoint\", \"Add._eval_as_leading_term\", \"Add._eval_conjugate\"], \"line_hint\": \"44:     purposes, output produced by this in some other function can only\"}, {\"id\": 53, \"from\": \"sympy/utilities/runtests.py\", \"path\": \"examples/all.py\", \"direction\": \"imported_by\", \"importer\": \"examples/all.py\", \"imported\": \"sympy/utilities/runtests.py\", \"name\": \"sympy.utilities.runtests\", \"line\": 136, \"source\": \"        from sympy.utilities.runtests import PyTestReporter\", \"symbols\": [\"sympy_dir\", \"DESCRIPTION\", \"DummyFile\", \"DummyFile.write\"], \"line_hint\": \"235:     (options, _) = parser.parse_args()\"}, {\"id\": 54, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/geometry/polygon.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/geometry/polygon.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 3, \"source\": \"from sympy.core import Expr, S, Symbol, oo, pi, sympify\", \"symbols\": [\"RegularPolygon.__eq__\", \"RegularPolygon.__repr__\", \"Polygon\", \"Polygon.__contains__\"], \"line_hint\": \"1016:             compare = eq.subs({x: point.x, y: point.y})/b if b \\\\\"}, {\"id\": 55, \"from\": \"sympy/utilities/codegen.py\", \"path\": \"sympy/printing/rust.py\", \"direction\": \"imports\", \"importer\": \"sympy/utilities/codegen.py\", \"imported\": \"sympy/printing/rust.py\", \"name\": \"sympy.printing.rust\", \"line\": 95, \"source\": \"from sympy.printing.rust import RustCodePrinter\", \"symbols\": [\"RustCodePrinter._print_Symbol\", \"RustCodePrinter\", \"RustCodePrinter.__init__\", \"RustCodePrinter._declare_number_const\"], \"line_hint\": \"218:     \\\"\\\"\\\"A printer to convert python expressions to strings of Rust code\\\"\\\"\\\"\"}, {\"id\": 56, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/tensor/array/ndim_array.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/tensor/array/ndim_array.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 5, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"NDimArray.__eq__\", \"NDimArray.__repr__\", \"NDimArray._accept_eval_derivative\", \"NDimArray._check_index_for_getitem\"], \"line_hint\": \"329:         To change the behavior of this (e.g., pass in some settings to LaTeX),\"}, {\"id\": 57, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/concrete/summations.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/concrete/summations.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 12, \"source\": \"from sympy.core.relational import Eq\", \"symbols\": [\"Sum._eval_derivative\", \"Sum._eval_difference_delta\", \"Sum._eval_is_extended_real\", \"Sum._eval_is_finite\"], \"line_hint\": \"43:     follow the summation convention described by Karr [1], especially\"}, {\"id\": 58, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/tensor/indexed.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/tensor/indexed.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 110, \"source\": \"from sympy.core import Expr, Tuple, sympify, S\", \"symbols\": [\"Indexed._eval_derivative\", \"Indexed.expr_free_symbols\", \"Idx\", \"Idx.__ge__\"], \"line_hint\": \"49: (symbolic or numerical) dimensions.  This can be done by passing an\"}, {\"id\": 59, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/polys/rings.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/polys/rings.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 9, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"PolyElement.as_expr_dict\", \"PolyElement.__eq__\", \"PolyElement.as_expr\", \"PolyElement.evaluate\"], \"line_hint\": \"191:     raise GeneratorsError(\\\"expected a string, Symbol or expression or a non-empty sequence of strings, Symbols or expressions\\\")\"}, {\"id\": 60, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/fu.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/simplify/fu.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 196, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"CTR1\", \"CTR2\", \"CTR3\", \"CTR4\"], \"line_hint\": \"1827: FU = dict(list(zip(fufuncs, list(map(locals().get, fufuncs)))))\"}, {\"id\": 61, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/parsing/ast_parser.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/parsing/ast_parser.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 27, \"source\": \"from sympy.core.sympify import SympifyError\", \"symbols\": [\"parse_expr\", \"Transform\", \"Transform.__init__\", \"Transform.visit_Lambda\"], \"line_hint\": \"68: def parse_expr(s, local_dict):\"}, {\"id\": 62, \"from\": \"sympy/core/basic.py\", \"path\": \"sympy/vector/coordsysrect.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/vector/coordsysrect.py\", \"imported\": \"sympy/core/basic.py\", \"name\": \"sympy.core.basic\", \"line\": 2, \"source\": \"from sympy.core.basic import Basic\", \"symbols\": [\"_check_strings\", \"CoordSys3D._check_orthogonality\", \"CoordSys3D\", \"CoordSys3D.__init__\"], \"line_hint\": \"199:         _check_strings('vector_names', vector_names)\"}, {\"id\": 63, \"from\": \"sympy/core/sympify.py\", \"path\": \"sympy/printing/latex.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/latex.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 14, \"source\": \"from sympy.core.sympify import SympifyError\", \"symbols\": [\"LatexPrinter._print_Dict\", \"LatexPrinter._print_MatrixSymbol\", \"LatexPrinter._print_Object\", \"LatexPrinter._print_Symbol\"], \"line_hint\": \"1596:     def _print_Trace(self, expr):\"}, {\"id\": 64, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/stats/frv.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/stats/frv.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 20, \"source\": \"from sympy.core.relational import Relational\", \"symbols\": [\"FiniteDensity.dict\", \"FiniteDomain.dict\", \"FinitePSpace.where\", \"SingleFiniteDistribution.check\"], \"line_hint\": \"307:             parse_domain = [expr.xreplace(dict(elem)) for elem in self.domain]\"}]}",
+  "neighbors": 293,
+  "action_estimate": 12773,
+  "query_estimate": 3156
+}

@@ -1,0 +1,2036 @@
+{
+  "online": {
+    "issue": "Refactor AutocompleteJsonView to support extra fields in autocomplete response\nDescription\n\t \n\t\t(last modified by mrts)\n\t \nAdding data attributes to items in ordinary non-autocomplete foreign key fields that use forms.widgets.Select-based widgets is relatively easy. This enables powerful and dynamic admin site customizations where fields from related models are updated immediately when users change the selected item.\nHowever, adding new attributes to autocomplete field results currently requires extending contrib.admin.views.autocomplete.AutocompleteJsonView and fully overriding the AutocompleteJsonView.get() method. Here's an example:\nclass MyModelAdmin(admin.ModelAdmin):\n\tdef get_urls(self):\n\t\treturn [\n\t\t\tpath('autocomplete/', CustomAutocompleteJsonView.as_view(admin_site=self.admin_site))\n\t\t\tif url.pattern.match('autocomplete/')\n\t\t\telse url for url in super().get_urls()\n\t\t]\nclass CustomAutocompleteJsonView(AutocompleteJsonView):\n\tdef get(self, request, *args, **kwargs):\n\t\tself.term, self.model_admin, self.source_field, to_field_name = self.process_request(request)\n\t\tif not self.has_perm(request):\n\t\t\traise PermissionDenied\n\t\tself.object_list = self.get_queryset()\n\t\tcontext = self.get_context_data()\n\t\treturn JsonResponse({\n\t\t\t'results': [\n\t\t\t\t{'id': str(getattr(obj, to_field_name)), 'text': str(obj), 'notes': obj.notes} # <-- customization here\n\t\t\t\tfor obj in context['object_list']\n\t\t\t],\n\t\t\t'pagination': {'more': context['page_obj'].has_next()},\n\t\t})\nThe problem with this is that as AutocompleteJsonView.get() keeps evolving, there's quite a lot of maintenance overhead required to catch up.\nThe solutions is simple, side-effect- and risk-free: adding a result customization extension point to get() by moving the lines that construct the results inside JsonResponse constructor to a separate method. So instead of\n\t\treturn JsonResponse({\n\t\t\t'results': [\n\t\t\t\t{'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\n\t\t\t\tfor obj in context['object_list']\n\t\t\t],\n\t\t\t'pagination': {'more': context['page_obj'].has_next()},\n\t\t})\nthere would be\n\t\treturn JsonResponse({\n\t\t\t'results': [\n\t\t\t\tself.serialize_result(obj, to_field_name) for obj in context['object_list']\n\t\t\t],\n\t\t\t'pagination': {'more': context['page_obj'].has_next()},\n\t\t})\nwhere serialize_result() contains the original object to dictionary conversion code that would be now easy to override:\ndef serialize_result(self, obj, to_field_name):\n\treturn {'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\nThe example CustomAutocompleteJsonView from above would now become succinct and maintainable:\nclass CustomAutocompleteJsonView(AutocompleteJsonView):\n\tdef serialize_result(self, obj, to_field_name):\n\t\treturn super.serialize_result(obj, to_field_name) | {'notes': obj.notes}\nWhat do you think, is this acceptable? I'm more than happy to provide the patch.\n",
+    "seeds": [
+      "django/contrib/admin/views/autocomplete.py",
+      "django/forms/widgets.py",
+      "django/contrib/admin/utils.py",
+      "django/contrib/admin/widgets.py",
+      "django/contrib/admin/options.py",
+      "django/db/models/fields/__init__.py",
+      "django/forms/models.py",
+      "django/contrib/admin/sites.py",
+      "django/db/models/fields/related.py",
+      "django/contrib/admin/templatetags/admin_list.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/contrib/admin/views/autocomplete.py",
+        "symbols": [
+          "AutocompleteJsonView.get_queryset",
+          "AutocompleteJsonView.process_request",
+          "AutocompleteJsonView.get",
+          "AutocompleteJsonView.get_paginator"
+        ],
+        "source": "17:             pagination: {more: true}\n18:         }\n19:         \"\"\"\n20:         self.term, self.model_admin, self.source_field, to_field_name = self.process_request(request)\n21: \n22:         if not self.has_perm(request):\n23:             raise PermissionDenied\n29:                 {'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\n30:                 for obj in context['object_list']\n31:             ],\n32:             'pagination': {'more': context['page_obj'].has_next()},\n33:         })\n34: \n35:     def get_paginator(self, *args, **kwargs):"
+      },
+      {
+        "path": "django/forms/widgets.py",
+        "symbols": [
+          "CheckboxSelectMultiple.use_required_attribute",
+          "Select.get_context",
+          "Select.use_required_attribute",
+          "SelectDateWidget.get_context"
+        ],
+        "source": "671: \n672: class Select(ChoiceWidget):\n673:     input_type = 'select'\n674:     template_name = 'django/forms/widgets/select.html'\n675:     option_template_name = 'django/forms/widgets/select_option.html'\n676:     add_id_index = False\n677:     checked_attribute = {'selected': True}\n776: class CheckboxSelectMultiple(RadioSelect):\n777:     allow_multiple_selected = True\n778:     input_type = 'checkbox'\n779:     template_name = 'django/forms/widgets/checkbox_select.html'\n780:     option_template_name = 'django/forms/widgets/checkbox_option.html'\n781: \n782:     def use_required_attribute(self, initial):"
+      },
+      {
+        "path": "django/contrib/admin/utils.py",
+        "symbols": [
+          "FieldIsAForeignKeyColumnName",
+          "_get_non_gfk_field",
+          "get_fields_from_path",
+          "_get_changed_field_labels_from_form"
+        ],
+        "source": "128:         no_edit_link = '%s: %s' % (capfirst(opts.verbose_name), obj)\n129: \n130:         if has_admin:\n131:             if not admin_site._registry[model].has_delete_permission(request, obj):\n132:                 perms_needed.add(opts.verbose_name)\n133:             try:\n134:                 admin_url = reverse('%s:%s_%s_change'\n476:     \"\"\" Return list of Fields given path relative to model.\n477: \n478:     e.g. (ModelX, \"user__groups__name\") -> [\n479:         <django.db.models.fields.related.ForeignKey object at 0x...>,\n480:         <django.db.models.fields.related.ManyToManyField object at 0x...>,\n481:         <django.db.models.fields.CharField object at 0x...>,\n482:     ]"
+      },
+      {
+        "path": "django/contrib/admin/widgets.py",
+        "symbols": [
+          "AdminURLFieldWidget.get_context",
+          "ForeignKeyRawIdWidget.get_context",
+          "ForeignKeyRawIdWidget.base_url_parameters",
+          "ForeignKeyRawIdWidget.label_and_url_for_value"
+        ],
+        "source": "122:     A Widget for displaying ForeignKeys in the \"raw_id\" interface rather than\n123:     in a <select> box.\n124:     \"\"\"\n125:     template_name = 'admin/widgets/foreign_key_raw_id.html'\n126: \n127:     def __init__(self, rel, admin_site, attrs=None, using=None):\n128:         self.rel = rel\n375: \n376: class AutocompleteMixin:\n377:     \"\"\"\n378:     Select widget mixin that loads options from AutocompleteJsonView via AJAX.\n379: \n380:     Renders the necessary data attributes for select2 and adds the static form\n381:     media."
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "BaseModelAdmin.get_view_on_site_url",
+          "ModelAdmin.get_list_select_related",
+          "BaseModelAdmin.get_autocomplete_fields",
+          "BaseModelAdmin.get_field_queryset"
+        ],
+        "source": "226:             if db_field.name in self.get_autocomplete_fields(request):\n227:                 kwargs['widget'] = AutocompleteSelect(db_field, self.admin_site, using=db)\n228:             elif db_field.name in self.raw_id_fields:\n229:                 kwargs['widget'] = widgets.ForeignKeyRawIdWidget(db_field.remote_field, self.admin_site, using=db)\n230:             elif db_field.name in self.radio_fields:\n231:                 kwargs['widget'] = widgets.AdminRadioSelect(attrs={\n232:                     'class': get_ul_class(self.radio_fields[db_field.name]),\n1665:     def add_view(self, request, form_url='', extra_context=None):\n1666:         return self.changeform_view(request, None, form_url, extra_context)\n1667: \n1668:     def change_view(self, request, object_id, form_url='', extra_context=None):\n1669:         return self.changeform_view(request, object_id, form_url, extra_context)\n1670: \n1671:     def _get_edited_object_pks(self, request, prefix):"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "Field.get_filter_kwargs_for_object",
+          "Field.set_attributes_from_name",
+          "FilePathField.get_internal_type",
+          "FilePathField.get_prep_value"
+        ],
+        "source": "715:     def rel_db_type(self, connection):\n716:         \"\"\"\n717:         Return the data type that a related field pointing to this field should\n718:         use. For example, this method is called by ForeignKey and OneToOneField\n719:         to determine its data type.\n720:         \"\"\"\n721:         return self.db_type(connection)\n2022:         use. In most cases, a foreign key pointing to a positive integer\n2023:         primary key will have an integer column data type but some databases\n2024:         (e.g. MySQL) have an unsigned integer type. In that case\n2025:         (related_fields_match_type=True), the primary key should return its\n2026:         db_type.\n2027:         \"\"\"\n2028:         if connection.features.related_fields_match_type:"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "ModelChoiceField._get_queryset",
+          "BaseModelFormSet.get_queryset",
+          "InlineForeignKeyField",
+          "InlineForeignKeyField.__init__"
+        ],
+        "source": "342:                 exclude.append(f.name)\n343: \n344:             # Exclude empty fields that are not required by the form, if the\n345:             # underlying model field is required. This keeps the model field\n346:             # from raising a required error. Note: don't exclude the field from\n347:             # validation if the model field allows blanks. If it does, the blank\n348:             # value may be included in a unique check, so cannot be excluded\n987:             if to_field.has_default():\n988:                 setattr(self.instance, to_field.attname, None)\n989: \n990:         form.fields[name] = InlineForeignKeyField(self.instance, **kwargs)\n991: \n992:     def get_unique_error_message(self, unique_check):\n993:         unique_check = [field for field in unique_check if field != self.fk.name]"
+      },
+      {
+        "path": "django/contrib/admin/sites.py",
+        "symbols": [
+          "AdminSite.autocomplete_view",
+          "AdminSite.catch_all_view",
+          "AdminSite.get_app_list",
+          "AdminSite.get_urls"
+        ],
+        "source": "5: from django.apps import apps\n6: from django.conf import settings\n7: from django.contrib.admin import ModelAdmin, actions\n8: from django.contrib.admin.views.autocomplete import AutocompleteJsonView\n9: from django.contrib.auth import REDIRECT_FIELD_NAME\n10: from django.core.exceptions import ImproperlyConfigured\n11: from django.db.models.base import ModelBase\n417:         return LoginView.as_view(**defaults)(request)\n418: \n419:     def autocomplete_view(self, request):\n420:         return AutocompleteJsonView.as_view(admin_site=self)(request)\n421: \n422:     @no_append_slash\n423:     def catch_all_view(self, request, url):"
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.get_reverse_path_info",
+          "ForeignKey.resolve_related_fields",
+          "ForeignObject.foreign_related_fields",
+          "ForeignObject.get_extra_descriptor_filter"
+        ],
+        "source": "807:     default_error_messages = {\n808:         'invalid': _('%(model)s instance with %(field)s %(value)r does not exist.')\n809:     }\n810:     description = _(\"Foreign Key (type determined by related field)\")\n811: \n812:     def __init__(self, to, on_delete, related_name=None, related_query_name=None,\n813:                  limit_choices_to=None, parent_link=False, to_field=None,\n885:     def _check_unique(self, **kwargs):\n886:         return [\n887:             checks.Warning(\n888:                 'Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.',\n889:                 hint='ForeignKey(unique=True) is usually better served by a OneToOneField.',\n890:                 obj=self,\n891:                 id='fields.W342',"
+      },
+      {
+        "path": "django/contrib/admin/templatetags/admin_list.py",
+        "symbols": [
+          "change_list_object_tools_tag",
+          "ResultList",
+          "ResultList.__init__",
+          "_coerce_field_name"
+        ],
+        "source": "48:     Generate the series of links to the pages in a paginated list.\n49:     \"\"\"\n50:     pagination_required = (not cl.show_all or not cl.can_show_all) and cl.multi_page\n51:     page_range = cl.paginator.get_elided_page_range(cl.page_num) if pagination_required else []\n52:     need_show_all_link = cl.can_show_all and not cl.show_all and cl.multi_page\n53:     return {\n54:         'cl': cl,\n226:             table_tag = 'th' if first else 'td'\n227:             first = False\n228: \n229:             # Display link to the result's change_view if the url exists, else\n230:             # display just the result's representation.\n231:             try:\n232:                 url = cl.url_for_result(result)"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/contrib/auth/admin.py",
+        "symbols": [
+          "UserAdmin.get_urls",
+          "UserAdmin._add_view",
+          "UserAdmin.add_view",
+          "UserAdmin.get_fieldsets"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "105:         # the permission to change users. To avoid the problem entirely, we"
+      },
+      {
+        "path": "django/contrib/admin/views/main.py",
+        "symbols": [
+          "ChangeList.apply_select_related",
+          "ChangeList.get_ordering_field",
+          "ChangeList.get_ordering_field_columns",
+          "ChangeList.get_queryset"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "243:         paginator = self.model_admin.get_paginator(request, self.queryset, self.list_per_page)"
+      },
+      {
+        "path": "django/contrib/admin/helpers.py",
+        "symbols": [
+          "AdminReadonlyField.get_admin_url",
+          "AdminForm.non_field_errors",
+          "AdminErrorList",
+          "AdminErrorList.__init__"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "364:                  readonly_fields=None, model_admin=None, view_on_site_url=None):"
+      },
+      {
+        "path": "django/contrib/admin/checks.py",
+        "symbols": [
+          "BaseModelAdminChecks._check_autocomplete_fields_item",
+          "BaseModelAdminChecks._check_raw_id_fields_item",
+          "BaseModelAdminChecks._check_view_on_site_url",
+          "ModelAdminChecks._check_list_select_related"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "170:             return must_be('a list or tuple', option='autocomplete_fields', obj=obj, id='admin.E036')"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "Query.add_select_related",
+          "Query.clear_select_fields",
+          "Query.extra_select",
+          "Query.get_loaded_field_names"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "2022:         Set up the select_related data structure so that we only select"
+      },
+      {
+        "path": "django/contrib/syndication/views.py",
+        "symbols": [
+          "Feed.get_context_data",
+          "Feed.item_extra_kwargs",
+          "Feed._get_dynamic_attr",
+          "Feed.feed_extra_kwargs"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "138:                 self._get_dynamic_attr('feed_url', obj) or request.path,"
+      },
+      {
+        "path": "django/contrib/admindocs/views.py",
+        "symbols": [
+          "BaseAdminDocsView.get_context_data",
+          "ModelDetailView.get_context_data",
+          "ModelIndexView.get_context_data",
+          "TemplateDetailView.get_context_data"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "43:             return self.render_to_response(admin.site.each_context(request))"
+      },
+      {
+        "path": "django/views/generic/list.py",
+        "symbols": [
+          "MultipleObjectMixin.get_context_data",
+          "MultipleObjectMixin.get_context_object_name",
+          "BaseListView.get",
+          "MultipleObjectMixin.get_queryset"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/views/autocomplete.py",
+        "line": "146:             # When pagination is enabled and object_list is a queryset,"
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "MAX_GET_RESULTS",
+          "Prefetch.get_current_queryset",
+          "QuerySet.select_related",
+          "RawQuerySet.model_fields"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "1971:     method gets row and from_obj as input and populates the select_related()"
+      },
+      {
+        "path": "django/views/generic/dates.py",
+        "symbols": [
+          "BaseDateListView.get_dated_items",
+          "BaseDateListView.get_dated_queryset",
+          "BaseYearArchiveView.get_make_object_list",
+          "BaseArchiveIndexView.get_dated_items"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "602:         # URL. This'll get passed as the queryset to DetailView.get_object,"
+      },
+      {
+        "path": "django/views/generic/detail.py",
+        "symbols": [
+          "SingleObjectMixin.get_context_data",
+          "SingleObjectMixin.get_context_object_name",
+          "SingleObjectMixin.get_queryset",
+          "SingleObjectMixin.get_slug_field"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "169:     view will support display of *any* object by overriding `self.get_object()`."
+      },
+      {
+        "path": "django/contrib/admin/actions.py",
+        "symbols": [
+          "delete_selected"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "26:     Next, it deletes all selected objects and redirects back to the change list."
+      },
+      {
+        "path": "django/views/generic/base.py",
+        "symbols": [
+          "ContextMixin.get_context_data",
+          "RedirectView.get_redirect_url",
+          "RedirectView.get",
+          "RedirectView.patch"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "49:         \"\"\"Main entry point for a request-response process.\"\"\""
+      },
+      {
+        "path": "django/contrib/auth/forms.py",
+        "symbols": [
+          "AdminPasswordChangeForm.changed_data",
+          "AdminPasswordChangeForm",
+          "AdminPasswordChangeForm.__init__",
+          "AdminPasswordChangeForm.clean_password2"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "89:         widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._check_property_name_related_field_accessor_clashes",
+          "Model._get_next_or_previous_by_FIELD",
+          "Model._check_field_name_clashes",
+          "Model._check_id_field"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/sites.py",
+        "line": "1809:         # Separate related fields and non-related fields."
+      },
+      {
+        "path": "django/contrib/auth/views.py",
+        "symbols": [
+          "LoginView.get_context_data",
+          "LogoutView.get_context_data",
+          "LogoutView.get_next_page",
+          "PasswordChangeView.get_form_kwargs"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/sites.py",
+        "line": "175:     return LogoutView.as_view(next_page=login_url)(request)"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_queryset",
+          "create_forward_many_to_many_manager.ManyRelatedManager.get_queryset",
+          "create_reverse_many_to_one_manager.RelatedManager.get_prefetch_queryset",
+          "create_reverse_many_to_one_manager.RelatedManager.get_queryset"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "1059:                     target_id = target_field.get_foreign_related_value(obj)[0]"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model",
+          "SQLCompiler.get_extra_select",
+          "SQLCompiler.get_related_selections._get_field_choices",
+          "SQLCompiler.get_select_for_update_of_arguments._get_field_choices"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "716:                 # We end up here in the case select_related() resolution"
+      },
+      {
+        "path": "django/urls/resolvers.py",
+        "symbols": [
+          "URLPattern._check_pattern_name",
+          "URLPattern.lookup_str",
+          "CheckURLMixin._check_pattern_startswith_slash",
+          "LocalePrefixPattern.__str__"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "391:             return ResolverMatch(self.callback, args, kwargs, self.pattern.name, route=str(self.pattern))"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "GenericForeignKey._check_object_id_field",
+          "GenericForeignKey.get_filter_kwargs_for_object",
+          "GenericForeignKey._check_field_name",
+          "GenericForeignKey.get_cache_name"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "312:         super().__init__(to, from_fields=[object_id_field], to_fields=[], **kwargs)"
+      },
+      {
+        "path": "django/contrib/auth/models.py",
+        "symbols": [
+          "PermissionManager.get_by_natural_key",
+          "AbstractUser.get_full_name",
+          "AbstractUser.get_short_name",
+          "GroupManager.get_by_natural_key"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "312:         Use similar logic as has_perm(), above."
+      },
+      {
+        "path": "django/views/i18n.py",
+        "symbols": [
+          "JavaScriptCatalog.get_context_data",
+          "JSONCatalog.render_to_response",
+          "JSONCatalog",
+          "JavaScriptCatalog.get"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/sites.py",
+        "line": "33:         (next_url or request.accepts('text/html')) and"
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "NodeList.get_nodes_by_type",
+          "FilterExpression.__str__",
+          "FilterExpression.args_check",
+          "Node.get_nodes_by_type"
+        ],
+        "distance": 2,
+        "via": "django/utils/formats.py",
+        "line": "254:             source_lines.append((num, escape(self.source[upto:next])))"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "Options.fields.is_not_a_generic_foreign_key",
+          "Options._get_fields",
+          "Options.fields.is_not_an_m2m_field",
+          "Options.get_field"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "126:         # A custom app registry to use, if you're making a separate model set."
+      },
+      {
+        "path": "django/views/debug.py",
+        "symbols": [
+          "ExceptionReporter._get_lines_from_file",
+          "ExceptionReporter._get_source",
+          "ExceptionReporter.get_traceback_data",
+          "ExceptionReporter.get_traceback_text"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "393:     def _get_lines_from_file(self, filename, lineno, context_lines, loader=None, module_name=None):"
+      },
+      {
+        "path": "django/contrib/admin/filters.py",
+        "symbols": [
+          "RelatedFieldListFilter.field_admin_ordering",
+          "EmptyFieldListFilter.queryset",
+          "FieldListFilter.queryset",
+          "RelatedFieldListFilter"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "429:         pk_qs = model_admin.get_queryset(request).distinct().values_list('%s__pk' % self.field_path, flat=True)"
+      },
+      {
+        "path": "django/db/models/fields/files.py",
+        "symbols": [
+          "FieldFile._get_file",
+          "FieldFile.path",
+          "FieldFile.url",
+          "FileField._check_primary_key"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "328:         # regular (non Model-) Form to find in its cleaned_data dictionary."
+      },
+      {
+        "path": "django/template/defaulttags.py",
+        "symbols": [
+          "IfChangedNode._get_context_stack_frame",
+          "GroupedResult",
+          "NowNode",
+          "NowNode.__init__"
+        ],
+        "distance": 2,
+        "via": "django/utils/__init__.py",
+        "line": "1289:         path('client/<int:id>/', views.client_details, name='client-detail-view')"
+      },
+      {
+        "path": "django/contrib/sitemaps/__init__.py",
+        "symbols": [
+          "Sitemap.get_urls",
+          "_get_sitemap_full_url",
+          "GenericSitemap.items",
+          "PING_URL"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "155:     def get_urls(self, page=1, site=None, protocol=None):"
+      },
+      {
+        "path": "django/utils/regex_helper.py",
+        "symbols": [
+          "NonCapture",
+          "contains",
+          "flatten_result",
+          "get_quantifier"
+        ],
+        "distance": 1,
+        "via": "django/forms/widgets.py",
+        "line": "329:                     new_result.append(item + i_item)"
+      },
+      {
+        "path": "django/http/response.py",
+        "symbols": [
+          "HttpResponse.serialize",
+          "HttpResponseBadRequest",
+          "HttpResponseBase.get",
+          "HttpResponseBase.items"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "584:     An HTTP response class that consumes data to be serialized to JSON."
+      },
+      {
+        "path": "django/contrib/auth/decorators.py",
+        "symbols": [
+          "permission_required",
+          "permission_required.check_perms",
+          "login_required",
+          "user_passes_test.decorator._wrapped_view"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "53: def permission_required(perm, login_url=None, raise_exception=False):"
+      },
+      {
+        "path": "django/core/serializers/base.py",
+        "symbols": [
+          "DeserializedObject.save_deferred_fields",
+          "DEFER_FIELD",
+          "DeserializationError.WithData",
+          "DeserializedObject"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "75:     def serialize(self, queryset, *, stream=None, fields=None, use_natural_foreign_keys=False,"
+      },
+      {
+        "path": "django/middleware/common.py",
+        "symbols": [
+          "BrokenLinkEmailsMiddleware.process_response",
+          "CommonMiddleware.get_full_path_with_slash",
+          "CommonMiddleware.process_request",
+          "CommonMiddleware.process_response"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "36:         Check for denied User-Agents and rewrite the URL based on"
+      },
+      {
+        "path": "django/forms/fields.py",
+        "symbols": [
+          "JSONField.bound_data",
+          "ChoiceField._get_choices",
+          "Field.bound_data",
+          "Field.get_bound_field"
+        ],
+        "distance": 1,
+        "via": "django/forms/widgets.py",
+        "line": "646:             # verify() must be called immediately after the constructor."
+      },
+      {
+        "path": "django/utils/cache.py",
+        "symbols": [
+          "get_cache_key",
+          "get_conditional_response",
+          "patch_response_headers",
+          "_generate_cache_header_key"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "153: def get_conditional_response(request, etag=None, last_modified=None, response=None):"
+      },
+      {
+        "path": "django/views/generic/edit.py",
+        "symbols": [
+          "FormMixin.get_context_data",
+          "ModelFormMixin.get_form_kwargs",
+          "ModelFormMixin.get_success_url",
+          "ProcessFormView.get"
+        ],
+        "distance": 1,
+        "via": "django/forms/models.py",
+        "line": "4: from django.views.generic.base import ContextMixin, TemplateResponseMixin, View"
+      },
+      {
+        "path": "django/forms/forms.py",
+        "symbols": [
+          "BaseForm.get_initial_for_field",
+          "BaseForm.non_field_errors",
+          "DeclarativeFieldsMetaclass.__new__",
+          "BaseForm.__str__"
+        ],
+        "distance": 1,
+        "via": "django/forms/widgets.py",
+        "line": "204:         # widgets split data over several HTML fields."
+      },
+      {
+        "path": "django/core/management/commands/inspectdb.py",
+        "symbols": [
+          "Command.get_field_type",
+          "Command.get_meta",
+          "Command.handle_inspection.table2model",
+          "Command.normalize_col_name"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "226:         if col_name != new_name and field_notes:"
+      },
+      {
+        "path": "django/urls/base.py",
+        "symbols": [
+          "clear_url_caches",
+          "get_script_prefix",
+          "get_urlconf",
+          "is_valid_path"
+        ],
+        "distance": 2,
+        "via": "django/utils/translation/__init__.py",
+        "line": "174:                 url = reverse(to_be_reversed, args=match.args, kwargs=match.kwargs)"
+      },
+      {
+        "path": "django/contrib/gis/utils/layermapping.py",
+        "symbols": [
+          "MissingForeignKey",
+          "LayerMapping.feature_kwargs",
+          "LayerMapping.geometry_field",
+          "LayerMapping.unique_kwargs"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "177:         # TODO: Support more than one geometry field / model.  However, this"
+      },
+      {
+        "path": "django/db/models/expressions.py",
+        "symbols": [
+          "BaseExpression.get_source_fields",
+          "When.get_source_fields",
+          "BaseExpression.get_source_expressions",
+          "Case.get_source_expressions"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "630:         # for non-multivalued JOINs (e.g. foreign key fields). This should take"
+      },
+      {
+        "path": "django/db/models/fields/json.py",
+        "symbols": [
+          "JSONField.get_internal_type",
+          "JSONField.get_prep_value",
+          "JSONField.get_transform",
+          "DataContains"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "171:         # Process JSON path from the left-hand side."
+      },
+      {
+        "path": "django/contrib/flatpages/views.py",
+        "symbols": [
+          "DEFAULT_TEMPLATE",
+          "flatpage",
+          "render_flatpage"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "37:         f = get_object_or_404(FlatPage, url=url, sites=site_id)"
+      },
+      {
+        "path": "django/http/request.py",
+        "symbols": [
+          "HttpRequest._get_full_path",
+          "HttpRequest.get_full_path",
+          "HttpRequest.get_full_path_info",
+          "HttpRequest._get_raw_host"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "431:             # query_string normally contains URL-encoded data, a subset of ASCII."
+      },
+      {
+        "path": "django/contrib/messages/storage/cookie.py",
+        "symbols": [
+          "CookieStorage._get",
+          "MessageDecoder.process_messages",
+          "CookieStorage",
+          "CookieStorage.__init__"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "19:             # Using 0/1 here instead of False/True to produce more compact json"
+      },
+      {
+        "path": "django/core/checks/model_checks.py",
+        "symbols": [
+          "_check_lazy_references.app_model_error",
+          "_check_lazy_references.field_error",
+          "check_all_models",
+          "_check_lazy_references"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "94:     related fields and model signals. Identify those common cases and provide"
+      },
+      {
+        "path": "django/contrib/postgres/fields/array.py",
+        "symbols": [
+          "ArrayField.set_attributes_from_name",
+          "ArrayField.description",
+          "ArrayField.get_db_prep_value",
+          "ArrayField.get_placeholder"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "4: from django.contrib.postgres.forms import SimpleArrayField"
+      },
+      {
+        "path": "django/contrib/gis/db/models/fields.py",
+        "symbols": [
+          "BaseSpatialField.get_db_prep_value",
+          "BaseSpatialField.get_placeholder",
+          "BaseSpatialField.get_prep_value",
+          "BaseSpatialField.get_raster_prep_value"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "288:     form_class = forms.PointField"
+      },
+      {
+        "path": "django/core/serializers/xml_serializer.py",
+        "symbols": [
+          "Deserializer._get_model_from_node",
+          "getInnerText",
+          "DTDForbidden.__str__",
+          "Deserializer.__next__"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "99:         related_att = getattr(obj, field.get_attname())"
+      },
+      {
+        "path": "django/utils/autoreload.py",
+        "symbols": [
+          "WatchmanReloader._get_clock",
+          "WatchmanReloader.request_processed",
+          "get_child_arguments",
+          "get_reloader"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "428:         # changes, however, as this is currently an internal API,  no files"
+      },
+      {
+        "path": "django/views/defaults.py",
+        "symbols": [
+          "permission_denied",
+          "ERROR_400_TEMPLATE_NAME",
+          "ERROR_403_TEMPLATE_NAME",
+          "ERROR_404_TEMPLATE_NAME"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "125: def permission_denied(request, exception, template_name=ERROR_403_TEMPLATE_NAME):"
+      },
+      {
+        "path": "django/db/migrations/autodetector.py",
+        "symbols": [
+          "MigrationAutodetector._get_dependencies_for_foreign_key",
+          "MigrationAutodetector._build_migration_list",
+          "MigrationAutodetector._generate_added_field",
+          "MigrationAutodetector._generate_removed_field"
+        ],
+        "distance": 2,
+        "via": "django/utils/topological_sort.py",
+        "line": "673:                 for related_model_key, related_fields in relations[app_label, model_name].items():"
+      },
+      {
+        "path": "django/views/static.py",
+        "symbols": [
+          "was_modified_since",
+          "DEFAULT_DIRECTORY_INDEX_TEMPLATE",
+          "directory_index",
+          "serve"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "51:     response.headers[\"Last-Modified\"] = http_date(statobj.st_mtime)"
+      },
+      {
+        "path": "django/db/models/deletion.py",
+        "symbols": [
+          "Collector.add_field_update",
+          "Collector.clear_restricted_objects_from_queryset",
+          "Collector.get_del_batches",
+          "Collector.instances_with_model"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "290:                         (rf.attname for rf in rel.field.foreign_related_fields)"
+      },
+      {
+        "path": "django/contrib/auth/mixins.py",
+        "symbols": [
+          "AccessMixin.get_permission_denied_message",
+          "AccessMixin.get_redirect_field_name",
+          "PermissionRequiredMixin.get_permission_required",
+          "AccessMixin.get_login_url"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "34:         Override this method to override the permission_denied_message attribute."
+      },
+      {
+        "path": "django/db/models/sql/subqueries.py",
+        "symbols": [
+          "UpdateQuery.get_related_updates",
+          "UpdateQuery.add_related_update",
+          "UpdateQuery.add_update_fields",
+          "AggregateQuery"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "2: Query subclasses which provide extra functionality beyond simple data retrieval."
+      },
+      {
+        "path": "django/shortcuts.py",
+        "symbols": [
+          "_get_queryset",
+          "get_list_or_404",
+          "get_object_or_404",
+          "resolve_url"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "96:     obj_list = list(queryset.filter(*args, **kwargs))"
+      },
+      {
+        "path": "django/utils/decorators.py",
+        "symbols": [
+          "_update_method_wrapper",
+          "_update_method_wrapper.dummy",
+          "classonlymethod.__get__",
+          "decorator_from_middleware_with_args"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/options.py",
+        "line": "126:                     result = middleware.process_view(request, view_func, args, kwargs)"
+      },
+      {
+        "path": "django/contrib/admin/models.py",
+        "symbols": [
+          "LogEntry.get_admin_url",
+          "LogEntry.get_change_message",
+          "LogEntry.get_edited_object",
+          "CHANGE"
+        ],
+        "distance": 1,
+        "via": "django/contrib/admin/utils.py",
+        "line": "145:             url_name = 'admin:%s_%s_change' % (self.content_type.app_label, self.content_type.model)"
+      },
+      {
+        "path": "django/forms/formsets.py",
+        "symbols": [
+          "BaseFormSet.extra_forms",
+          "BaseFormSet.get_form_kwargs",
+          "DELETION_FIELD_NAME",
+          "ORDERING_FIELD_NAME"
+        ],
+        "distance": 1,
+        "via": "django/forms/widgets.py",
+        "line": "407:         \"\"\"A hook for adding extra fields on to each form instance.\"\"\""
+      },
+      {
+        "path": "django/db/models/fields/reverse_related.py",
+        "symbols": [
+          "ForeignObjectRel.get_accessor_name",
+          "ForeignObjectRel.get_cache_name",
+          "ForeignObjectRel.get_extra_restriction",
+          "ForeignObjectRel.get_path_info"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "177:         # example custom multicolumn joins currently have no remote field)."
+      },
+      {
+        "path": "django/utils/functional.py",
+        "symbols": [
+          "SimpleLazyObject",
+          "SimpleLazyObject.__copy__",
+          "SimpleLazyObject.__deepcopy__",
+          "SimpleLazyObject.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/__init__.py",
+        "line": "304:     # So instead, we define our own __reduce__ method and custom unpickler. We"
+      },
+      {
+        "path": "django/core/serializers/__init__.py",
+        "symbols": [
+          "get_deserializer",
+          "get_public_serializer_formats",
+          "get_serializer",
+          "get_serializer_formats"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "7:     json = serializers.serialize(\"json\", some_queryset)"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/auth/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/admin.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 4,
+      "source": "from django.contrib.admin.utils import unquote",
+      "symbols": [
+        "UserAdmin.get_urls",
+        "UserAdmin._add_view",
+        "UserAdmin.add_view",
+        "UserAdmin.get_fieldsets"
+      ],
+      "line_hint": "105:         # the permission to change users. To avoid the problem entirely, we"
+    },
+    {
+      "id": 2,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/sql/query.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/sql/query.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 25,
+      "source": "from django.db.models.fields import Field",
+      "symbols": [
+        "Query.add_select_related",
+        "Query.clear_select_fields",
+        "Query.extra_select",
+        "Query.get_loaded_field_names"
+      ],
+      "line_hint": "2022:         Set up the select_related data structure so that we only select"
+    },
+    {
+      "id": 3,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/helpers.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/helpers.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 4,
+      "source": "from django.contrib.admin.utils import (",
+      "symbols": [
+        "AdminReadonlyField.get_admin_url",
+        "AdminForm.non_field_errors",
+        "AdminErrorList",
+        "AdminErrorList.__init__"
+      ],
+      "line_hint": "364:                  readonly_fields=None, model_admin=None, view_on_site_url=None):"
+    },
+    {
+      "id": 4,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/views/main.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/views/main.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 13,
+      "source": "from django.contrib.admin.utils import (",
+      "symbols": [
+        "ChangeList.apply_select_related",
+        "ChangeList.get_ordering_field",
+        "ChangeList.get_ordering_field_columns",
+        "ChangeList.get_queryset"
+      ],
+      "line_hint": "243:         paginator = self.model_admin.get_paginator(request, self.queryset, self.list_per_page)"
+    },
+    {
+      "id": 5,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/checks.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/checks.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 6,
+      "source": "from django.contrib.admin.utils import (",
+      "symbols": [
+        "BaseModelAdminChecks._check_autocomplete_fields_item",
+        "BaseModelAdminChecks._check_raw_id_fields_item",
+        "BaseModelAdminChecks._check_view_on_site_url",
+        "ModelAdminChecks._check_list_select_related"
+      ],
+      "line_hint": "170:             return must_be('a list or tuple', option='autocomplete_fields', obj=obj, id='admin.E036')"
+    },
+    {
+      "id": 6,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/actions.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/actions.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 8,
+      "source": "from django.contrib.admin.utils import model_ngettext",
+      "symbols": [
+        "delete_selected"
+      ],
+      "line_hint": "26:     Next, it deletes all selected objects and redirects back to the change list."
+    },
+    {
+      "id": 7,
+      "from": "django/contrib/admin/views/autocomplete.py",
+      "path": "django/views/generic/list.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/views/autocomplete.py",
+      "imported": "django/views/generic/list.py",
+      "name": "django.views.generic.list",
+      "line": 4,
+      "source": "from django.views.generic.list import BaseListView",
+      "symbols": [
+        "MultipleObjectMixin.get_context_data",
+        "MultipleObjectMixin.get_context_object_name",
+        "BaseListView.get",
+        "MultipleObjectMixin.get_queryset"
+      ],
+      "line_hint": "146:             # When pagination is enabled and object_list is a queryset,"
+    },
+    {
+      "id": 8,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/db/models/base.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/db/models/base.py",
+      "name": "django.db.models.base",
+      "line": 11,
+      "source": "from django.db.models.base import ModelBase",
+      "symbols": [
+        "Model._check_property_name_related_field_accessor_clashes",
+        "Model._get_next_or_previous_by_FIELD",
+        "Model._check_field_name_clashes",
+        "Model._check_id_field"
+      ],
+      "line_hint": "1809:         # Separate related fields and non-related fields."
+    },
+    {
+      "id": 9,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/views/i18n.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/views/i18n.py",
+      "name": "django.views.i18n",
+      "line": 25,
+      "source": "from django.views.i18n import JavaScriptCatalog",
+      "symbols": [
+        "JavaScriptCatalog.get_context_data",
+        "JSONCatalog.render_to_response",
+        "JSONCatalog",
+        "JavaScriptCatalog.get"
+      ],
+      "line_hint": "33:         (next_url or request.accepts('text/html')) and"
+    },
+    {
+      "id": 10,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/contrib/auth/views.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/contrib/auth/views.py",
+      "name": "django.contrib.auth.views",
+      "line": 231,
+      "source": "                from django.contrib.auth.views import redirect_to_login",
+      "symbols": [
+        "LoginView.get_context_data",
+        "LogoutView.get_context_data",
+        "LogoutView.get_next_page",
+        "PasswordChangeView.get_form_kwargs"
+      ],
+      "line_hint": "175:     return LogoutView.as_view(next_page=login_url)(request)"
+    },
+    {
+      "id": 11,
+      "from": "django/forms/widgets.py",
+      "path": "django/utils/regex_helper.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/utils/regex_helper.py",
+      "name": "django.utils.regex_helper",
+      "line": 18,
+      "source": "from django.utils.regex_helper import _lazy_re_compile",
+      "symbols": [
+        "NonCapture",
+        "contains",
+        "flatten_result",
+        "get_quantifier"
+      ],
+      "line_hint": "329:                     new_result.append(item + i_item)"
+    },
+    {
+      "id": 12,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/related_descriptors.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/related_descriptors.py",
+      "name": "django.db.models.fields.related_descriptors",
+      "line": 21,
+      "source": "from .related_descriptors import (",
+      "symbols": [
+        "create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_queryset",
+        "create_forward_many_to_many_manager.ManyRelatedManager.get_queryset",
+        "create_reverse_many_to_one_manager.RelatedManager.get_prefetch_queryset",
+        "create_reverse_many_to_one_manager.RelatedManager.get_queryset"
+      ],
+      "line_hint": "1059:                     target_id = target_field.get_foreign_related_value(obj)[0]"
+    },
+    {
+      "id": 13,
+      "from": "django/forms/widgets.py",
+      "path": "django/forms/forms.py",
+      "direction": "imported_by",
+      "importer": "django/forms/forms.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 11,
+      "source": "from django.forms.widgets import Media, MediaDefiningClass",
+      "symbols": [
+        "BaseForm.get_initial_for_field",
+        "BaseForm.non_field_errors",
+        "DeclarativeFieldsMetaclass.__new__",
+        "BaseForm.__str__"
+      ],
+      "line_hint": "204:         # widgets split data over several HTML fields."
+    },
+    {
+      "id": 14,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/contrib/contenttypes/fields.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/fields.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 12,
+      "source": "from django.db.models.fields.related import (",
+      "symbols": [
+        "GenericForeignKey._check_object_id_field",
+        "GenericForeignKey.get_filter_kwargs_for_object",
+        "GenericForeignKey._check_field_name",
+        "GenericForeignKey.get_cache_name"
+      ],
+      "line_hint": "312:         super().__init__(to, from_fields=[object_id_field], to_fields=[], **kwargs)"
+    },
+    {
+      "id": 15,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/files.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/files.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 11,
+      "source": "from django.db.models.fields import Field",
+      "symbols": [
+        "FieldFile._get_file",
+        "FieldFile.path",
+        "FieldFile.url",
+        "FileField._check_primary_key"
+      ],
+      "line_hint": "328:         # regular (non Model-) Form to find in its cleaned_data dictionary."
+    },
+    {
+      "id": 16,
+      "from": "django/forms/models.py",
+      "path": "django/views/generic/edit.py",
+      "direction": "imported_by",
+      "importer": "django/views/generic/edit.py",
+      "imported": "django/forms/models.py",
+      "name": "django.forms.models",
+      "line": 2,
+      "source": "from django.forms import Form, models as model_forms",
+      "symbols": [
+        "FormMixin.get_context_data",
+        "ModelFormMixin.get_form_kwargs",
+        "ModelFormMixin.get_success_url",
+        "ProcessFormView.get"
+      ],
+      "line_hint": "4: from django.views.generic.base import ContextMixin, TemplateResponseMixin, View"
+    },
+    {
+      "id": 17,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/filters.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/filters.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 11,
+      "source": "from django.contrib.admin.utils import (",
+      "symbols": [
+        "RelatedFieldListFilter.field_admin_ordering",
+        "EmptyFieldListFilter.queryset",
+        "FieldListFilter.queryset",
+        "RelatedFieldListFilter"
+      ],
+      "line_hint": "429:         pk_qs = model_admin.get_queryset(request).distinct().values_list('%s__pk' % self.field_path, flat=True)"
+    },
+    {
+      "id": 18,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/http/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/http/response.py",
+      "name": "django.http.response",
+      "line": 39,
+      "source": "from django.http.response import HttpResponseBase",
+      "symbols": [
+        "HttpResponse.serialize",
+        "HttpResponseBadRequest",
+        "HttpResponseBase.get",
+        "HttpResponseBase.items"
+      ],
+      "line_hint": "584:     An HTTP response class that consumes data to be serialized to JSON."
+    },
+    {
+      "id": 19,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 24,
+      "source": "from django.utils.functional import Promise, cached_property",
+      "symbols": [
+        "SimpleLazyObject",
+        "SimpleLazyObject.__copy__",
+        "SimpleLazyObject.__deepcopy__",
+        "SimpleLazyObject.__init__"
+      ],
+      "line_hint": "304:     # So instead, we define our own __reduce__ method and custom unpickler. We"
+    },
+    {
+      "id": 20,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 400,
+      "source": "        from django.db.models.expressions import Col",
+      "symbols": [
+        "BaseExpression.get_source_fields",
+        "When.get_source_fields",
+        "BaseExpression.get_source_expressions",
+        "Case.get_source_expressions"
+      ],
+      "line_hint": "630:         # for non-multivalued JOINs (e.g. foreign key fields). This should take"
+    },
+    {
+      "id": 21,
+      "from": "django/forms/widgets.py",
+      "path": "django/forms/fields.py",
+      "direction": "imported_by",
+      "importer": "django/forms/fields.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 21,
+      "source": "from django.forms.widgets import (",
+      "symbols": [
+        "JSONField.bound_data",
+        "ChoiceField._get_choices",
+        "Field.bound_data",
+        "Field.get_bound_field"
+      ],
+      "line_hint": "646:             # verify() must be called immediately after the constructor."
+    },
+    {
+      "id": 22,
+      "from": "django/forms/widgets.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 14,
+      "source": "from django.utils.datastructures import OrderedSet",
+      "symbols": [
+        "ImmutableList.__new__",
+        "ImmutableList",
+        "ImmutableList.complain",
+        "MultiValueDict.get"
+      ],
+      "line_hint": "180:         Yield (key, value) pairs, where value is the last item in the list"
+    },
+    {
+      "id": 23,
+      "from": "django/forms/widgets.py",
+      "path": "django/utils/html.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/utils/html.py",
+      "name": "django.utils.html",
+      "line": 17,
+      "source": "from django.utils.html import format_html, html_safe",
+      "symbols": [
+        "MLStripper.get_data",
+        "simple_url_2_re",
+        "simple_url_re",
+        "MLStripper.handle_data"
+      ],
+      "line_hint": "320:             if simple_url_re.match(middle):"
+    },
+    {
+      "id": 24,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/json.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/json.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 10,
+      "source": "from . import Field",
+      "symbols": [
+        "JSONField.get_internal_type",
+        "JSONField.get_prep_value",
+        "JSONField.get_transform",
+        "DataContains"
+      ],
+      "line_hint": "171:         # Process JSON path from the left-hand side."
+    },
+    {
+      "id": 25,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/utils/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/utils/decorators.py",
+      "name": "django.utils.decorators",
+      "line": 42,
+      "source": "from django.utils.decorators import method_decorator",
+      "symbols": [
+        "_update_method_wrapper",
+        "_update_method_wrapper.dummy",
+        "classonlymethod.__get__",
+        "decorator_from_middleware_with_args"
+      ],
+      "line_hint": "126:                     result = middleware.process_view(request, view_func, args, kwargs)"
+    },
+    {
+      "id": 26,
+      "from": "django/contrib/admin/views/autocomplete.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/views/autocomplete.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 2,
+      "source": "from django.core.exceptions import FieldDoesNotExist, PermissionDenied",
+      "symbols": [
+        "NON_FIELD_ERRORS",
+        "PermissionDenied",
+        "RequestDataTooBig",
+        "BadRequest"
+      ],
+      "line_hint": "79: class PermissionDenied(Exception):"
+    },
+    {
+      "id": 27,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/db/models/deletion.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/utils.py",
+      "imported": "django/db/models/deletion.py",
+      "name": "django.db.models.deletion",
+      "line": 9,
+      "source": "from django.db.models.deletion import Collector",
+      "symbols": [
+        "Collector.add_field_update",
+        "Collector.clear_restricted_objects_from_queryset",
+        "Collector.get_del_batches",
+        "Collector.instances_with_model"
+      ],
+      "line_hint": "290:                         (rf.attname for rf in rel.field.foreign_related_fields)"
+    },
+    {
+      "id": 28,
+      "from": "django/forms/widgets.py",
+      "path": "django/forms/formsets.py",
+      "direction": "imported_by",
+      "importer": "django/forms/formsets.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 5,
+      "source": "from django.forms.widgets import CheckboxInput, HiddenInput, NumberInput",
+      "symbols": [
+        "BaseFormSet.extra_forms",
+        "BaseFormSet.get_form_kwargs",
+        "DELETION_FIELD_NAME",
+        "ORDERING_FIELD_NAME"
+      ],
+      "line_hint": "407:         \"\"\"A hook for adding extra fields on to each form instance.\"\"\""
+    },
+    {
+      "id": 29,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/models.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/models.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 4,
+      "source": "from django.contrib.admin.utils import quote",
+      "symbols": [
+        "LogEntry.get_admin_url",
+        "LogEntry.get_change_message",
+        "LogEntry.get_edited_object",
+        "CHANGE"
+      ],
+      "line_hint": "145:             url_name = 'admin:%s_%s_change' % (self.content_type.app_label, self.content_type.model)"
+    },
+    {
+      "id": 30,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/query_utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/__init__.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 17,
+      "source": "from django.db.models.query_utils import DeferredAttribute, RegisterLookupMixin",
+      "symbols": [
+        "select_related_descend",
+        "DeferredAttribute.__get__",
+        "PathInfo",
+        "RegisterLookupMixin._get_lookup"
+      ],
+      "line_hint": "201: def select_related_descend(field, restricted, requested, load_fields, reverse=False):"
+    },
+    {
+      "id": 31,
+      "from": "django/contrib/admin/widgets.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/widgets.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 15,
+      "source": "from django.utils.http import urlencode",
+      "symbols": [
+        "ETAG_MATCH",
+        "_url_has_allowed_host_and_scheme",
+        "url_has_allowed_host_and_scheme",
+        "ASCTIME_DATE"
+      ],
+      "line_hint": "327:     # In that URL, example.com is not the hostname but, a path component. However,"
+    },
+    {
+      "id": 32,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/migrations/state.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 13,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+      "symbols": [
+        "ModelState.get_constraint_by_name",
+        "ModelState.get_field",
+        "ModelState.get_index_by_name",
+        "ProjectState.get_concrete_model_key"
+      ],
+      "line_hint": "70:     however, that a model inheriting from a concrete model is also related to"
+    },
+    {
+      "id": 33,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/admin.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/admin.py",
+      "imported": "django/contrib/admin/options.py",
+      "name": "django.contrib.admin.options",
+      "line": 4,
+      "source": "from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets",
+      "symbols": [
+        "GenericInlineModelAdmin.get_formset",
+        "GenericInlineModelAdmin",
+        "GenericInlineModelAdminChecks",
+        "GenericInlineModelAdminChecks._check_exclude_of_parent_model"
+      ],
+      "line_hint": "72:                     \"'%s' has no GenericForeignKey using content type field '%s' and object ID field '%s'.\" % ("
+    },
+    {
+      "id": 34,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/fields/reverse_related.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/fields/reverse_related.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 16,
+      "source": "from . import BLANK_CHOICE_DASH",
+      "symbols": [
+        "ForeignObjectRel.get_accessor_name",
+        "ForeignObjectRel.get_cache_name",
+        "ForeignObjectRel.get_extra_restriction",
+        "ForeignObjectRel.get_path_info"
+      ],
+      "line_hint": "177:         # example custom multicolumn joins currently have no remote field)."
+    },
+    {
+      "id": 35,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/core/paginator.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/core/paginator.py",
+      "name": "django.core.paginator",
+      "line": 29,
+      "source": "from django.core.paginator import Paginator",
+      "symbols": [
+        "Page.has_next",
+        "Page.next_page_number",
+        "Paginator._check_object_list_is_ordered",
+        "Paginator._get_page"
+      ],
+      "line_hint": "218:         Return the 1-based index of the last object on this page,"
+    },
+    {
+      "id": 36,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/contrib/contenttypes/views.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/contrib/contenttypes/views.py",
+      "name": "django.contrib.contenttypes.views",
+      "line": 249,
+      "source": "        from django.contrib.contenttypes import views as contenttype_views",
+      "symbols": [
+        "shortcut"
+      ],
+      "line_hint": "11:     Redirect to an object's page based on a content-type ID and an object ID."
+    },
+    {
+      "id": 37,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/template/response.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/template/response.py",
+      "name": "django.template.response",
+      "line": 40,
+      "source": "from django.template.response import SimpleTemplateResponse, TemplateResponse",
+      "symbols": [
+        "SimpleTemplateResponse.resolve_context",
+        "SimpleTemplateResponse",
+        "SimpleTemplateResponse.__getstate__",
+        "SimpleTemplateResponse.__init__"
+      ],
+      "line_hint": "48:         only rendered data, not the data used to construct the response."
+    },
+    {
+      "id": 38,
+      "from": "django/forms/widgets.py",
+      "path": "django/forms/utils.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/forms/utils.py",
+      "name": "django.forms.utils",
+      "line": 11,
+      "source": "from django.forms.utils import to_current_timezone",
+      "symbols": [
+        "ErrorList.get_json_data",
+        "ErrorDict.get_json_data",
+        "ErrorList.__contains__",
+        "ErrorList.__str__"
+      ],
+      "line_hint": "55:         return {f: e.get_json_data(escape_html) for f, e in self.items()}"
+    },
+    {
+      "id": 39,
+      "from": "django/forms/widgets.py",
+      "path": "django/forms/boundfield.py",
+      "direction": "imported_by",
+      "importer": "django/forms/boundfield.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 5,
+      "source": "from django.forms.widgets import MultiWidget, Textarea, TextInput",
+      "symbols": [
+        "BoundField.__str__",
+        "BoundField.as_text",
+        "BoundField.auto_id",
+        "BoundField.data"
+      ],
+      "line_hint": "5: from django.forms.widgets import MultiWidget, Textarea, TextInput"
+    },
+    {
+      "id": 40,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/admin/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/admin/decorators.py",
+      "name": "django.contrib.admin.decorators",
+      "line": 14,
+      "source": "from django.contrib.admin.decorators import display",
+      "symbols": [
+        "register._model_admin_wrapper",
+        "action",
+        "action.decorator",
+        "display"
+      ],
+      "line_hint": "83:     The `site` kwarg is an admin site to use instead of the default admin site."
+    },
+    {
+      "id": 41,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/contenttypes/models.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/contenttypes/models.py",
+      "name": "django.contrib.contenttypes.models",
+      "line": 63,
+      "source": "    from django.contrib.contenttypes.models import ContentType",
+      "symbols": [
+        "ContentType.get_object_for_this_type",
+        "ContentTypeManager.get_by_natural_key",
+        "ContentTypeManager.get_for_id",
+        "ContentTypeManager.get_for_model"
+      ],
+      "line_hint": "173:         so code that calls this method should catch it."
+    },
+    {
+      "id": 42,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/contrib/auth/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/contrib/auth/__init__.py",
+      "name": "django.contrib.auth",
+      "line": 25,
+      "source": "from django.contrib.auth import get_permission_codename",
+      "symbols": [
+        "REDIRECT_FIELD_NAME",
+        "_get_user_session_key",
+        "get_permission_codename",
+        "get_user_model"
+      ],
+      "line_hint": "210:     Take the current request and the updated user object from which the new"
+    },
+    {
+      "id": 43,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/related_lookups.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/related_lookups.py",
+      "name": "django.db.models.fields.related_lookups",
+      "line": 26,
+      "source": "from .related_lookups import (",
+      "symbols": [
+        "MultiColSource.get_lookup",
+        "RelatedIn.get_prep_lookup",
+        "RelatedLookupMixin.get_prep_lookup",
+        "MultiColSource"
+      ],
+      "line_hint": "36:                 source = source.remote_field.model._meta.get_field(source.remote_field.field_name)"
+    },
+    {
+      "id": 44,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/views/decorators/cache.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/views/decorators/cache.py",
+      "name": "django.views.decorators.cache",
+      "line": 22,
+      "source": "from django.views.decorators.cache import never_cache",
+      "symbols": [
+        "cache_page",
+        "never_cache._wrapped_view_func",
+        "cache_control",
+        "cache_control._cache_controller"
+      ],
+      "line_hint": "56:         response = view_func(request, *args, **kwargs)"
+    },
+    {
+      "id": 45,
+      "from": "django/forms/widgets.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 23,
+      "source": "from django.utils.translation import gettext_lazy as _",
+      "symbols": [
+        "get_language_from_path",
+        "get_language_from_request",
+        "Trans.__getattr__",
+        "get_language"
+      ],
+      "line_hint": "39:     USE_I18N will have no effect to which function is served upon request. If"
+    },
+    {
+      "id": 46,
+      "from": "django/forms/widgets.py",
+      "path": "django/contrib/gis/forms/widgets.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/forms/widgets.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 7,
+      "source": "from django.forms.widgets import Widget",
+      "symbols": [
+        "BaseGeometryWidget.get_context",
+        "BaseGeometryWidget.serialize",
+        "OpenLayersWidget.serialize",
+        "BaseGeometryWidget"
+      ],
+      "line_hint": "7: from django.forms.widgets import Widget"
+    },
+    {
+      "id": 47,
+      "from": "django/forms/models.py",
+      "path": "django/contrib/contenttypes/forms.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/forms.py",
+      "imported": "django/forms/models.py",
+      "name": "django.forms.models",
+      "line": 4,
+      "source": "from django.forms.models import BaseModelFormSet",
+      "symbols": [
+        "BaseGenericInlineFormSet.get_default_prefix",
+        "BaseGenericInlineFormSet.save_new",
+        "BaseGenericInlineFormSet",
+        "BaseGenericInlineFormSet.__init__"
+      ],
+      "line_hint": "70:     if not isinstance(ct_field, models.ForeignKey) or ct_field.remote_field.model != ContentType:"
+    },
+    {
+      "id": 48,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/utils.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 15,
+      "source": "from django.utils.text import capfirst",
+      "symbols": [
+        "get_text_list",
+        "Truncator._text_chars",
+        "Truncator._text_words",
+        "Truncator.add_truncation_text"
+      ],
+      "line_hint": "44:         for line in text.splitlines(True):  # True keeps trailing linebreaks"
+    },
+    {
+      "id": 49,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/lookups.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/lookups.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 6,
+      "source": "from django.db.models.fields import (",
+      "symbols": [
+        "FieldGetDbPrepValueIterableMixin.batch_process_rhs",
+        "FieldGetDbPrepValueIterableMixin.process_rhs",
+        "FieldGetDbPrepValueIterableMixin",
+        "FieldGetDbPrepValueIterableMixin.get_prep_lookup"
+      ],
+      "line_hint": "431:             if not getattr(self.rhs, 'has_select_fields', True):"
+    },
+    {
+      "id": 50,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/text.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/text.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 3,
+      "source": "from django.db.models.fields import CharField, IntegerField",
+      "symbols": [
+        "Left.get_substr",
+        "Right.get_substr",
+        "StrIndex",
+        "StrIndex.as_postgresql"
+      ],
+      "line_hint": "87:         # null on either side results in null for expression, wrap with coalesce"
+    },
+    {
+      "id": 51,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/migrations/utils.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/utils.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 5,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+      "symbols": [
+        "get_migration_name_timestamp",
+        "FieldReference",
+        "RegexObject",
+        "RegexObject.__eq__"
+      ],
+      "line_hint": "110:         for name, field in model_state.fields.items():"
+    },
+    {
+      "id": 52,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/views/decorators/csrf.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/views/decorators/csrf.py",
+      "name": "django.views.decorators.csrf",
+      "line": 50,
+      "source": "from django.views.decorators.csrf import csrf_protect",
+      "symbols": [
+        "_EnsureCsrfCookie.process_view",
+        "csrf_exempt.wrapped_view",
+        "requires_csrf_token",
+        "_EnsureCsrfCookie"
+      ],
+      "line_hint": "35:         retval = super().process_view(request, callback, callback_args, callback_kwargs)"
+    },
+    {
+      "id": 53,
+      "from": "django/contrib/admin/widgets.py",
+      "path": "django/core/validators.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/widgets.py",
+      "imported": "django/core/validators.py",
+      "name": "django.core.validators",
+      "line": 10,
+      "source": "from django.core.validators import URLValidator",
+      "symbols": [
+        "FileExtensionValidator",
+        "FileExtensionValidator.__call__",
+        "FileExtensionValidator.__eq__",
+        "FileExtensionValidator.__init__"
+      ],
+      "line_hint": "521:         extension = Path(value.name).suffix[1:].lower()"
+    },
+    {
+      "id": 54,
+      "from": "django/contrib/admin/widgets.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/widgets.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 8,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "LazySettings.__getattr__",
+        "SettingsReference.__new__",
+        "UserSettingsHolder.__getattr__",
+        "ENVIRONMENT_VARIABLE"
+      ],
+      "line_hint": "73:         # This is done here for performance reasons so the modified value is cached."
+    },
+    {
+      "id": 55,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 19,
+      "source": "from django.utils.module_loading import import_string",
+      "symbols": [
+        "autodiscover_modules",
+        "import_string",
+        "module_dir",
+        "module_has_submodule"
+      ],
+      "line_hint": "88:     # Convert to list because __path__ may not support indexing."
+    },
+    {
+      "id": 56,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/utils.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 12,
+      "source": "from django.utils import formats, timezone",
+      "symbols": [
+        "_get_timezone_name",
+        "get_current_timezone_name",
+        "get_default_timezone_name",
+        "get_current_timezone"
+      ],
+      "line_hint": "118:     time zone name, or ``None``. If it is ``None``, Django enables the default"
+    },
+    {
+      "id": 57,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/backends/utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/backends/utils.py",
+      "name": "django.db.backends.utils",
+      "line": 10,
+      "source": "from django.db.backends import utils",
+      "symbols": [
+        "CursorWrapper.__getattr__",
+        "truncate_name",
+        "CursorDebugWrapper",
+        "CursorDebugWrapper.debug_sql"
+      ],
+      "line_hint": "37:         # (#17671). Catch errors liberally because errors in cleanup code"
+    },
+    {
+      "id": 58,
+      "from": "django/contrib/admin/utils.py",
+      "path": "django/contrib/admin/templatetags/admin_urls.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/templatetags/admin_urls.py",
+      "imported": "django/contrib/admin/utils.py",
+      "name": "django.contrib.admin.utils",
+      "line": 4,
+      "source": "from django.contrib.admin.utils import quote",
+      "symbols": [
+        "admin_urlname",
+        "admin_urlquote",
+        "add_preserved_filters",
+        "register"
+      ],
+      "line_hint": "40:             changelist_url = 'admin:%s_%s_changelist' % (opts.app_label, opts.model_name)"
+    },
+    {
+      "id": 59,
+      "from": "django/forms/widgets.py",
+      "path": "django/utils/formats.py",
+      "direction": "imports",
+      "importer": "django/forms/widgets.py",
+      "imported": "django/utils/formats.py",
+      "name": "django.utils.formats",
+      "line": 13,
+      "source": "from django.utils import formats",
+      "symbols": [
+        "get_format",
+        "get_format_lazy",
+        "get_format_modules",
+        "FORMAT_SETTINGS"
+      ],
+      "line_hint": "244:     FreeBSD, macOS, and Windows do not support explicitly specifying the"
+    },
+    {
+      "id": 60,
+      "from": "django/forms/widgets.py",
+      "path": "django/contrib/gis/admin/widgets.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/admin/widgets.py",
+      "imported": "django/forms/widgets.py",
+      "name": "django.forms.widgets",
+      "line": 5,
+      "source": "from django.forms.widgets import Textarea",
+      "symbols": [
+        "OpenLayersWidget.get_context",
+        "geo_context",
+        "OpenLayersWidget",
+        "OpenLayersWidget.map_options"
+      ],
+      "line_hint": "5: from django.forms.widgets import Textarea"
+    },
+    {
+      "id": 61,
+      "from": "django/contrib/admin/options.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/options.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 30,
+      "source": "from django.db import models, router, transaction",
+      "symbols": [
+        "_non_atomic_requests",
+        "get_autocommit",
+        "get_connection",
+        "get_rollback"
+      ],
+      "line_hint": "150:     ensure that some code runs within a transaction without creating overhead."
+    },
+    {
+      "id": 62,
+      "from": "django/db/models/fields/__init__.py",
+      "path": "django/db/models/functions/window.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/functions/window.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 2,
+      "source": "from django.db.models.fields import FloatField, IntegerField",
+      "symbols": [
+        "LagLeadFunction._resolve_output_field",
+        "LastValue",
+        "NthValue._resolve_output_field",
+        "CumeDist"
+      ],
+      "line_hint": "72:             raise ValueError('%s requires a non-null source expression.' % self.__class__.__name__)"
+    },
+    {
+      "id": 63,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/mixins.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/mixins.py",
+      "name": "django.db.models.fields.mixins",
+      "line": 20,
+      "source": "from .mixins import FieldCacheMixin",
+      "symbols": [
+        "FieldCacheMixin.get_cache_name",
+        "FieldCacheMixin.get_cached_value",
+        "CheckFieldDefaultMixin",
+        "CheckFieldDefaultMixin._check_default"
+      ],
+      "line_hint": "7:     \"\"\"Provide an API for working with the model's fields value cache.\"\"\""
+    },
+    {
+      "id": 64,
+      "from": "django/contrib/admin/sites.py",
+      "path": "django/contrib/admin/forms.py",
+      "direction": "imports",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/contrib/admin/forms.py",
+      "name": "django.contrib.admin.forms",
+      "line": 329,
+      "source": "        from django.contrib.admin.forms import AdminPasswordChangeForm",
+      "symbols": [
+        "AdminPasswordChangeForm",
+        "AdminAuthenticationForm",
+        "AdminAuthenticationForm.confirm_login_allowed"
+      ],
+      "line_hint": "1: from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Refactor AutocompleteJsonView to support extra fields in autocomplete response\\nDescription\\n\\t \\n\\t\\t(last modified by mrts)\\n\\t \\nAdding data attributes to items in ordinary non-autocomplete foreign key fields that use forms.widgets.Select-based widgets is relatively easy. This enables powerful and dynamic admin site customizations where fields from related models are updated immediately when users change the selected item.\\nHowever, adding new attributes to autocomplete field results currently requires extending contrib.admin.views.autocomplete.AutocompleteJsonView and fully overriding the AutocompleteJsonView.get() method. Here's an example:\\nclass MyModelAdmin(admin.ModelAdmin):\\n\\tdef get_urls(self):\\n\\t\\treturn [\\n\\t\\t\\tpath('autocomplete/', CustomAutocompleteJsonView.as_view(admin_site=self.admin_site))\\n\\t\\t\\tif url.pattern.match('autocomplete/')\\n\\t\\t\\telse url for url in super().get_urls()\\n\\t\\t]\\nclass CustomAutocompleteJsonView(AutocompleteJsonView):\\n\\tdef get(self, request, *args, **kwargs):\\n\\t\\tself.term, self.model_admin, self.source_field, to_field_name = self.process_request(request)\\n\\t\\tif not self.has_perm(request):\\n\\t\\t\\traise PermissionDenied\\n\\t\\tself.object_list = self.get_queryset()\\n\\t\\tcontext = self.get_context_data()\\n\\t\\treturn JsonResponse({\\n\\t\\t\\t'results': [\\n\\t\\t\\t\\t{'id': str(getattr(obj, to_field_name)), 'text': str(obj), 'notes': obj.notes} # <-- customization here\\n\\t\\t\\t\\tfor obj in context['object_list']\\n\\t\\t\\t],\\n\\t\\t\\t'pagination': {'more': context['page_obj'].has_next()},\\n\\t\\t})\\nThe problem with this is that as AutocompleteJsonView.get() keeps evolving, there's quite a lot of maintenance overhead required to catch up.\\nThe solutions is simple, side-effect- and risk-free: adding a result customization extension point to get() by moving the lines that construct the results inside JsonResponse constructor to a separate method. So instead of\\n\\t\\treturn JsonResponse({\\n\\t\\t\\t'results': [\\n\\t\\t\\t\\t{'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\\n\\t\\t\\t\\tfor obj in context['object_list']\\n\\t\\t\\t],\\n\\t\\t\\t'pagination': {'more': context['page_obj'].has_next()},\\n\\t\\t})\\nthere would be\\n\\t\\treturn JsonResponse({\\n\\t\\t\\t'results': [\\n\\t\\t\\t\\tself.serialize_result(obj, to_field_name) for obj in context['object_list']\\n\\t\\t\\t],\\n\\t\\t\\t'pagination': {'more': context['page_obj'].has_next()},\\n\\t\\t})\\nwhere serialize_result() contains the original object to dictionary conversion code that would be now easy to override:\\ndef serialize_result(self, obj, to_field_name):\\n\\treturn {'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\\nThe example CustomAutocompleteJsonView from above would now become succinct and maintainable:\\nclass CustomAutocompleteJsonView(AutocompleteJsonView):\\n\\tdef serialize_result(self, obj, to_field_name):\\n\\t\\treturn super.serialize_result(obj, to_field_name) | {'notes': obj.notes}\\nWhat do you think, is this acceptable? I'm more than happy to provide the patch.\\n\", \"initial_code\": [{\"path\": \"django/contrib/admin/views/autocomplete.py\", \"symbols\": [\"AutocompleteJsonView.get_queryset\", \"AutocompleteJsonView.process_request\", \"AutocompleteJsonView.get\", \"AutocompleteJsonView.get_paginator\"], \"source\": \"17:             pagination: {more: true}\\n18:         }\\n19:         \\\"\\\"\\\"\\n20:         self.term, self.model_admin, self.source_field, to_field_name = self.process_request(request)\\n21: \\n22:         if not self.has_perm(request):\\n23:             raise PermissionDenied\\n29:                 {'id': str(getattr(obj, to_field_name)), 'text': str(obj)}\\n30:                 for obj in context['object_list']\\n31:             ],\\n32:             'pagination': {'more': context['page_obj'].has_next()},\\n33:         })\\n34: \\n35:     def get_paginator(self, *args, **kwargs):\"}, {\"path\": \"django/forms/widgets.py\", \"symbols\": [\"CheckboxSelectMultiple.use_required_attribute\", \"Select.get_context\", \"Select.use_required_attribute\", \"SelectDateWidget.get_context\"], \"source\": \"671: \\n672: class Select(ChoiceWidget):\\n673:     input_type = 'select'\\n674:     template_name = 'django/forms/widgets/select.html'\\n675:     option_template_name = 'django/forms/widgets/select_option.html'\\n676:     add_id_index = False\\n677:     checked_attribute = {'selected': True}\\n776: class CheckboxSelectMultiple(RadioSelect):\\n777:     allow_multiple_selected = True\\n778:     input_type = 'checkbox'\\n779:     template_name = 'django/forms/widgets/checkbox_select.html'\\n780:     option_template_name = 'django/forms/widgets/checkbox_option.html'\\n781: \\n782:     def use_required_attribute(self, initial):\"}, {\"path\": \"django/contrib/admin/utils.py\", \"symbols\": [\"FieldIsAForeignKeyColumnName\", \"_get_non_gfk_field\", \"get_fields_from_path\", \"_get_changed_field_labels_from_form\"], \"source\": \"128:         no_edit_link = '%s: %s' % (capfirst(opts.verbose_name), obj)\\n129: \\n130:         if has_admin:\\n131:             if not admin_site._registry[model].has_delete_permission(request, obj):\\n132:                 perms_needed.add(opts.verbose_name)\\n133:             try:\\n134:                 admin_url = reverse('%s:%s_%s_change'\\n476:     \\\"\\\"\\\" Return list of Fields given path relative to model.\\n477: \\n478:     e.g. (ModelX, \\\"user__groups__name\\\") -> [\\n479:         <django.db.models.fields.related.ForeignKey object at 0x...>,\\n480:         <django.db.models.fields.related.ManyToManyField object at 0x...>,\\n481:         <django.db.models.fields.CharField object at 0x...>,\\n482:     ]\"}, {\"path\": \"django/contrib/admin/widgets.py\", \"symbols\": [\"AdminURLFieldWidget.get_context\", \"ForeignKeyRawIdWidget.get_context\", \"ForeignKeyRawIdWidget.base_url_parameters\", \"ForeignKeyRawIdWidget.label_and_url_for_value\"], \"source\": \"122:     A Widget for displaying ForeignKeys in the \\\"raw_id\\\" interface rather than\\n123:     in a <select> box.\\n124:     \\\"\\\"\\\"\\n125:     template_name = 'admin/widgets/foreign_key_raw_id.html'\\n126: \\n127:     def __init__(self, rel, admin_site, attrs=None, using=None):\\n128:         self.rel = rel\\n375: \\n376: class AutocompleteMixin:\\n377:     \\\"\\\"\\\"\\n378:     Select widget mixin that loads options from AutocompleteJsonView via AJAX.\\n379: \\n380:     Renders the necessary data attributes for select2 and adds the static form\\n381:     media.\"}, {\"path\": \"django/contrib/admin/options.py\", \"symbols\": [\"BaseModelAdmin.get_view_on_site_url\", \"ModelAdmin.get_list_select_related\", \"BaseModelAdmin.get_autocomplete_fields\", \"BaseModelAdmin.get_field_queryset\"], \"source\": \"226:             if db_field.name in self.get_autocomplete_fields(request):\\n227:                 kwargs['widget'] = AutocompleteSelect(db_field, self.admin_site, using=db)\\n228:             elif db_field.name in self.raw_id_fields:\\n229:                 kwargs['widget'] = widgets.ForeignKeyRawIdWidget(db_field.remote_field, self.admin_site, using=db)\\n230:             elif db_field.name in self.radio_fields:\\n231:                 kwargs['widget'] = widgets.AdminRadioSelect(attrs={\\n232:                     'class': get_ul_class(self.radio_fields[db_field.name]),\\n1665:     def add_view(self, request, form_url='', extra_context=None):\\n1666:         return self.changeform_view(request, None, form_url, extra_context)\\n1667: \\n1668:     def change_view(self, request, object_id, form_url='', extra_context=None):\\n1669:         return self.changeform_view(request, object_id, form_url, extra_context)\\n1670: \\n1671:     def _get_edited_object_pks(self, request, prefix):\"}, {\"path\": \"django/db/models/fields/__init__.py\", \"symbols\": [\"Field.get_filter_kwargs_for_object\", \"Field.set_attributes_from_name\", \"FilePathField.get_internal_type\", \"FilePathField.get_prep_value\"], \"source\": \"715:     def rel_db_type(self, connection):\\n716:         \\\"\\\"\\\"\\n717:         Return the data type that a related field pointing to this field should\\n718:         use. For example, this method is called by ForeignKey and OneToOneField\\n719:         to determine its data type.\\n720:         \\\"\\\"\\\"\\n721:         return self.db_type(connection)\\n2022:         use. In most cases, a foreign key pointing to a positive integer\\n2023:         primary key will have an integer column data type but some databases\\n2024:         (e.g. MySQL) have an unsigned integer type. In that case\\n2025:         (related_fields_match_type=True), the primary key should return its\\n2026:         db_type.\\n2027:         \\\"\\\"\\\"\\n2028:         if connection.features.related_fields_match_type:\"}, {\"path\": \"django/forms/models.py\", \"symbols\": [\"ModelChoiceField._get_queryset\", \"BaseModelFormSet.get_queryset\", \"InlineForeignKeyField\", \"InlineForeignKeyField.__init__\"], \"source\": \"342:                 exclude.append(f.name)\\n343: \\n344:             # Exclude empty fields that are not required by the form, if the\\n345:             # underlying model field is required. This keeps the model field\\n346:             # from raising a required error. Note: don't exclude the field from\\n347:             # validation if the model field allows blanks. If it does, the blank\\n348:             # value may be included in a unique check, so cannot be excluded\\n987:             if to_field.has_default():\\n988:                 setattr(self.instance, to_field.attname, None)\\n989: \\n990:         form.fields[name] = InlineForeignKeyField(self.instance, **kwargs)\\n991: \\n992:     def get_unique_error_message(self, unique_check):\\n993:         unique_check = [field for field in unique_check if field != self.fk.name]\"}, {\"path\": \"django/contrib/admin/sites.py\", \"symbols\": [\"AdminSite.autocomplete_view\", \"AdminSite.catch_all_view\", \"AdminSite.get_app_list\", \"AdminSite.get_urls\"], \"source\": \"5: from django.apps import apps\\n6: from django.conf import settings\\n7: from django.contrib.admin import ModelAdmin, actions\\n8: from django.contrib.admin.views.autocomplete import AutocompleteJsonView\\n9: from django.contrib.auth import REDIRECT_FIELD_NAME\\n10: from django.core.exceptions import ImproperlyConfigured\\n11: from django.db.models.base import ModelBase\\n417:         return LoginView.as_view(**defaults)(request)\\n418: \\n419:     def autocomplete_view(self, request):\\n420:         return AutocompleteJsonView.as_view(admin_site=self)(request)\\n421: \\n422:     @no_append_slash\\n423:     def catch_all_view(self, request, url):\"}, {\"path\": \"django/db/models/fields/related.py\", \"symbols\": [\"ForeignKey.get_reverse_path_info\", \"ForeignKey.resolve_related_fields\", \"ForeignObject.foreign_related_fields\", \"ForeignObject.get_extra_descriptor_filter\"], \"source\": \"807:     default_error_messages = {\\n808:         'invalid': _('%(model)s instance with %(field)s %(value)r does not exist.')\\n809:     }\\n810:     description = _(\\\"Foreign Key (type determined by related field)\\\")\\n811: \\n812:     def __init__(self, to, on_delete, related_name=None, related_query_name=None,\\n813:                  limit_choices_to=None, parent_link=False, to_field=None,\\n885:     def _check_unique(self, **kwargs):\\n886:         return [\\n887:             checks.Warning(\\n888:                 'Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.',\\n889:                 hint='ForeignKey(unique=True) is usually better served by a OneToOneField.',\\n890:                 obj=self,\\n891:                 id='fields.W342',\"}, {\"path\": \"django/contrib/admin/templatetags/admin_list.py\", \"symbols\": [\"change_list_object_tools_tag\", \"ResultList\", \"ResultList.__init__\", \"_coerce_field_name\"], \"source\": \"48:     Generate the series of links to the pages in a paginated list.\\n49:     \\\"\\\"\\\"\\n50:     pagination_required = (not cl.show_all or not cl.can_show_all) and cl.multi_page\\n51:     page_range = cl.paginator.get_elided_page_range(cl.page_num) if pagination_required else []\\n52:     need_show_all_link = cl.can_show_all and not cl.show_all and cl.multi_page\\n53:     return {\\n54:         'cl': cl,\\n226:             table_tag = 'th' if first else 'td'\\n227:             first = False\\n228: \\n229:             # Display link to the result's change_view if the url exists, else\\n230:             # display just the result's representation.\\n231:             try:\\n232:                 url = cl.url_for_result(result)\"}], \"actions\": [{\"id\": 1, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/auth/admin.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/admin.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 4, \"source\": \"from django.contrib.admin.utils import unquote\", \"symbols\": [\"UserAdmin.get_urls\", \"UserAdmin._add_view\", \"UserAdmin.add_view\", \"UserAdmin.get_fieldsets\"], \"line_hint\": \"105:         # the permission to change users. To avoid the problem entirely, we\"}, {\"id\": 2, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/sql/query.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/sql/query.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 25, \"source\": \"from django.db.models.fields import Field\", \"symbols\": [\"Query.add_select_related\", \"Query.clear_select_fields\", \"Query.extra_select\", \"Query.get_loaded_field_names\"], \"line_hint\": \"2022:         Set up the select_related data structure so that we only select\"}, {\"id\": 3, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/helpers.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/helpers.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 4, \"source\": \"from django.contrib.admin.utils import (\", \"symbols\": [\"AdminReadonlyField.get_admin_url\", \"AdminForm.non_field_errors\", \"AdminErrorList\", \"AdminErrorList.__init__\"], \"line_hint\": \"364:                  readonly_fields=None, model_admin=None, view_on_site_url=None):\"}, {\"id\": 4, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/views/main.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/views/main.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 13, \"source\": \"from django.contrib.admin.utils import (\", \"symbols\": [\"ChangeList.apply_select_related\", \"ChangeList.get_ordering_field\", \"ChangeList.get_ordering_field_columns\", \"ChangeList.get_queryset\"], \"line_hint\": \"243:         paginator = self.model_admin.get_paginator(request, self.queryset, self.list_per_page)\"}, {\"id\": 5, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/checks.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/checks.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 6, \"source\": \"from django.contrib.admin.utils import (\", \"symbols\": [\"BaseModelAdminChecks._check_autocomplete_fields_item\", \"BaseModelAdminChecks._check_raw_id_fields_item\", \"BaseModelAdminChecks._check_view_on_site_url\", \"ModelAdminChecks._check_list_select_related\"], \"line_hint\": \"170:             return must_be('a list or tuple', option='autocomplete_fields', obj=obj, id='admin.E036')\"}, {\"id\": 6, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/actions.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/actions.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 8, \"source\": \"from django.contrib.admin.utils import model_ngettext\", \"symbols\": [\"delete_selected\"], \"line_hint\": \"26:     Next, it deletes all selected objects and redirects back to the change list.\"}, {\"id\": 7, \"from\": \"django/contrib/admin/views/autocomplete.py\", \"path\": \"django/views/generic/list.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/views/autocomplete.py\", \"imported\": \"django/views/generic/list.py\", \"name\": \"django.views.generic.list\", \"line\": 4, \"source\": \"from django.views.generic.list import BaseListView\", \"symbols\": [\"MultipleObjectMixin.get_context_data\", \"MultipleObjectMixin.get_context_object_name\", \"BaseListView.get\", \"MultipleObjectMixin.get_queryset\"], \"line_hint\": \"146:             # When pagination is enabled and object_list is a queryset,\"}, {\"id\": 8, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/db/models/base.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/db/models/base.py\", \"name\": \"django.db.models.base\", \"line\": 11, \"source\": \"from django.db.models.base import ModelBase\", \"symbols\": [\"Model._check_property_name_related_field_accessor_clashes\", \"Model._get_next_or_previous_by_FIELD\", \"Model._check_field_name_clashes\", \"Model._check_id_field\"], \"line_hint\": \"1809:         # Separate related fields and non-related fields.\"}, {\"id\": 9, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/views/i18n.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/views/i18n.py\", \"name\": \"django.views.i18n\", \"line\": 25, \"source\": \"from django.views.i18n import JavaScriptCatalog\", \"symbols\": [\"JavaScriptCatalog.get_context_data\", \"JSONCatalog.render_to_response\", \"JSONCatalog\", \"JavaScriptCatalog.get\"], \"line_hint\": \"33:         (next_url or request.accepts('text/html')) and\"}, {\"id\": 10, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/contrib/auth/views.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/contrib/auth/views.py\", \"name\": \"django.contrib.auth.views\", \"line\": 231, \"source\": \"                from django.contrib.auth.views import redirect_to_login\", \"symbols\": [\"LoginView.get_context_data\", \"LogoutView.get_context_data\", \"LogoutView.get_next_page\", \"PasswordChangeView.get_form_kwargs\"], \"line_hint\": \"175:     return LogoutView.as_view(next_page=login_url)(request)\"}, {\"id\": 11, \"from\": \"django/forms/widgets.py\", \"path\": \"django/utils/regex_helper.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/utils/regex_helper.py\", \"name\": \"django.utils.regex_helper\", \"line\": 18, \"source\": \"from django.utils.regex_helper import _lazy_re_compile\", \"symbols\": [\"NonCapture\", \"contains\", \"flatten_result\", \"get_quantifier\"], \"line_hint\": \"329:                     new_result.append(item + i_item)\"}, {\"id\": 12, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/related_descriptors.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/related_descriptors.py\", \"name\": \"django.db.models.fields.related_descriptors\", \"line\": 21, \"source\": \"from .related_descriptors import (\", \"symbols\": [\"create_forward_many_to_many_manager.ManyRelatedManager.get_prefetch_queryset\", \"create_forward_many_to_many_manager.ManyRelatedManager.get_queryset\", \"create_reverse_many_to_one_manager.RelatedManager.get_prefetch_queryset\", \"create_reverse_many_to_one_manager.RelatedManager.get_queryset\"], \"line_hint\": \"1059:                     target_id = target_field.get_foreign_related_value(obj)[0]\"}, {\"id\": 13, \"from\": \"django/forms/widgets.py\", \"path\": \"django/forms/forms.py\", \"direction\": \"imported_by\", \"importer\": \"django/forms/forms.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 11, \"source\": \"from django.forms.widgets import Media, MediaDefiningClass\", \"symbols\": [\"BaseForm.get_initial_for_field\", \"BaseForm.non_field_errors\", \"DeclarativeFieldsMetaclass.__new__\", \"BaseForm.__str__\"], \"line_hint\": \"204:         # widgets split data over several HTML fields.\"}, {\"id\": 14, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/contrib/contenttypes/fields.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/fields.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 12, \"source\": \"from django.db.models.fields.related import (\", \"symbols\": [\"GenericForeignKey._check_object_id_field\", \"GenericForeignKey.get_filter_kwargs_for_object\", \"GenericForeignKey._check_field_name\", \"GenericForeignKey.get_cache_name\"], \"line_hint\": \"312:         super().__init__(to, from_fields=[object_id_field], to_fields=[], **kwargs)\"}, {\"id\": 15, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/fields/files.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/fields/files.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 11, \"source\": \"from django.db.models.fields import Field\", \"symbols\": [\"FieldFile._get_file\", \"FieldFile.path\", \"FieldFile.url\", \"FileField._check_primary_key\"], \"line_hint\": \"328:         # regular (non Model-) Form to find in its cleaned_data dictionary.\"}, {\"id\": 16, \"from\": \"django/forms/models.py\", \"path\": \"django/views/generic/edit.py\", \"direction\": \"imported_by\", \"importer\": \"django/views/generic/edit.py\", \"imported\": \"django/forms/models.py\", \"name\": \"django.forms.models\", \"line\": 2, \"source\": \"from django.forms import Form, models as model_forms\", \"symbols\": [\"FormMixin.get_context_data\", \"ModelFormMixin.get_form_kwargs\", \"ModelFormMixin.get_success_url\", \"ProcessFormView.get\"], \"line_hint\": \"4: from django.views.generic.base import ContextMixin, TemplateResponseMixin, View\"}, {\"id\": 17, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/filters.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/filters.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 11, \"source\": \"from django.contrib.admin.utils import (\", \"symbols\": [\"RelatedFieldListFilter.field_admin_ordering\", \"EmptyFieldListFilter.queryset\", \"FieldListFilter.queryset\", \"RelatedFieldListFilter\"], \"line_hint\": \"429:         pk_qs = model_admin.get_queryset(request).distinct().values_list('%s__pk' % self.field_path, flat=True)\"}, {\"id\": 18, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/http/response.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/http/response.py\", \"name\": \"django.http.response\", \"line\": 39, \"source\": \"from django.http.response import HttpResponseBase\", \"symbols\": [\"HttpResponse.serialize\", \"HttpResponseBadRequest\", \"HttpResponseBase.get\", \"HttpResponseBase.items\"], \"line_hint\": \"584:     An HTTP response class that consumes data to be serialized to JSON.\"}, {\"id\": 19, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/utils/functional.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/__init__.py\", \"imported\": \"django/utils/functional.py\", \"name\": \"django.utils.functional\", \"line\": 24, \"source\": \"from django.utils.functional import Promise, cached_property\", \"symbols\": [\"SimpleLazyObject\", \"SimpleLazyObject.__copy__\", \"SimpleLazyObject.__deepcopy__\", \"SimpleLazyObject.__init__\"], \"line_hint\": \"304:     # So instead, we define our own __reduce__ method and custom unpickler. We\"}, {\"id\": 20, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/expressions.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/__init__.py\", \"imported\": \"django/db/models/expressions.py\", \"name\": \"django.db.models.expressions\", \"line\": 400, \"source\": \"        from django.db.models.expressions import Col\", \"symbols\": [\"BaseExpression.get_source_fields\", \"When.get_source_fields\", \"BaseExpression.get_source_expressions\", \"Case.get_source_expressions\"], \"line_hint\": \"630:         # for non-multivalued JOINs (e.g. foreign key fields). This should take\"}, {\"id\": 21, \"from\": \"django/forms/widgets.py\", \"path\": \"django/forms/fields.py\", \"direction\": \"imported_by\", \"importer\": \"django/forms/fields.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 21, \"source\": \"from django.forms.widgets import (\", \"symbols\": [\"JSONField.bound_data\", \"ChoiceField._get_choices\", \"Field.bound_data\", \"Field.get_bound_field\"], \"line_hint\": \"646:             # verify() must be called immediately after the constructor.\"}, {\"id\": 22, \"from\": \"django/forms/widgets.py\", \"path\": \"django/utils/datastructures.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/utils/datastructures.py\", \"name\": \"django.utils.datastructures\", \"line\": 14, \"source\": \"from django.utils.datastructures import OrderedSet\", \"symbols\": [\"ImmutableList.__new__\", \"ImmutableList\", \"ImmutableList.complain\", \"MultiValueDict.get\"], \"line_hint\": \"180:         Yield (key, value) pairs, where value is the last item in the list\"}, {\"id\": 23, \"from\": \"django/forms/widgets.py\", \"path\": \"django/utils/html.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/utils/html.py\", \"name\": \"django.utils.html\", \"line\": 17, \"source\": \"from django.utils.html import format_html, html_safe\", \"symbols\": [\"MLStripper.get_data\", \"simple_url_2_re\", \"simple_url_re\", \"MLStripper.handle_data\"], \"line_hint\": \"320:             if simple_url_re.match(middle):\"}, {\"id\": 24, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/fields/json.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/fields/json.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 10, \"source\": \"from . import Field\", \"symbols\": [\"JSONField.get_internal_type\", \"JSONField.get_prep_value\", \"JSONField.get_transform\", \"DataContains\"], \"line_hint\": \"171:         # Process JSON path from the left-hand side.\"}, {\"id\": 25, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/utils/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/utils/decorators.py\", \"name\": \"django.utils.decorators\", \"line\": 42, \"source\": \"from django.utils.decorators import method_decorator\", \"symbols\": [\"_update_method_wrapper\", \"_update_method_wrapper.dummy\", \"classonlymethod.__get__\", \"decorator_from_middleware_with_args\"], \"line_hint\": \"126:                     result = middleware.process_view(request, view_func, args, kwargs)\"}, {\"id\": 26, \"from\": \"django/contrib/admin/views/autocomplete.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/views/autocomplete.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 2, \"source\": \"from django.core.exceptions import FieldDoesNotExist, PermissionDenied\", \"symbols\": [\"NON_FIELD_ERRORS\", \"PermissionDenied\", \"RequestDataTooBig\", \"BadRequest\"], \"line_hint\": \"79: class PermissionDenied(Exception):\"}, {\"id\": 27, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/db/models/deletion.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/utils.py\", \"imported\": \"django/db/models/deletion.py\", \"name\": \"django.db.models.deletion\", \"line\": 9, \"source\": \"from django.db.models.deletion import Collector\", \"symbols\": [\"Collector.add_field_update\", \"Collector.clear_restricted_objects_from_queryset\", \"Collector.get_del_batches\", \"Collector.instances_with_model\"], \"line_hint\": \"290:                         (rf.attname for rf in rel.field.foreign_related_fields)\"}, {\"id\": 28, \"from\": \"django/forms/widgets.py\", \"path\": \"django/forms/formsets.py\", \"direction\": \"imported_by\", \"importer\": \"django/forms/formsets.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 5, \"source\": \"from django.forms.widgets import CheckboxInput, HiddenInput, NumberInput\", \"symbols\": [\"BaseFormSet.extra_forms\", \"BaseFormSet.get_form_kwargs\", \"DELETION_FIELD_NAME\", \"ORDERING_FIELD_NAME\"], \"line_hint\": \"407:         \\\"\\\"\\\"A hook for adding extra fields on to each form instance.\\\"\\\"\\\"\"}, {\"id\": 29, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/models.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 4, \"source\": \"from django.contrib.admin.utils import quote\", \"symbols\": [\"LogEntry.get_admin_url\", \"LogEntry.get_change_message\", \"LogEntry.get_edited_object\", \"CHANGE\"], \"line_hint\": \"145:             url_name = 'admin:%s_%s_change' % (self.content_type.app_label, self.content_type.model)\"}, {\"id\": 30, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/query_utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/__init__.py\", \"imported\": \"django/db/models/query_utils.py\", \"name\": \"django.db.models.query_utils\", \"line\": 17, \"source\": \"from django.db.models.query_utils import DeferredAttribute, RegisterLookupMixin\", \"symbols\": [\"select_related_descend\", \"DeferredAttribute.__get__\", \"PathInfo\", \"RegisterLookupMixin._get_lookup\"], \"line_hint\": \"201: def select_related_descend(field, restricted, requested, load_fields, reverse=False):\"}, {\"id\": 31, \"from\": \"django/contrib/admin/widgets.py\", \"path\": \"django/utils/http.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/widgets.py\", \"imported\": \"django/utils/http.py\", \"name\": \"django.utils.http\", \"line\": 15, \"source\": \"from django.utils.http import urlencode\", \"symbols\": [\"ETAG_MATCH\", \"_url_has_allowed_host_and_scheme\", \"url_has_allowed_host_and_scheme\", \"ASCTIME_DATE\"], \"line_hint\": \"327:     # In that URL, example.com is not the hostname but, a path component. However,\"}, {\"id\": 32, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/migrations/state.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 13, \"source\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"symbols\": [\"ModelState.get_constraint_by_name\", \"ModelState.get_field\", \"ModelState.get_index_by_name\", \"ProjectState.get_concrete_model_key\"], \"line_hint\": \"70:     however, that a model inheriting from a concrete model is also related to\"}, {\"id\": 33, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/contenttypes/admin.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/admin.py\", \"imported\": \"django/contrib/admin/options.py\", \"name\": \"django.contrib.admin.options\", \"line\": 4, \"source\": \"from django.contrib.admin.options import InlineModelAdmin, flatten_fieldsets\", \"symbols\": [\"GenericInlineModelAdmin.get_formset\", \"GenericInlineModelAdmin\", \"GenericInlineModelAdminChecks\", \"GenericInlineModelAdminChecks._check_exclude_of_parent_model\"], \"line_hint\": \"72:                     \\\"'%s' has no GenericForeignKey using content type field '%s' and object ID field '%s'.\\\" % (\"}, {\"id\": 34, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/fields/reverse_related.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/fields/reverse_related.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 16, \"source\": \"from . import BLANK_CHOICE_DASH\", \"symbols\": [\"ForeignObjectRel.get_accessor_name\", \"ForeignObjectRel.get_cache_name\", \"ForeignObjectRel.get_extra_restriction\", \"ForeignObjectRel.get_path_info\"], \"line_hint\": \"177:         # example custom multicolumn joins currently have no remote field).\"}, {\"id\": 35, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/core/paginator.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/core/paginator.py\", \"name\": \"django.core.paginator\", \"line\": 29, \"source\": \"from django.core.paginator import Paginator\", \"symbols\": [\"Page.has_next\", \"Page.next_page_number\", \"Paginator._check_object_list_is_ordered\", \"Paginator._get_page\"], \"line_hint\": \"218:         Return the 1-based index of the last object on this page,\"}, {\"id\": 36, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/contrib/contenttypes/views.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/contrib/contenttypes/views.py\", \"name\": \"django.contrib.contenttypes.views\", \"line\": 249, \"source\": \"        from django.contrib.contenttypes import views as contenttype_views\", \"symbols\": [\"shortcut\"], \"line_hint\": \"11:     Redirect to an object's page based on a content-type ID and an object ID.\"}, {\"id\": 37, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/template/response.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/template/response.py\", \"name\": \"django.template.response\", \"line\": 40, \"source\": \"from django.template.response import SimpleTemplateResponse, TemplateResponse\", \"symbols\": [\"SimpleTemplateResponse.resolve_context\", \"SimpleTemplateResponse\", \"SimpleTemplateResponse.__getstate__\", \"SimpleTemplateResponse.__init__\"], \"line_hint\": \"48:         only rendered data, not the data used to construct the response.\"}, {\"id\": 38, \"from\": \"django/forms/widgets.py\", \"path\": \"django/forms/utils.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/forms/utils.py\", \"name\": \"django.forms.utils\", \"line\": 11, \"source\": \"from django.forms.utils import to_current_timezone\", \"symbols\": [\"ErrorList.get_json_data\", \"ErrorDict.get_json_data\", \"ErrorList.__contains__\", \"ErrorList.__str__\"], \"line_hint\": \"55:         return {f: e.get_json_data(escape_html) for f, e in self.items()}\"}, {\"id\": 39, \"from\": \"django/forms/widgets.py\", \"path\": \"django/forms/boundfield.py\", \"direction\": \"imported_by\", \"importer\": \"django/forms/boundfield.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 5, \"source\": \"from django.forms.widgets import MultiWidget, Textarea, TextInput\", \"symbols\": [\"BoundField.__str__\", \"BoundField.as_text\", \"BoundField.auto_id\", \"BoundField.data\"], \"line_hint\": \"5: from django.forms.widgets import MultiWidget, Textarea, TextInput\"}, {\"id\": 40, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/admin/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/admin/decorators.py\", \"name\": \"django.contrib.admin.decorators\", \"line\": 14, \"source\": \"from django.contrib.admin.decorators import display\", \"symbols\": [\"register._model_admin_wrapper\", \"action\", \"action.decorator\", \"display\"], \"line_hint\": \"83:     The `site` kwarg is an admin site to use instead of the default admin site.\"}, {\"id\": 41, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/contenttypes/models.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/contenttypes/models.py\", \"name\": \"django.contrib.contenttypes.models\", \"line\": 63, \"source\": \"    from django.contrib.contenttypes.models import ContentType\", \"symbols\": [\"ContentType.get_object_for_this_type\", \"ContentTypeManager.get_by_natural_key\", \"ContentTypeManager.get_for_id\", \"ContentTypeManager.get_for_model\"], \"line_hint\": \"173:         so code that calls this method should catch it.\"}, {\"id\": 42, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/contrib/auth/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/contrib/auth/__init__.py\", \"name\": \"django.contrib.auth\", \"line\": 25, \"source\": \"from django.contrib.auth import get_permission_codename\", \"symbols\": [\"REDIRECT_FIELD_NAME\", \"_get_user_session_key\", \"get_permission_codename\", \"get_user_model\"], \"line_hint\": \"210:     Take the current request and the updated user object from which the new\"}, {\"id\": 43, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/related_lookups.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/related_lookups.py\", \"name\": \"django.db.models.fields.related_lookups\", \"line\": 26, \"source\": \"from .related_lookups import (\", \"symbols\": [\"MultiColSource.get_lookup\", \"RelatedIn.get_prep_lookup\", \"RelatedLookupMixin.get_prep_lookup\", \"MultiColSource\"], \"line_hint\": \"36:                 source = source.remote_field.model._meta.get_field(source.remote_field.field_name)\"}, {\"id\": 44, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/views/decorators/cache.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/views/decorators/cache.py\", \"name\": \"django.views.decorators.cache\", \"line\": 22, \"source\": \"from django.views.decorators.cache import never_cache\", \"symbols\": [\"cache_page\", \"never_cache._wrapped_view_func\", \"cache_control\", \"cache_control._cache_controller\"], \"line_hint\": \"56:         response = view_func(request, *args, **kwargs)\"}, {\"id\": 45, \"from\": \"django/forms/widgets.py\", \"path\": \"django/utils/translation/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/utils/translation/__init__.py\", \"name\": \"django.utils.translation\", \"line\": 23, \"source\": \"from django.utils.translation import gettext_lazy as _\", \"symbols\": [\"get_language_from_path\", \"get_language_from_request\", \"Trans.__getattr__\", \"get_language\"], \"line_hint\": \"39:     USE_I18N will have no effect to which function is served upon request. If\"}, {\"id\": 46, \"from\": \"django/forms/widgets.py\", \"path\": \"django/contrib/gis/forms/widgets.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/forms/widgets.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 7, \"source\": \"from django.forms.widgets import Widget\", \"symbols\": [\"BaseGeometryWidget.get_context\", \"BaseGeometryWidget.serialize\", \"OpenLayersWidget.serialize\", \"BaseGeometryWidget\"], \"line_hint\": \"7: from django.forms.widgets import Widget\"}, {\"id\": 47, \"from\": \"django/forms/models.py\", \"path\": \"django/contrib/contenttypes/forms.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/forms.py\", \"imported\": \"django/forms/models.py\", \"name\": \"django.forms.models\", \"line\": 4, \"source\": \"from django.forms.models import BaseModelFormSet\", \"symbols\": [\"BaseGenericInlineFormSet.get_default_prefix\", \"BaseGenericInlineFormSet.save_new\", \"BaseGenericInlineFormSet\", \"BaseGenericInlineFormSet.__init__\"], \"line_hint\": \"70:     if not isinstance(ct_field, models.ForeignKey) or ct_field.remote_field.model != ContentType:\"}, {\"id\": 48, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/utils.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 15, \"source\": \"from django.utils.text import capfirst\", \"symbols\": [\"get_text_list\", \"Truncator._text_chars\", \"Truncator._text_words\", \"Truncator.add_truncation_text\"], \"line_hint\": \"44:         for line in text.splitlines(True):  # True keeps trailing linebreaks\"}, {\"id\": 49, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/lookups.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/lookups.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 6, \"source\": \"from django.db.models.fields import (\", \"symbols\": [\"FieldGetDbPrepValueIterableMixin.batch_process_rhs\", \"FieldGetDbPrepValueIterableMixin.process_rhs\", \"FieldGetDbPrepValueIterableMixin\", \"FieldGetDbPrepValueIterableMixin.get_prep_lookup\"], \"line_hint\": \"431:             if not getattr(self.rhs, 'has_select_fields', True):\"}, {\"id\": 50, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/functions/text.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/functions/text.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 3, \"source\": \"from django.db.models.fields import CharField, IntegerField\", \"symbols\": [\"Left.get_substr\", \"Right.get_substr\", \"StrIndex\", \"StrIndex.as_postgresql\"], \"line_hint\": \"87:         # null on either side results in null for expression, wrap with coalesce\"}, {\"id\": 51, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/migrations/utils.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/utils.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 5, \"source\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"symbols\": [\"get_migration_name_timestamp\", \"FieldReference\", \"RegexObject\", \"RegexObject.__eq__\"], \"line_hint\": \"110:         for name, field in model_state.fields.items():\"}, {\"id\": 52, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/views/decorators/csrf.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/views/decorators/csrf.py\", \"name\": \"django.views.decorators.csrf\", \"line\": 50, \"source\": \"from django.views.decorators.csrf import csrf_protect\", \"symbols\": [\"_EnsureCsrfCookie.process_view\", \"csrf_exempt.wrapped_view\", \"requires_csrf_token\", \"_EnsureCsrfCookie\"], \"line_hint\": \"35:         retval = super().process_view(request, callback, callback_args, callback_kwargs)\"}, {\"id\": 53, \"from\": \"django/contrib/admin/widgets.py\", \"path\": \"django/core/validators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/widgets.py\", \"imported\": \"django/core/validators.py\", \"name\": \"django.core.validators\", \"line\": 10, \"source\": \"from django.core.validators import URLValidator\", \"symbols\": [\"FileExtensionValidator\", \"FileExtensionValidator.__call__\", \"FileExtensionValidator.__eq__\", \"FileExtensionValidator.__init__\"], \"line_hint\": \"521:         extension = Path(value.name).suffix[1:].lower()\"}, {\"id\": 54, \"from\": \"django/contrib/admin/widgets.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/widgets.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 8, \"source\": \"from django.conf import settings\", \"symbols\": [\"LazySettings.__getattr__\", \"SettingsReference.__new__\", \"UserSettingsHolder.__getattr__\", \"ENVIRONMENT_VARIABLE\"], \"line_hint\": \"73:         # This is done here for performance reasons so the modified value is cached.\"}, {\"id\": 55, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/utils/module_loading.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/utils/module_loading.py\", \"name\": \"django.utils.module_loading\", \"line\": 19, \"source\": \"from django.utils.module_loading import import_string\", \"symbols\": [\"autodiscover_modules\", \"import_string\", \"module_dir\", \"module_has_submodule\"], \"line_hint\": \"88:     # Convert to list because __path__ may not support indexing.\"}, {\"id\": 56, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/utils/timezone.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/utils.py\", \"imported\": \"django/utils/timezone.py\", \"name\": \"django.utils.timezone\", \"line\": 12, \"source\": \"from django.utils import formats, timezone\", \"symbols\": [\"_get_timezone_name\", \"get_current_timezone_name\", \"get_default_timezone_name\", \"get_current_timezone\"], \"line_hint\": \"118:     time zone name, or ``None``. If it is ``None``, Django enables the default\"}, {\"id\": 57, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/backends/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/backends/utils.py\", \"name\": \"django.db.backends.utils\", \"line\": 10, \"source\": \"from django.db.backends import utils\", \"symbols\": [\"CursorWrapper.__getattr__\", \"truncate_name\", \"CursorDebugWrapper\", \"CursorDebugWrapper.debug_sql\"], \"line_hint\": \"37:         # (#17671). Catch errors liberally because errors in cleanup code\"}, {\"id\": 58, \"from\": \"django/contrib/admin/utils.py\", \"path\": \"django/contrib/admin/templatetags/admin_urls.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/templatetags/admin_urls.py\", \"imported\": \"django/contrib/admin/utils.py\", \"name\": \"django.contrib.admin.utils\", \"line\": 4, \"source\": \"from django.contrib.admin.utils import quote\", \"symbols\": [\"admin_urlname\", \"admin_urlquote\", \"add_preserved_filters\", \"register\"], \"line_hint\": \"40:             changelist_url = 'admin:%s_%s_changelist' % (opts.app_label, opts.model_name)\"}, {\"id\": 59, \"from\": \"django/forms/widgets.py\", \"path\": \"django/utils/formats.py\", \"direction\": \"imports\", \"importer\": \"django/forms/widgets.py\", \"imported\": \"django/utils/formats.py\", \"name\": \"django.utils.formats\", \"line\": 13, \"source\": \"from django.utils import formats\", \"symbols\": [\"get_format\", \"get_format_lazy\", \"get_format_modules\", \"FORMAT_SETTINGS\"], \"line_hint\": \"244:     FreeBSD, macOS, and Windows do not support explicitly specifying the\"}, {\"id\": 60, \"from\": \"django/forms/widgets.py\", \"path\": \"django/contrib/gis/admin/widgets.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/admin/widgets.py\", \"imported\": \"django/forms/widgets.py\", \"name\": \"django.forms.widgets\", \"line\": 5, \"source\": \"from django.forms.widgets import Textarea\", \"symbols\": [\"OpenLayersWidget.get_context\", \"geo_context\", \"OpenLayersWidget\", \"OpenLayersWidget.map_options\"], \"line_hint\": \"5: from django.forms.widgets import Textarea\"}, {\"id\": 61, \"from\": \"django/contrib/admin/options.py\", \"path\": \"django/db/transaction.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/options.py\", \"imported\": \"django/db/transaction.py\", \"name\": \"django.db.transaction\", \"line\": 30, \"source\": \"from django.db import models, router, transaction\", \"symbols\": [\"_non_atomic_requests\", \"get_autocommit\", \"get_connection\", \"get_rollback\"], \"line_hint\": \"150:     ensure that some code runs within a transaction without creating overhead.\"}, {\"id\": 62, \"from\": \"django/db/models/fields/__init__.py\", \"path\": \"django/db/models/functions/window.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/functions/window.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 2, \"source\": \"from django.db.models.fields import FloatField, IntegerField\", \"symbols\": [\"LagLeadFunction._resolve_output_field\", \"LastValue\", \"NthValue._resolve_output_field\", \"CumeDist\"], \"line_hint\": \"72:             raise ValueError('%s requires a non-null source expression.' % self.__class__.__name__)\"}, {\"id\": 63, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/mixins.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/mixins.py\", \"name\": \"django.db.models.fields.mixins\", \"line\": 20, \"source\": \"from .mixins import FieldCacheMixin\", \"symbols\": [\"FieldCacheMixin.get_cache_name\", \"FieldCacheMixin.get_cached_value\", \"CheckFieldDefaultMixin\", \"CheckFieldDefaultMixin._check_default\"], \"line_hint\": \"7:     \\\"\\\"\\\"Provide an API for working with the model's fields value cache.\\\"\\\"\\\"\"}, {\"id\": 64, \"from\": \"django/contrib/admin/sites.py\", \"path\": \"django/contrib/admin/forms.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/contrib/admin/forms.py\", \"name\": \"django.contrib.admin.forms\", \"line\": 329, \"source\": \"        from django.contrib.admin.forms import AdminPasswordChangeForm\", \"symbols\": [\"AdminPasswordChangeForm\", \"AdminAuthenticationForm\", \"AdminAuthenticationForm.confirm_login_allowed\"], \"line_hint\": \"1: from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm\"}]}",
+  "neighbors": 103,
+  "action_estimate": 12442,
+  "query_estimate": 3321
+}

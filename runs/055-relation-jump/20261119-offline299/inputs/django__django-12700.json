@@ -1,0 +1,2038 @@
+{
+  "online": {
+    "issue": "Settings are cleaned insufficiently.\nDescription\n\t\nPosting publicly after checking with the rest of the security team.\nI just ran into a case where django.views.debug.SafeExceptionReporterFilter.get_safe_settings() would return several un-cleansed values. Looking at cleanse_setting() I realized that we ​only take care of `dict`s but don't take other types of iterables into account but ​return them as-is.\nExample:\nIn my settings.py I have this:\nMY_SETTING = {\n\t\"foo\": \"value\",\n\t\"secret\": \"value\",\n\t\"token\": \"value\",\n\t\"something\": [\n\t\t{\"foo\": \"value\"},\n\t\t{\"secret\": \"value\"},\n\t\t{\"token\": \"value\"},\n\t],\n\t\"else\": [\n\t\t[\n\t\t\t{\"foo\": \"value\"},\n\t\t\t{\"secret\": \"value\"},\n\t\t\t{\"token\": \"value\"},\n\t\t],\n\t\t[\n\t\t\t{\"foo\": \"value\"},\n\t\t\t{\"secret\": \"value\"},\n\t\t\t{\"token\": \"value\"},\n\t\t],\n\t]\n}\nOn Django 3.0 and below:\n>>> import pprint\n>>> from django.views.debug import get_safe_settings\n>>> pprint.pprint(get_safe_settings()[\"MY_SETTING\"])\n{'else': [[{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\n\t\t [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}]],\n 'foo': 'value',\n 'secret': '********************',\n 'something': [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\n 'token': '********************'}\nOn Django 3.1 and up:\n>>> from django.views.debug import SafeExceptionReporterFilter\n>>> import pprint\n>>> pprint.pprint(SafeExceptionReporterFilter().get_safe_settings()[\"MY_SETTING\"])\n{'else': [[{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\n\t\t [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}]],\n 'foo': 'value',\n 'secret': '********************',\n 'something': [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\n 'token': '********************'}\n",
+    "seeds": [
+      "django/views/debug.py",
+      "django/conf/global_settings.py",
+      "django/template/base.py",
+      "django/http/request.py",
+      "django/templatetags/i18n.py",
+      "django/contrib/auth/views.py",
+      "django/template/defaulttags.py",
+      "django/core/checks/security/base.py",
+      "django/contrib/admindocs/views.py",
+      "django/utils/encoding.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/views/debug.py",
+        "symbols": [
+          "SafeExceptionReporterFilter.cleanse_setting",
+          "SafeExceptionReporterFilter.cleanse_special_types",
+          "SafeExceptionReporterFilter.get_cleansed_multivaluedict",
+          "SafeExceptionReporterFilter.get_safe_settings"
+        ],
+        "source": "89:             if self.hidden_settings.search(key):\n90:                 cleansed = self.cleansed_substitute\n91:             elif isinstance(value, dict):\n92:                 cleansed = {k: self.cleanse_setting(k, v) for k, v in value.items()}\n93:             else:\n94:                 cleansed = value\n95:         except TypeError:\n219:             # Potentially cleanse the request and any MultiValueDicts if they\n220:             # are one of the frame variables.\n221:             for name, value in tb_frame.f_locals.items():\n222:                 cleansed[name] = self.cleanse_special_types(request, value)\n223: \n224:         if (tb_frame.f_code.co_name == 'sensitive_variables_wrapper' and\n225:                 'sensitive_variables_wrapper' in tb_frame.f_locals):"
+      },
+      {
+        "path": "django/conf/global_settings.py",
+        "symbols": [
+          "DEFAULT_EXCEPTION_REPORTER_FILTER",
+          "DEFAULT_EXCEPTION_REPORTER",
+          "DEBUG",
+          "DEBUG_PROPAGATE_EXCEPTIONS"
+        ],
+        "source": "429: # a tuple of (header_name, header_value). For any requests that come in with\n430: # that header/value, request.is_secure() will return True.\n431: # WARNING! Only set this if you fully understand what you're doing. Otherwise,\n432: # you may be opening yourself up to a security risk.\n433: SECURE_PROXY_SSL_HEADER = None\n434: \n435: ##############\n573: \n574: # Default exception reporter filter class used in case none has been\n575: # specifically assigned to the HttpRequest instance.\n576: DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'\n577: \n578: ###########\n579: # TESTING #"
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "Template.get_exception_info",
+          "DebugLexer",
+          "DebugLexer.tokenize",
+          "FILTER_ARGUMENT_SEPARATOR"
+        ],
+        "source": "193:             return parser.parse()\n194:         except Exception as e:\n195:             if self.engine.debug:\n196:                 e.template_debug = self.get_exception_info(e, e.token)\n197:             raise\n198: \n199:     def get_exception_info(self, exception, token):\n905:             return self.render(context)\n906:         except Exception as e:\n907:             if context.template.engine.debug and not hasattr(e, 'template_debug'):\n908:                 e.template_debug = context.render_context.template.get_exception_info(e, self.token)\n909:             raise\n910: \n911:     def __iter__(self):"
+      },
+      {
+        "path": "django/http/request.py",
+        "symbols": [
+          "HttpRequest._get_full_path",
+          "HttpRequest._get_raw_host",
+          "HttpRequest._get_scheme",
+          "HttpRequest.accepted_types"
+        ],
+        "source": "14: from django.core.files import uploadhandler\n15: from django.http.multipartparser import MultiPartParser, MultiPartParserError\n16: from django.utils.datastructures import (\n17:     CaseInsensitiveMapping, ImmutableList, MultiValueDict,\n18: )\n19: from django.utils.deprecation import RemovedInDjango40Warning\n20: from django.utils.encoding import escape_uri_path, iri_to_uri\n551:         \"\"\"\n552:         Return an encoded string of all query string arguments.\n553: \n554:         `safe` specifies characters which don't require quoting, for example::\n555: \n556:             >>> q = QueryDict(mutable=True)\n557:             >>> q['next'] = '/a&b/'"
+      },
+      {
+        "path": "django/templatetags/i18n.py",
+        "symbols": [
+          "BlockTranslateNode.render.render_value",
+          "BlockTranslateNode.render_token_list",
+          "GetAvailableLanguagesNode",
+          "GetAvailableLanguagesNode.__init__"
+        ],
+        "source": "417: \n418:     Usage::\n419: \n420:         {% blocktranslate with bar=foo|filter boo=baz|filter %}\n421:         This is {{ bar }} and {{ boo }}.\n422:         {% endblocktranslate %}\n423: \n433: \n434:     The \"var as value\" legacy format is still supported::\n435: \n436:         {% blocktranslate with foo|filter as bar and baz|filter as boo %}\n437:         {% blocktranslate count var|length as count %}\n438: \n439:     The translated string can be stored in a variable using `asvar`::"
+      },
+      {
+        "path": "django/contrib/auth/views.py",
+        "symbols": [
+          "INTERNAL_RESET_SESSION_TOKEN",
+          "LoginView.get_context_data",
+          "LoginView.get_form_class",
+          "LoginView.get_form_kwargs"
+        ],
+        "source": "1: from urllib.parse import urlparse, urlunparse\n2: \n3: from django.conf import settings\n4: # Avoid shadowing the login() and logout() views below.\n5: from django.contrib.auth import (\n6:     REDIRECT_FIELD_NAME, get_user_model, login as auth_login,\n7:     logout as auth_logout, update_session_auth_hash,\n23: from django.utils.translation import gettext_lazy as _\n24: from django.views.decorators.cache import never_cache\n25: from django.views.decorators.csrf import csrf_protect\n26: from django.views.decorators.debug import sensitive_post_parameters\n27: from django.views.generic.base import TemplateView\n28: from django.views.generic.edit import FormView\n29: "
+      },
+      {
+        "path": "django/template/defaulttags.py",
+        "symbols": [
+          "CsrfTokenNode",
+          "CsrfTokenNode.render",
+          "DebugNode",
+          "DebugNode.render"
+        ],
+        "source": "667:     template code.\n668:     \"\"\"\n669:     # token.split_contents() isn't useful here because this tag doesn't accept variable as arguments\n670:     _, rest = token.contents.split(None, 1)\n671:     filter_expr = parser.compile_filter(\"var|%s\" % (rest))\n672:     for func, unused in filter_expr.filters:\n673:         filter_name = getattr(func, '_filter_name', None)\n907:     In the above, if ``athlete_list`` is not empty, the number of athletes will\n908:     be displayed by the ``{{ athlete_list|count }}`` variable.\n909: \n910:     The ``if`` tag may take one or several `` {% elif %}`` clauses, as well as\n911:     an ``{% else %}`` clause that will be displayed if all previous conditions\n912:     fail. These clauses are optional.\n913: "
+      },
+      {
+        "path": "django/core/checks/security/base.py",
+        "symbols": [
+          "REFERRER_POLICY_VALUES",
+          "SECRET_KEY_MIN_LENGTH",
+          "SECRET_KEY_MIN_UNIQUE_CHARACTERS",
+          "_security_middleware"
+        ],
+        "source": "33: W004 = Warning(\n34:     \"You have not set a value for the SECURE_HSTS_SECONDS setting. \"\n35:     \"If your entire site is served only over SSL, you may want to consider \"\n36:     \"setting a value and enabling HTTP Strict Transport Security. \"\n37:     \"Be sure to read the documentation first; enabling HSTS carelessly \"\n38:     \"can cause serious, irreversible problems.\",\n39:     id='security.W004',\n69: W009 = Warning(\n70:     \"Your SECRET_KEY has less than %(min_length)s characters or less than \"\n71:     \"%(min_unique_chars)s unique characters. Please generate a long and random \"\n72:     \"SECRET_KEY, otherwise many of Django's security-critical features will be \"\n73:     \"vulnerable to attack.\" % {\n74:         'min_length': SECRET_KEY_MIN_LENGTH,\n75:         'min_unique_chars': SECRET_KEY_MIN_UNIQUE_CHARACTERS,"
+      },
+      {
+        "path": "django/contrib/admindocs/views.py",
+        "symbols": [
+          "TemplateFilterIndexView.get_context_data",
+          "BaseAdminDocsView.get_context_data",
+          "ModelDetailView.get_context_data",
+          "ModelIndexView.get_context_data"
+        ],
+        "source": "368:     descriptions can contain format strings, which will be interpolated with\n369:     the values of field.__dict__ before being output.\n370:     \"\"\"\n371:     return field.description % field.__dict__\n372: \n373: \n374: def extract_views_from_urlpatterns(urlpatterns, base='', namespace=None):\n401: \n402: def simplify_regex(pattern):\n403:     r\"\"\"\n404:     Clean up urlpattern regexes into something more readable by humans. For\n405:     example, turn \"^(?P<sport_slug>\\w+)/athletes/(?P<athlete_slug>\\w+)/$\"\n406:     into \"/<sport_slug>/athletes/<athlete_slug>/\".\n407:     \"\"\""
+      },
+      {
+        "path": "django/utils/encoding.py",
+        "symbols": [
+          "DjangoUnicodeDecodeError",
+          "DjangoUnicodeDecodeError.__init__",
+          "DjangoUnicodeDecodeError.__str__",
+          "_PROTECTED_TYPES"
+        ],
+        "source": "124:     since the input is assumed to be a string rather than an arbitrary byte\n125:     stream.\n126: \n127:     Take an IRI (string or UTF-8 bytes, e.g. '/I ♥ Django/' or\n128:     b'/I \\xe2\\x99\\xa5 Django/') and return a string containing the encoded\n129:     result with ASCII chars only (e.g. '/I%20%E2%99%A5%20Django/').\n130:     \"\"\"\n180:     uri = force_bytes(uri)\n181:     # Fast selective unqote: First, split on '%' and then starting with the\n182:     # second block, decode the first 2 bytes if they represent a hex code to\n183:     # decode. The rest of the block is the part after '%AB', not containing\n184:     # any '%'. Add that to the output without further processing.\n185:     bits = uri.split(b'%')\n186:     if len(bits) == 1:"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/template/defaultfilters.py",
+        "symbols": [
+          "escape_filter",
+          "escapejs_filter",
+          "get_digit",
+          "linebreaks_filter"
+        ],
+        "distance": 1,
+        "via": "django/views/debug.py",
+        "line": "449:     individually, as safe, after converting them to strings. Return a list"
+      },
+      {
+        "path": "django/middleware/csrf.py",
+        "symbols": [
+          "CsrfViewMiddleware._get_token",
+          "_get_new_csrf_token",
+          "get_token",
+          "CSRF_SECRET_LENGTH"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "31: CSRF_TOKEN_LENGTH = 2 * CSRF_SECRET_LENGTH"
+      },
+      {
+        "path": "django/conf/__init__.py",
+        "symbols": [
+          "LazySettings",
+          "LazySettings.MEDIA_URL",
+          "LazySettings.PASSWORD_RESET_TIMEOUT_DAYS",
+          "LazySettings.STATIC_URL"
+        ],
+        "distance": 1,
+        "via": "django/views/debug.py",
+        "line": "190:             raise ImproperlyConfigured(\"The SECRET_KEY setting must not be empty.\")"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "JoinPromoter.update_join_types",
+          "Query._get_col",
+          "Query.add_filter",
+          "Query.build_filter"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "1701:         For example, if the origin filter is ~Q(child__name='foo'), filter_expr"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseInlineFormSet.get_default_prefix",
+          "BaseInlineFormSet.get_unique_error_message",
+          "BaseModelForm._get_validation_exclusions",
+          "BaseModelFormSet._get_to_python"
+        ],
+        "distance": 2,
+        "via": "django/utils/text.py",
+        "line": "312:         For backwards-compatibility, exclude several types of fields from model"
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.check_settings",
+          "BaseDatabaseWrapper.disable_constraint_checking",
+          "BaseDatabaseWrapper.enable_constraint_checking",
+          "BaseDatabaseWrapper.get_autocommit"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "496:         Actual implementations should take care not to raise exceptions"
+      },
+      {
+        "path": "django/utils/translation/trans_real.py",
+        "symbols": [
+          "DjangoTranslation",
+          "DjangoTranslation.__init__",
+          "DjangoTranslation.__repr__",
+          "DjangoTranslation._add_fallback"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "518:     show. Only languages listed in settings.LANGUAGES are taken into account."
+      },
+      {
+        "path": "django/views/csrf.py",
+        "symbols": [
+          "CSRF_FAILURE_TEMPLATE",
+          "CSRF_FAILURE_TEMPLATE_NAME",
+          "csrf_failure"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "79:     <code>csrf_protect</code> on any views that use the <code>csrf_token</code>"
+      },
+      {
+        "path": "django/utils/log.py",
+        "symbols": [
+          "RequireDebugFalse.filter",
+          "RequireDebugTrue.filter",
+          "CallbackFilter",
+          "CallbackFilter.__init__"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "89:         self.reporter_class = import_string(reporter_class or settings.DEFAULT_EXCEPTION_REPORTER)"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "AutoFieldMixin.get_db_prep_value",
+          "BinaryField.get_db_prep_value",
+          "BooleanField.get_prep_value",
+          "CharField.get_prep_value"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "674:         # backend-specific data_types dictionary, looking up the field by its"
+      },
+      {
+        "path": "django/utils/cache.py",
+        "symbols": [
+          "get_cache_key",
+          "get_conditional_response",
+          "get_max_age",
+          "_generate_cache_header_key"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "369:     Learn what headers to take into account for some request URL from the"
+      },
+      {
+        "path": "django/utils/autoreload.py",
+        "symbols": [
+          "DJANGO_AUTORELOAD_ENV",
+          "WatchmanReloader._get_clock",
+          "_exception",
+          "get_child_arguments"
+        ],
+        "distance": 2,
+        "via": "django/urls/__init__.py",
+        "line": "528:                 logger.debug('Watchman error: %s, checking server status.', ex)"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "BaseModelAdmin.get_empty_value_display",
+          "ModelAdmin.get_list_filter",
+          "BaseModelAdmin.get_autocomplete_fields",
+          "BaseModelAdmin.get_exclude"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "686:             # Take the custom ModelForm's Meta.exclude into account only if the"
+      },
+      {
+        "path": "django/core/handlers/exception.py",
+        "symbols": [
+          "get_exception_response",
+          "convert_exception_to_response",
+          "handle_uncaught_exception",
+          "response_for_exception"
+        ],
+        "distance": 1,
+        "via": "django/views/debug.py",
+        "line": "18: from django.views import debug"
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "FlatValuesListIterable",
+          "FlatValuesListIterable.__iter__",
+          "MAX_GET_RESULTS",
+          "NamedValuesListIterable"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "347:             other = other.model._base_manager.filter(pk__in=other.values('pk'))"
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection",
+          "FormatStylePlaceholderCursor._get_decimal_converter",
+          "_UninitializedOperatorsDescriptor.__get__"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "52: # Some of these import cx_Oracle, so import them after checking if it's installed."
+      },
+      {
+        "path": "django/core/handlers/asgi.py",
+        "symbols": [
+          "ASGIHandler.get_script_prefix",
+          "ASGIHandler.handle_uncaught_exception",
+          "ASGIRequest.GET",
+          "ASGIRequest._get_files"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "213:                 traceback.format_exc() if settings.DEBUG else 'Internal Server Error',"
+      },
+      {
+        "path": "django/db/backends/postgresql/base.py",
+        "symbols": [
+          "CursorDebugWrapper",
+          "CursorDebugWrapper.copy_expert",
+          "CursorDebugWrapper.copy_to",
+          "DatabaseWrapper.get_connection_params"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "43: # Some of these import psycopg2, so import them after checking if it's installed."
+      },
+      {
+        "path": "django/utils/html.py",
+        "symbols": [
+          "MLStripper.get_data",
+          "html_safe",
+          "DOTS",
+          "MLStripper"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "226:         # urlencode will take care of quoting"
+      },
+      {
+        "path": "django/contrib/auth/hashers.py",
+        "symbols": [
+          "Argon2PasswordHasher.safe_summary",
+          "BCryptSHA256PasswordHasher.safe_summary",
+          "BasePasswordHasher.safe_summary",
+          "CryptPasswordHasher.safe_summary"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "157:     rest are masked with ``char`` for security reasons."
+      },
+      {
+        "path": "django/core/mail/message.py",
+        "symbols": [
+          "EmailMessage.get_connection",
+          "SafeMIMEMessage",
+          "SafeMIMEMessage.__setitem__",
+          "SafeMIMEMultipart"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "82:             token, rest = parser.get_mailbox(addr)"
+      },
+      {
+        "path": "django/db/backends/sqlite3/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection._get_foreign_key_constraints",
+          "DatabaseIntrospection.get_constraints",
+          "DatabaseIntrospection.get_field_type"
+        ],
+        "distance": 2,
+        "via": "django/utils/regex_helper.py",
+        "line": "196:             # Views don't have a primary key."
+      },
+      {
+        "path": "django/utils/datastructures.py",
+        "symbols": [
+          "MultiValueDict.get",
+          "MultiValueDict.values",
+          "MultiValueDict",
+          "MultiValueDict.__copy__"
+        ],
+        "distance": 1,
+        "via": "django/views/debug.py",
+        "line": "259:     The prefix is removed before looking up the real value."
+      },
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation.get_test_db_clone_settings",
+          "BaseDatabaseCreation._get_database_display_str",
+          "BaseDatabaseCreation._get_test_db_name",
+          "BaseDatabaseCreation.serialize_db_to_string.get_objects"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "276:         # Remove the test database to clean up after"
+      },
+      {
+        "path": "django/apps/registry.py",
+        "symbols": [
+          "Apps.get_swappable_settings_name",
+          "Apps.get_app_config",
+          "Apps.get_app_configs",
+          "Apps.get_containing_app_config"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "285:         change after Django has loaded the settings, there is no reason to get"
+      },
+      {
+        "path": "docs/_ext/djangodocs.py",
+        "symbols": [
+          "DjangoHTMLTranslator",
+          "DjangoHTMLTranslator.depart_desc_parameterlist",
+          "DjangoHTMLTranslator.depart_table",
+          "DjangoHTMLTranslator.depart_versionmodified"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "350:         # invoke the default behavior for the rest."
+      },
+      {
+        "path": "django/utils/jslex.py",
+        "symbols": [
+          "JsLexer",
+          "JsLexer.__init__",
+          "Lexer",
+          "Lexer.__init__"
+        ],
+        "distance": 2,
+        "via": "django/core/management/commands/makemessages.py",
+        "line": "216:             # need them for gettext anyway, so replace them with something"
+      },
+      {
+        "path": "django/template/context_processors.py",
+        "symbols": [
+          "csrf._get_val",
+          "debug",
+          "csrf",
+          "i18n"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "40:     if settings.DEBUG and request.META.get('REMOTE_ADDR') in settings.INTERNAL_IPS:"
+      },
+      {
+        "path": "django/db/backends/base/introspection.py",
+        "symbols": [
+          "BaseDatabaseIntrospection.get_table_description",
+          "BaseDatabaseIntrospection.django_table_names",
+          "BaseDatabaseIntrospection.get_constraints",
+          "BaseDatabaseIntrospection.get_field_type"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "177:         where attributes is a dict with keys:"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.disable_constraint_checking",
+          "DatabaseWrapper.enable_constraint_checking",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection"
+        ],
+        "distance": 2,
+        "via": "django/utils/regex_helper.py",
+        "line": "25: # Some of these import MySQLdb, so import them after checking if it's installed."
+      },
+      {
+        "path": "django/contrib/auth/management/__init__.py",
+        "symbols": [
+          "_get_all_permissions",
+          "_get_builtin_permissions",
+          "get_default_username",
+          "get_system_username"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "61:         # Force looking up the content types in the current database"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._get_FIELD_display",
+          "Model._get_next_or_previous_by_FIELD",
+          "Model._get_next_or_previous_in_order",
+          "Model._get_pk_val"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "906:             # case we just say the update succeeded. Another case ending up here"
+      },
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "call_command.get_actions",
+          "get_commands",
+          "ManagementUtility",
+          "ManagementUtility.__init__"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "180:         self.settings_exception = None"
+      },
+      {
+        "path": "django/middleware/cache.py",
+        "symbols": [
+          "CacheMiddleware",
+          "CacheMiddleware.__init__",
+          "FetchFromCacheMiddleware",
+          "FetchFromCacheMiddleware.__init__"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "152:         # if it wasn't found and we are looking for a HEAD, try looking just for that"
+      },
+      {
+        "path": "django/core/management/utils.py",
+        "symbols": [
+          "get_random_secret_key",
+          "get_command_line_option",
+          "find_command",
+          "handle_extensions"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "79:     Return a 50 character random string usable as a SECRET_KEY setting value."
+      },
+      {
+        "path": "django/templatetags/l10n.py",
+        "symbols": [
+          "LocalizeNode",
+          "LocalizeNode.__init__",
+          "LocalizeNode.__repr__",
+          "LocalizeNode.render"
+        ],
+        "distance": 2,
+        "via": "django/template/__init__.py",
+        "line": "7: @register.filter(is_safe=False)"
+      },
+      {
+        "path": "django/http/multipartparser.py",
+        "symbols": [
+          "BoundaryIter",
+          "BoundaryIter.__init__",
+          "BoundaryIter.__iter__",
+          "BoundaryIter.__next__"
+        ],
+        "distance": 1,
+        "via": "django/http/request.py",
+        "line": "267:                         # Just use up the rest of this file..."
+      },
+      {
+        "path": "django/template/library.py",
+        "symbols": [
+          "Library.filter",
+          "Library.filter_function",
+          "TagHelperNode.get_resolved_arguments",
+          "InclusionNode"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "56:         Register a callable as a template filter. Example:"
+      },
+      {
+        "path": "django/contrib/sessions/backends/base.py",
+        "symbols": [
+          "SessionBase._get_new_session_key",
+          "SessionBase._get_or_create_session_key",
+          "SessionBase._get_session",
+          "SessionBase._get_session_key"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "139:                 logger = logging.getLogger('django.security.%s' % e.__class__.__name__)"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_combinator_sql",
+          "SQLCompiler.get_converters",
+          "SQLCompiler.get_default_columns",
+          "SQLCompiler.get_distinct"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "787:         (for example, cur_depth=1 means we are looking at models with direct"
+      },
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "BaseCommand.get_version",
+          "DjangoHelpFormatter",
+          "DjangoHelpFormatter._reordered_actions",
+          "DjangoHelpFormatter.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "490:     as arguments, and does something with each of them."
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "ForwardManyToOneDescriptor.__get__",
+          "ForwardManyToOneDescriptor.get_object",
+          "ForwardManyToOneDescriptor.get_prefetch_queryset",
+          "ForwardManyToOneDescriptor.get_queryset"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "240:             # populated the cache, then we don't care - we're only accessing"
+      },
+      {
+        "path": "django/db/backends/oracle/creation.py",
+        "symbols": [
+          "DatabaseCreation._test_settings_get",
+          "DatabaseCreation._get_test_db_name",
+          "DatabaseCreation._get_test_db_params",
+          "DatabaseCreation"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "55:                                 # Ran into a database error that isn't about leftover objects in the tablespace"
+      },
+      {
+        "path": "django/templatetags/tz.py",
+        "symbols": [
+          "GetCurrentTimezoneNode",
+          "GetCurrentTimezoneNode.__init__",
+          "GetCurrentTimezoneNode.render",
+          "get_current_timezone_tag"
+        ],
+        "distance": 2,
+        "via": "django/template/__init__.py",
+        "line": "174: def get_current_timezone_tag(parser, token):"
+      },
+      {
+        "path": "django/views/generic/detail.py",
+        "symbols": [
+          "BaseDetailView.get",
+          "SingleObjectMixin.get_context_data",
+          "SingleObjectMixin.get_context_object_name",
+          "SingleObjectMixin.get_object"
+        ],
+        "distance": 2,
+        "via": "django/http/__init__.py",
+        "line": "32:         # Next, try looking up by primary key."
+      },
+      {
+        "path": "django/contrib/messages/storage/cookie.py",
+        "symbols": [
+          "CookieStorage._get",
+          "CookieStorage",
+          "CookieStorage.__init__",
+          "CookieStorage._decode"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "130:         SECRET_KEY, modified to make it unique for the present purpose."
+      },
+      {
+        "path": "django/core/handlers/base.py",
+        "symbols": [
+          "BaseHandler._get_response",
+          "BaseHandler._get_response_async",
+          "BaseHandler.get_response",
+          "BaseHandler.get_response_async"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "56:                     debug=settings.DEBUG, name='middleware %s' % middleware_path,"
+      },
+      {
+        "path": "django/contrib/flatpages/views.py",
+        "symbols": [
+          "DEFAULT_TEMPLATE",
+          "flatpage",
+          "render_flatpage"
+        ],
+        "distance": 1,
+        "via": "django/contrib/auth/views.py",
+        "line": "15: # to use @csrf_protect, in case the template needs {% csrf_token %}."
+      },
+      {
+        "path": "django/core/serializers/pyyaml.py",
+        "symbols": [
+          "DjangoSafeDumper.represent_ordered_dict",
+          "DjangoSafeDumper",
+          "DjangoSafeDumper.represent_decimal",
+          "Deserializer"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "36: DjangoSafeDumper.add_representer(collections.OrderedDict, DjangoSafeDumper.represent_ordered_dict)"
+      },
+      {
+        "path": "django/template/context.py",
+        "symbols": [
+          "BaseContext.get",
+          "ContextDict",
+          "ContextDict.__enter__",
+          "ContextDict.__exit__"
+        ],
+        "distance": 1,
+        "via": "django/template/base.py",
+        "line": "230:         # (so that context processors don't overwrite them)"
+      },
+      {
+        "path": "django/db/models/fields/files.py",
+        "symbols": [
+          "FileField.get_prep_value",
+          "FieldFile._get_file",
+          "FileDescriptor.__get__",
+          "FileField.get_internal_type"
+        ],
+        "distance": 2,
+        "via": "django/__init__.py",
+        "line": "416:         # after their corresponding image field don't stay cleared by"
+      },
+      {
+        "path": "django/contrib/gis/db/backends/postgis/operations.py",
+        "symbols": [
+          "PostGISOperations._get_postgis_func",
+          "PostGISOperations.get_area_att_for_field",
+          "PostGISOperations.get_distance",
+          "PostGISOperations.get_geom_placeholder"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "244:         projected geometry columns.  In addition, it has to take into account"
+      },
+      {
+        "path": "django/forms/formsets.py",
+        "symbols": [
+          "BaseFormSet.cleaned_data",
+          "BaseFormSet.get_default_prefix",
+          "BaseFormSet.get_form_kwargs",
+          "BaseFormSet.get_ordering_widget"
+        ],
+        "distance": 2,
+        "via": "django/utils/html.py",
+        "line": "298:         return form.cleaned_data.get(DELETION_FIELD_NAME, False)"
+      },
+      {
+        "path": "django/views/generic/dates.py",
+        "symbols": [
+          "BaseArchiveIndexView.get_dated_items",
+          "BaseDateDetailView.get_object",
+          "BaseDateListView.get",
+          "BaseDateListView.get_date_list"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "278:         date_field=date because that doesn't take the time into account."
+      },
+      {
+        "path": "django/core/serializers/python.py",
+        "symbols": [
+          "Serializer._value_from_field",
+          "Serializer.get_dump_object",
+          "_get_model",
+          "Deserializer"
+        ],
+        "distance": 1,
+        "via": "django/utils/encoding.py",
+        "line": "89:         # Look up the model and starting build a dict of data for it."
+      },
+      {
+        "path": "django/core/signing.py",
+        "symbols": [
+          "get_cookie_signer",
+          "BadSignature",
+          "JSONSerializer",
+          "JSONSerializer.dumps"
+        ],
+        "distance": 1,
+        "via": "django/http/request.py",
+        "line": "77:     key = force_bytes(settings.SECRET_KEY)  # SECRET_KEY may be str or bytes."
+      },
+      {
+        "path": "django/core/management/commands/inspectdb.py",
+        "symbols": [
+          "Command.get_field_type",
+          "Command.get_meta",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "61:             # Determine types of tables and/or views to be introspected."
+      },
+      {
+        "path": "django/utils/functional.py",
+        "symbols": [
+          "cached_property.__get__",
+          "classproperty.__get__",
+          "LazyObject",
+          "LazyObject.__copy__"
+        ],
+        "distance": 1,
+        "via": "django/http/request.py",
+        "line": "408:     Split the values into two sets, based on the return value of the function"
+      },
+      {
+        "path": "django/contrib/admin/tests.py",
+        "symbols": [
+          "AdminSeleniumTestCase._assertOptionsValues",
+          "AdminSeleniumTestCase.wait_for_value",
+          "AdminSeleniumTestCase",
+          "AdminSeleniumTestCase.admin_login"
+        ],
+        "distance": 2,
+        "via": "django/utils/translation/__init__.py",
+        "line": "31:         value that is not falsy. This method can be called, for example, after"
+      },
+      {
+        "path": "django/contrib/gis/db/models/fields.py",
+        "symbols": [
+          "BaseSpatialField.get_db_prep_value",
+          "BaseSpatialField.get_prep_value",
+          "BaseSpatialField.get_raster_prep_value",
+          "BaseSpatialField.get_placeholder"
+        ],
+        "distance": 2,
+        "via": "django/utils/translation/__init__.py",
+        "line": "133:         account the SRID set for the field. For example, if the input geometry"
+      },
+      {
+        "path": "django/forms/widgets.py",
+        "symbols": [
+          "CheckboxInput.format_value",
+          "CheckboxInput.get_context",
+          "CheckboxInput.value_from_datadict",
+          "CheckboxInput.value_omitted_from_data"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "78:         return mark_safe('\\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))"
+      },
+      {
+        "path": "django/core/management/commands/makemigrations.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle",
+          "Command.handle_merge"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "188:         Take a changes dict and write them out as migration files."
+      },
+      {
+        "path": "django/forms/forms.py",
+        "symbols": [
+          "BaseForm.get_initial_for_field",
+          "BaseForm",
+          "BaseForm.__getitem__",
+          "BaseForm.__init__"
+        ],
+        "distance": 2,
+        "via": "django/utils/datastructures.py",
+        "line": "393:                 self.cleaned_data[name] = value"
+      },
+      {
+        "path": "django/db/migrations/executor.py",
+        "symbols": [
+          "MigrationExecutor",
+          "MigrationExecutor.__init__",
+          "MigrationExecutor._create_project_state",
+          "MigrationExecutor._migrate_all_backwards"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "87:         (un)applied and in a second step run all the database operations."
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/views/debug.py",
+      "path": "django/template/defaultfilters.py",
+      "direction": "imports",
+      "importer": "django/views/debug.py",
+      "imported": "django/template/defaultfilters.py",
+      "name": "django.template.defaultfilters",
+      "line": 10,
+      "source": "from django.template.defaultfilters import pprint",
+      "symbols": [
+        "escape_filter",
+        "escapejs_filter",
+        "get_digit",
+        "linebreaks_filter"
+      ],
+      "line_hint": "449:     individually, as safe, after converting them to strings. Return a list"
+    },
+    {
+      "id": 2,
+      "from": "django/utils/encoding.py",
+      "path": "django/db/backends/oracle/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/base.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 17,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "FormatStylePlaceholderCursor._get_decimal_converter",
+        "_UninitializedOperatorsDescriptor.__get__"
+      ],
+      "line_hint": "52: # Some of these import cx_Oracle, so import them after checking if it's installed."
+    },
+    {
+      "id": 3,
+      "from": "django/views/debug.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/views/debug.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 7,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "LazySettings",
+        "LazySettings.MEDIA_URL",
+        "LazySettings.PASSWORD_RESET_TIMEOUT_DAYS",
+        "LazySettings.STATIC_URL"
+      ],
+      "line_hint": "190:             raise ImproperlyConfigured(\"The SECRET_KEY setting must not be empty.\")"
+    },
+    {
+      "id": 4,
+      "from": "django/utils/encoding.py",
+      "path": "django/utils/cache.py",
+      "direction": "imported_by",
+      "importer": "django/utils/cache.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 26,
+      "source": "from django.utils.encoding import iri_to_uri",
+      "symbols": [
+        "get_cache_key",
+        "get_conditional_response",
+        "get_max_age",
+        "_generate_cache_header_key"
+      ],
+      "line_hint": "369:     Learn what headers to take into account for some request URL from the"
+    },
+    {
+      "id": 5,
+      "from": "django/template/base.py",
+      "path": "django/utils/html.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/html.py",
+      "name": "django.utils.html",
+      "line": 60,
+      "source": "from django.utils.html import conditional_escape, escape",
+      "symbols": [
+        "MLStripper.get_data",
+        "html_safe",
+        "DOTS",
+        "MLStripper"
+      ],
+      "line_hint": "226:         # urlencode will take care of quoting"
+    },
+    {
+      "id": 6,
+      "from": "django/views/debug.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/views/debug.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 13,
+      "source": "from django.utils.datastructures import MultiValueDict",
+      "symbols": [
+        "MultiValueDict.get",
+        "MultiValueDict.values",
+        "MultiValueDict",
+        "MultiValueDict.__copy__"
+      ],
+      "line_hint": "259:     The prefix is removed before looking up the real value."
+    },
+    {
+      "id": 7,
+      "from": "django/http/request.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 21,
+      "source": "from django.utils.functional import cached_property",
+      "symbols": [
+        "cached_property.__get__",
+        "classproperty.__get__",
+        "LazyObject",
+        "LazyObject.__copy__"
+      ],
+      "line_hint": "408:     Split the values into two sets, based on the return value of the function"
+    },
+    {
+      "id": 8,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/mail/message.py",
+      "direction": "imported_by",
+      "importer": "django/core/mail/message.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 19,
+      "source": "from django.utils.encoding import force_str, punycode",
+      "symbols": [
+        "EmailMessage.get_connection",
+        "SafeMIMEMessage",
+        "SafeMIMEMessage.__setitem__",
+        "SafeMIMEMultipart"
+      ],
+      "line_hint": "82:             token, rest = parser.get_mailbox(addr)"
+    },
+    {
+      "id": 9,
+      "from": "django/http/request.py",
+      "path": "django/http/multipartparser.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/http/multipartparser.py",
+      "name": "django.http.multipartparser",
+      "line": 15,
+      "source": "from django.http.multipartparser import MultiPartParser, MultiPartParserError",
+      "symbols": [
+        "BoundaryIter",
+        "BoundaryIter.__init__",
+        "BoundaryIter.__iter__",
+        "BoundaryIter.__next__"
+      ],
+      "line_hint": "267:                         # Just use up the rest of this file..."
+    },
+    {
+      "id": 10,
+      "from": "django/views/debug.py",
+      "path": "django/core/handlers/exception.py",
+      "direction": "imported_by",
+      "importer": "django/core/handlers/exception.py",
+      "imported": "django/views/debug.py",
+      "name": "django.views.debug",
+      "line": 18,
+      "source": "from django.views import debug",
+      "symbols": [
+        "get_exception_response",
+        "convert_exception_to_response",
+        "handle_uncaught_exception",
+        "response_for_exception"
+      ],
+      "line_hint": "18: from django.views import debug"
+    },
+    {
+      "id": 11,
+      "from": "django/http/request.py",
+      "path": "django/utils/http.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/utils/http.py",
+      "name": "django.utils.http",
+      "line": 22,
+      "source": "from django.utils.http import is_same_domain, limited_parse_qsl",
+      "symbols": [
+        "is_safe_url",
+        "parse_http_date_safe",
+        "ASCTIME_DATE",
+        "ETAG_MATCH"
+      ],
+      "line_hint": "290:     ``foo.example.com``). Anything else is an exact string match."
+    },
+    {
+      "id": 12,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/management/utils.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/utils.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 8,
+      "source": "from django.utils.encoding import DEFAULT_LOCALE_ENCODING",
+      "symbols": [
+        "get_random_secret_key",
+        "get_command_line_option",
+        "find_command",
+        "handle_extensions"
+      ],
+      "line_hint": "79:     Return a 50 character random string usable as a SECRET_KEY setting value."
+    },
+    {
+      "id": 13,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/utils/layermapping.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/utils/layermapping.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 23,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "InvalidDecimal",
+        "InvalidInteger",
+        "InvalidString",
+        "LayerMapError"
+      ],
+      "line_hint": "500:            interval. For example, if step=1000, a commit would occur after"
+    },
+    {
+      "id": 14,
+      "from": "django/utils/encoding.py",
+      "path": "django/db/models/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 35,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "Model._get_FIELD_display",
+        "Model._get_next_or_previous_by_FIELD",
+        "Model._get_next_or_previous_in_order",
+        "Model._get_pk_val"
+      ],
+      "line_hint": "906:             # case we just say the update succeeded. Another case ending up here"
+    },
+    {
+      "id": 15,
+      "from": "django/template/base.py",
+      "path": "django/template/library.py",
+      "direction": "imported_by",
+      "importer": "django/template/library.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 8,
+      "source": "from .base import Node, Template, token_kwargs",
+      "symbols": [
+        "Library.filter",
+        "Library.filter_function",
+        "TagHelperNode.get_resolved_arguments",
+        "InclusionNode"
+      ],
+      "line_hint": "56:         Register a callable as a template filter. Example:"
+    },
+    {
+      "id": 16,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/flatpages/views.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/flatpages/views.py",
+      "imported": "django/contrib/auth/views.py",
+      "name": "django.contrib.auth.views",
+      "line": 56,
+      "source": "        from django.contrib.auth.views import redirect_to_login",
+      "symbols": [
+        "DEFAULT_TEMPLATE",
+        "flatpage",
+        "render_flatpage"
+      ],
+      "line_hint": "15: # to use @csrf_protect, in case the template needs {% csrf_token %}."
+    },
+    {
+      "id": 17,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/serializers/python.py",
+      "direction": "imported_by",
+      "importer": "django/core/serializers/python.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 10,
+      "source": "from django.utils.encoding import is_protected_type",
+      "symbols": [
+        "Serializer._value_from_field",
+        "Serializer.get_dump_object",
+        "_get_model",
+        "Deserializer"
+      ],
+      "line_hint": "89:         # Look up the model and starting build a dict of data for it."
+    },
+    {
+      "id": 18,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/admin/sites.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/contrib/auth/views.py",
+      "name": "django.contrib.auth.views",
+      "line": 226,
+      "source": "                from django.contrib.auth.views import redirect_to_login",
+      "symbols": [
+        "AdminSite._build_app_dict",
+        "AdminSite.empty_value_display",
+        "AdminSite.empty_value_display",
+        "AdminSite.get_action"
+      ],
+      "line_hint": "77:         app_configs = set(app_configs)  # Speed up lookups below"
+    },
+    {
+      "id": 19,
+      "from": "django/views/debug.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/views/debug.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 15,
+      "source": "from django.utils.module_loading import import_string",
+      "symbols": [
+        "autodiscover_modules",
+        "import_string",
+        "module_dir",
+        "module_has_submodule"
+      ],
+      "line_hint": "56:                 # Decide whether to bubble up this error. If the app just"
+    },
+    {
+      "id": 20,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/auth/forms.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/contrib/auth/forms.py",
+      "name": "django.contrib.auth.forms",
+      "line": 10,
+      "source": "from django.contrib.auth.forms import (",
+      "symbols": [
+        "AuthenticationForm.get_invalid_login_error",
+        "AuthenticationForm.get_user",
+        "PasswordResetForm.get_users",
+        "ReadOnlyPasswordHashWidget.get_context"
+      ],
+      "line_hint": "113:         password1 = self.cleaned_data.get(\"password1\")"
+    },
+    {
+      "id": 21,
+      "from": "django/template/base.py",
+      "path": "django/template/context.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/template/context.py",
+      "name": "django.template.context",
+      "line": 58,
+      "source": "from django.template.context import BaseContext",
+      "symbols": [
+        "BaseContext.get",
+        "ContextDict",
+        "ContextDict.__enter__",
+        "ContextDict.__exit__"
+      ],
+      "line_hint": "230:         # (so that context processors don't overwrite them)"
+    },
+    {
+      "id": 22,
+      "from": "django/http/request.py",
+      "path": "django/core/signing.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/core/signing.py",
+      "name": "django.core.signing",
+      "line": 10,
+      "source": "from django.core import signing",
+      "symbols": [
+        "get_cookie_signer",
+        "BadSignature",
+        "JSONSerializer",
+        "JSONSerializer.dumps"
+      ],
+      "line_hint": "77:     key = force_bytes(settings.SECRET_KEY)  # SECRET_KEY may be str or bytes."
+    },
+    {
+      "id": 23,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/management/commands/makemessages.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemessages.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 16,
+      "source": "from django.utils.encoding import DEFAULT_LOCALE_ENCODING",
+      "symbols": [
+        "Command.settings_available",
+        "BuildFile",
+        "BuildFile.__init__",
+        "BuildFile.cleanup"
+      ],
+      "line_hint": "257:             help=\"Don't break long message lines into several lines.\","
+    },
+    {
+      "id": 24,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/raster/band.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/raster/band.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 7,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "GDALBand.description",
+        "GDALBand.nodata_value",
+        "GDALBand.nodata_value",
+        "BandList"
+      ],
+      "line_hint": "90:             # existing PAM file to take the values from."
+    },
+    {
+      "id": 25,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/auth/__init__.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/contrib/auth/__init__.py",
+      "name": "django.contrib.auth",
+      "line": 5,
+      "source": "from django.contrib.auth import (",
+      "symbols": [
+        "_get_backends",
+        "_get_user_session_key",
+        "get_backends",
+        "get_permission_codename"
+      ],
+      "line_hint": "47:     SENSITIVE_CREDENTIALS = re.compile('api|token|key|secret|password|signature', re.I)"
+    },
+    {
+      "id": 26,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/auth/tokens.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/contrib/auth/tokens.py",
+      "name": "django.contrib.auth.tokens",
+      "line": 13,
+      "source": "from django.contrib.auth.tokens import default_token_generator",
+      "symbols": [
+        "PasswordResetTokenGenerator._make_hash_value",
+        "PasswordResetTokenGenerator",
+        "PasswordResetTokenGenerator._make_token_with_timestamp",
+        "PasswordResetTokenGenerator._now"
+      ],
+      "line_hint": "86:         attempts using the reset token, provided the secret isn't compromised."
+    },
+    {
+      "id": 27,
+      "from": "django/template/base.py",
+      "path": "django/template/loader_tags.py",
+      "direction": "imported_by",
+      "importer": "django/template/loader_tags.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 6,
+      "source": "from .base import (",
+      "symbols": [
+        "BlockContext.get_block",
+        "ExtendsNode.get_parent",
+        "BLOCK_CONTEXT_KEY",
+        "BlockContext"
+      ],
+      "line_hint": "307:             value = token_kwargs(remaining_bits, parser, support_legacy=False)"
+    },
+    {
+      "id": 28,
+      "from": "django/template/base.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 63,
+      "source": "from django.utils.text import (",
+      "symbols": [
+        "camel_case_to_spaces",
+        "get_text_list",
+        "get_valid_filename",
+        "re_camel_case"
+      ],
+      "line_hint": "187:                 # Don't worry about non tags or tags after our truncate point"
+    },
+    {
+      "id": 29,
+      "from": "django/utils/encoding.py",
+      "path": "django/db/backends/base/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/base/operations.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 11,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "BaseDatabaseOperations._get_limit_offset_params",
+        "BaseDatabaseOperations.adapt_datefield_value",
+        "BaseDatabaseOperations.adapt_datetimefield_value",
+        "BaseDatabaseOperations.adapt_decimalfield_value"
+      ],
+      "line_hint": "253:         Given a cursor object that has just performed an INSERT statement into"
+    },
+    {
+      "id": 30,
+      "from": "django/conf/global_settings.py",
+      "path": "django/core/management/commands/diffsettings.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/diffsettings.py",
+      "imported": "django/conf/global_settings.py",
+      "name": "django.conf.global_settings",
+      "line": 42,
+      "source": "        from django.conf import settings, Settings, global_settings",
+      "symbols": [
+        "module_to_dict",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "line_hint": "34:                 \"setting, with the settings that don't appear in the defaults \""
+    },
+    {
+      "id": 31,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/raster/source.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/raster/source.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 20,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "GDALRaster",
+        "GDALRaster.__del__",
+        "GDALRaster.__init__",
+        "GDALRaster.__repr__"
+      ],
+      "line_hint": "243:         return force_str(capi.get_ds_description(self._ptr))"
+    },
+    {
+      "id": 32,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/datasource.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/datasource.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 43,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "DataSource",
+        "DataSource.__getitem__",
+        "DataSource.__init__",
+        "DataSource.__len__"
+      ],
+      "line_hint": "14:   ds = DataSource('/home/foo/bar.shp')"
+    },
+    {
+      "id": 33,
+      "from": "django/utils/encoding.py",
+      "path": "django/http/response.py",
+      "direction": "imported_by",
+      "importer": "django/http/response.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 18,
+      "source": "from django.utils.encoding import iri_to_uri",
+      "symbols": [
+        "HttpResponseBase.get",
+        "BadHeaderError",
+        "FileResponse",
+        "FileResponse.__init__"
+      ],
+      "line_hint": "547:     :param safe: Controls if only ``dict`` objects may be serialized. Defaults"
+    },
+    {
+      "id": 34,
+      "from": "django/template/base.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 67,
+      "source": "from django.utils.translation import gettext_lazy, pgettext_lazy",
+      "symbols": [
+        "get_language",
+        "get_language_bidi",
+        "get_language_from_path",
+        "get_language_from_request"
+      ],
+      "line_hint": "161:             def _get_number_value(self, values):"
+    },
+    {
+      "id": 35,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/handlers/wsgi.py",
+      "direction": "imported_by",
+      "importer": "django/core/handlers/wsgi.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 8,
+      "source": "from django.utils.encoding import repercent_broken_unicode",
+      "symbols": [
+        "WSGIRequest.GET",
+        "WSGIRequest._get_post",
+        "WSGIRequest._get_scheme",
+        "get_bytes_from_wsgi"
+      ],
+      "line_hint": "146:             # response.close instead which takes care of closing all files."
+    },
+    {
+      "id": 36,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/files/storage.py",
+      "direction": "imported_by",
+      "importer": "django/core/files/storage.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 14,
+      "source": "from django.utils.encoding import filepath_to_uri",
+      "symbols": [
+        "FileSystemStorage._value_or_setting",
+        "FileSystemStorage.get_accessed_time",
+        "FileSystemStorage.get_created_time",
+        "FileSystemStorage.get_modified_time"
+      ],
+      "line_hint": "210:         return self._value_or_setting(self._location, settings.MEDIA_ROOT)"
+    },
+    {
+      "id": 37,
+      "from": "django/http/request.py",
+      "path": "django/contrib/sites/models.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/sites/models.py",
+      "imported": "django/http/request.py",
+      "name": "django.http.request",
+      "line": 6,
+      "source": "from django.http.request import split_domain_port",
+      "symbols": [
+        "SiteManager._get_site_by_id",
+        "SiteManager._get_site_by_request",
+        "SiteManager.get_by_natural_key",
+        "SiteManager.get_current"
+      ],
+      "line_hint": "42:             # Fallback to looking up site after stripping port from the host."
+    },
+    {
+      "id": 38,
+      "from": "django/template/defaulttags.py",
+      "path": "django/template/smartif.py",
+      "direction": "imports",
+      "importer": "django/template/defaulttags.py",
+      "imported": "django/template/smartif.py",
+      "name": "django.template.smartif",
+      "line": 25,
+      "source": "from .smartif import IfParser, Literal",
+      "symbols": [
+        "EndToken",
+        "EndToken.nud",
+        "IfParser.next_token",
+        "IfParser.translate_token"
+      ],
+      "line_hint": "61:                 # most likely to get exceptions for things like {% if foo in bar"
+    },
+    {
+      "id": 39,
+      "from": "django/utils/encoding.py",
+      "path": "django/db/backends/mysql/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/operations.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 7,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "DatabaseOperations.adapt_datetimefield_value",
+        "DatabaseOperations.adapt_timefield_value",
+        "DatabaseOperations.convert_booleanfield_value",
+        "DatabaseOperations.convert_datetimefield_value"
+      ],
+      "line_hint": "167:         # See MySQLdb/cursors.py in the source distribution."
+    },
+    {
+      "id": 40,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/auth/urls.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/urls.py",
+      "imported": "django/contrib/auth/views.py",
+      "name": "django.contrib.auth.views",
+      "line": 6,
+      "source": "from django.contrib.auth import views",
+      "symbols": [
+        "urlpatterns"
+      ],
+      "line_hint": "1: # The views used below are normally mapped in django.contrib.admin.urls.py"
+    },
+    {
+      "id": 41,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/views/decorators/cache.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/views/decorators/cache.py",
+      "name": "django.views.decorators.cache",
+      "line": 24,
+      "source": "from django.views.decorators.cache import never_cache",
+      "symbols": [
+        "cache_control",
+        "cache_control._cache_controller",
+        "cache_control._cache_controller._cache_controlled",
+        "cache_page"
+      ],
+      "line_hint": "20:     into account on caching -- just like the middleware does."
+    },
+    {
+      "id": 42,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/geos/geometry.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/geos/geometry.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 21,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "GEOSGeometry",
+        "GEOSGeometry.__init__",
+        "GEOSGeometryBase",
+        "GEOSGeometryBase.__and__"
+      ],
+      "line_hint": "464:             # We don't care about SRID because CoordTransform presupposes"
+    },
+    {
+      "id": 43,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/field.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/field.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 7,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "Field.value",
+        "OFTDate.value",
+        "OFTDateTime.value",
+        "OFTInteger.value"
+      ],
+      "line_hint": "159:         except (TypeError, ValueError, GDALException):"
+    },
+    {
+      "id": 44,
+      "from": "django/utils/encoding.py",
+      "path": "django/db/backends/oracle/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 13,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "DatabaseOperations._get_no_autofield_sequence_name",
+        "DatabaseOperations._get_sequence_name",
+        "DatabaseOperations.adapt_datefield_value",
+        "DatabaseOperations.adapt_datetimefield_value"
+      ],
+      "line_hint": "137:         # Since `TimeField` values are stored as TIMESTAMP where only the date"
+    },
+    {
+      "id": 45,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/geometries.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/geometries.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 52,
+      "source": "from django.utils.encoding import force_bytes",
+      "symbols": [
+        "OGRGeometry._get_coord_dim",
+        "OGRGeometry._get_srid",
+        "OGRGeometry._get_srs",
+        "GEO_CLASSES"
+      ],
+      "line_hint": "106:         # Now checking the Geometry pointer before finishing initialization"
+    },
+    {
+      "id": 46,
+      "from": "django/utils/encoding.py",
+      "path": "django/templatetags/static.py",
+      "direction": "imported_by",
+      "importer": "django/templatetags/static.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 5,
+      "source": "from django.utils.encoding import iri_to_uri",
+      "symbols": [
+        "PrefixNode.handle_token",
+        "StaticNode.handle_token",
+        "get_media_prefix",
+        "get_static_prefix"
+      ],
+      "line_hint": "28:         # token.split_contents() isn't useful here because tags using this method don't accept variable as arguments"
+    },
+    {
+      "id": 47,
+      "from": "django/utils/encoding.py",
+      "path": "django/utils/crypto.py",
+      "direction": "imported_by",
+      "importer": "django/utils/crypto.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 11,
+      "source": "from django.utils.encoding import force_bytes",
+      "symbols": [
+        "get_random_string",
+        "InvalidAlgorithm",
+        "NOT_PROVIDED",
+        "constant_time_compare"
+      ],
+      "line_hint": "22:     secret (which defaults to settings.SECRET_KEY). Default algorithm is SHA1,"
+    },
+    {
+      "id": 48,
+      "from": "django/template/base.py",
+      "path": "django/utils/formats.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/formats.py",
+      "name": "django.utils.formats",
+      "line": 59,
+      "source": "from django.utils.formats import localize",
+      "symbols": [
+        "FORMAT_SETTINGS",
+        "get_format",
+        "get_format_lazy",
+        "get_format_modules"
+      ],
+      "line_hint": "249:                 # Special case where we suspect a dot meant decimal separator (see #22171)"
+    },
+    {
+      "id": 49,
+      "from": "django/http/request.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 11,
+      "source": "from django.core.exceptions import (",
+      "symbols": [
+        "ValidationError.message_dict",
+        "ValidationError.update_error_dict",
+        "AppRegistryNotReady",
+        "DisallowedHost"
+      ],
+      "line_hint": "134:                     self.error_list.extend(sum(message.error_dict.values(), []))"
+    },
+    {
+      "id": 50,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/contrib/auth/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/contrib/auth/decorators.py",
+      "name": "django.contrib.auth.decorators",
+      "line": 9,
+      "source": "from django.contrib.auth.decorators import login_required",
+      "symbols": [
+        "login_required",
+        "permission_required",
+        "permission_required.check_perms",
+        "user_passes_test"
+      ],
+      "line_hint": "68:         # In case the 403 handler should be called raise the exception"
+    },
+    {
+      "id": 51,
+      "from": "django/utils/encoding.py",
+      "path": "django/core/validators.py",
+      "direction": "imported_by",
+      "importer": "django/core/validators.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 8,
+      "source": "from django.utils.encoding import punycode",
+      "symbols": [
+        "EMPTY_VALUES",
+        "MaxValueValidator",
+        "MaxValueValidator.compare",
+        "MinValueValidator"
+      ],
+      "line_hint": "308:         cleaned = self.clean(value)"
+    },
+    {
+      "id": 52,
+      "from": "django/contrib/admindocs/views.py",
+      "path": "django/contrib/admindocs/utils.py",
+      "direction": "imports",
+      "importer": "django/contrib/admindocs/views.py",
+      "imported": "django/contrib/admindocs/utils.py",
+      "name": "django.contrib.admindocs.utils",
+      "line": 10,
+      "source": "from django.contrib.admindocs import utils",
+      "symbols": [
+        "get_view_name",
+        "ROLES",
+        "create_reference_role",
+        "create_reference_role._role"
+      ],
+      "line_hint": "91:     'view': '%s/views/%s/',"
+    },
+    {
+      "id": 53,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/driver.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/driver.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 6,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "Driver",
+        "Driver.__init__",
+        "Driver.__str__",
+        "Driver.driver_count"
+      ],
+      "line_hint": "42:             # Checking the alias dictionary (case-insensitive) to see if an"
+    },
+    {
+      "id": 54,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/utils/decorators.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/utils/decorators.py",
+      "name": "django.utils.decorators",
+      "line": 19,
+      "source": "from django.utils.decorators import method_decorator",
+      "symbols": [
+        "classonlymethod.__get__",
+        "_multi_decorate",
+        "_multi_decorate._wrapper",
+        "_update_method_wrapper"
+      ],
+      "line_hint": "1: \"Functions that help with dynamically creating decorators for views.\""
+    },
+    {
+      "id": 55,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/layer.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/layer.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 14,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "Layer._get_spatial_filter",
+        "Layer._set_spatial_filter",
+        "Layer.field_types",
+        "Layer.get_fields"
+      ],
+      "line_hint": "144:         Return a list of the types of fields in this Layer.  For example,"
+    },
+    {
+      "id": 56,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/views/generic/base.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/views/generic/base.py",
+      "name": "django.views.generic.base",
+      "line": 27,
+      "source": "from django.views.generic.base import TemplateView",
+      "symbols": [
+        "ContextMixin.get_context_data",
+        "RedirectView.get",
+        "RedirectView.get_redirect_url",
+        "TemplateResponseMixin.get_template_names"
+      ],
+      "line_hint": "36:     dispatch-by-method and simple sanity checking."
+    },
+    {
+      "id": 57,
+      "from": "django/views/debug.py",
+      "path": "django/utils/regex_helper.py",
+      "direction": "imports",
+      "importer": "django/views/debug.py",
+      "imported": "django/utils/regex_helper.py",
+      "name": "django.utils.regex_helper",
+      "line": 16,
+      "source": "from django.utils.regex_helper import _lazy_re_compile",
+      "symbols": [
+        "get_quantifier",
+        "Choice",
+        "ESCAPE_MAPPINGS",
+        "Group"
+      ],
+      "line_hint": "128:                         # Anything else, other than a named group, is something"
+    },
+    {
+      "id": 58,
+      "from": "django/template/base.py",
+      "path": "django/utils/safestring.py",
+      "direction": "imports",
+      "importer": "django/template/base.py",
+      "imported": "django/utils/safestring.py",
+      "name": "django.utils.safestring",
+      "line": 62,
+      "source": "from django.utils.safestring import SafeData, mark_safe",
+      "symbols": [
+        "SafeData",
+        "SafeData.__html__",
+        "SafeString",
+        "SafeString.__add__"
+      ],
+      "line_hint": "3: without further escaping in HTML. Marking something as a \"safe string\" means"
+    },
+    {
+      "id": 59,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/views/decorators/csrf.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/views/decorators/csrf.py",
+      "name": "django.views.decorators.csrf",
+      "line": 25,
+      "source": "from django.views.decorators.csrf import csrf_protect",
+      "symbols": [
+        "_EnsureCsrfToken",
+        "_EnsureCsrfToken._reject",
+        "requires_csrf_token",
+        "_EnsureCsrfCookie"
+      ],
+      "line_hint": "24: Use this decorator on views that need a correct csrf_token available to"
+    },
+    {
+      "id": 60,
+      "from": "django/template/base.py",
+      "path": "django/utils/translation/template.py",
+      "direction": "imported_by",
+      "importer": "django/utils/translation/template.py",
+      "imported": "django/template/base.py",
+      "name": "django.template.base",
+      "line": 4,
+      "source": "from django.template.base import TRANSLATOR_COMMENT_MARK, Lexer, TokenType",
+      "symbols": [
+        "blankout",
+        "block_re",
+        "constant_re",
+        "context_re"
+      ],
+      "line_hint": "37:     Turn a Django template into something that is understood by xgettext. It"
+    },
+    {
+      "id": 61,
+      "from": "django/utils/encoding.py",
+      "path": "django/contrib/gis/gdal/srs.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/gdal/srs.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 34,
+      "source": "from django.utils.encoding import force_bytes, force_str",
+      "symbols": [
+        "SpatialReference.attr_value",
+        "CoordTransform",
+        "CoordTransform.__init__",
+        "CoordTransform.__str__"
+      ],
+      "line_hint": "98:         where child is the index of the attribute in the WKT.  For example:"
+    },
+    {
+      "id": 62,
+      "from": "django/http/request.py",
+      "path": "django/core/files/uploadhandler.py",
+      "direction": "imports",
+      "importer": "django/http/request.py",
+      "imported": "django/core/files/uploadhandler.py",
+      "name": "django.core.files.uploadhandler",
+      "line": 14,
+      "source": "from django.core.files import uploadhandler",
+      "symbols": [
+        "UploadFileException",
+        "FileUploadHandler",
+        "FileUploadHandler.__init__",
+        "FileUploadHandler.file_complete"
+      ],
+      "line_hint": "34:         without consuming the rest of the upload. This will cause the browser to"
+    },
+    {
+      "id": 63,
+      "from": "django/core/checks/security/base.py",
+      "path": "django/core/checks/__init__.py",
+      "direction": "imports",
+      "importer": "django/core/checks/security/base.py",
+      "imported": "django/core/checks/__init__.py",
+      "name": "django.core.checks",
+      "line": 3,
+      "source": "from .. import Error, Tags, Warning, register",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "12: import django.core.checks.security.base  # NOQA isort:skip"
+    },
+    {
+      "id": 64,
+      "from": "django/contrib/auth/views.py",
+      "path": "django/shortcuts.py",
+      "direction": "imports",
+      "importer": "django/contrib/auth/views.py",
+      "imported": "django/shortcuts.py",
+      "name": "django.shortcuts",
+      "line": 17,
+      "source": "from django.shortcuts import resolve_url",
+      "symbols": [
+        "_get_queryset",
+        "get_list_or_404",
+        "get_object_or_404",
+        "redirect"
+      ],
+      "line_hint": "83:     Use filter() to return a list of objects, or raise a Http404 exception if"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Settings are cleaned insufficiently.\\nDescription\\n\\t\\nPosting publicly after checking with the rest of the security team.\\nI just ran into a case where django.views.debug.SafeExceptionReporterFilter.get_safe_settings() would return several un-cleansed values. Looking at cleanse_setting() I realized that we ​only take care of `dict`s but don't take other types of iterables into account but ​return them as-is.\\nExample:\\nIn my settings.py I have this:\\nMY_SETTING = {\\n\\t\\\"foo\\\": \\\"value\\\",\\n\\t\\\"secret\\\": \\\"value\\\",\\n\\t\\\"token\\\": \\\"value\\\",\\n\\t\\\"something\\\": [\\n\\t\\t{\\\"foo\\\": \\\"value\\\"},\\n\\t\\t{\\\"secret\\\": \\\"value\\\"},\\n\\t\\t{\\\"token\\\": \\\"value\\\"},\\n\\t],\\n\\t\\\"else\\\": [\\n\\t\\t[\\n\\t\\t\\t{\\\"foo\\\": \\\"value\\\"},\\n\\t\\t\\t{\\\"secret\\\": \\\"value\\\"},\\n\\t\\t\\t{\\\"token\\\": \\\"value\\\"},\\n\\t\\t],\\n\\t\\t[\\n\\t\\t\\t{\\\"foo\\\": \\\"value\\\"},\\n\\t\\t\\t{\\\"secret\\\": \\\"value\\\"},\\n\\t\\t\\t{\\\"token\\\": \\\"value\\\"},\\n\\t\\t],\\n\\t]\\n}\\nOn Django 3.0 and below:\\n>>> import pprint\\n>>> from django.views.debug import get_safe_settings\\n>>> pprint.pprint(get_safe_settings()[\\\"MY_SETTING\\\"])\\n{'else': [[{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\\n\\t\\t [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}]],\\n 'foo': 'value',\\n 'secret': '********************',\\n 'something': [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\\n 'token': '********************'}\\nOn Django 3.1 and up:\\n>>> from django.views.debug import SafeExceptionReporterFilter\\n>>> import pprint\\n>>> pprint.pprint(SafeExceptionReporterFilter().get_safe_settings()[\\\"MY_SETTING\\\"])\\n{'else': [[{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\\n\\t\\t [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}]],\\n 'foo': 'value',\\n 'secret': '********************',\\n 'something': [{'foo': 'value'}, {'secret': 'value'}, {'token': 'value'}],\\n 'token': '********************'}\\n\", \"initial_code\": [{\"path\": \"django/views/debug.py\", \"symbols\": [\"SafeExceptionReporterFilter.cleanse_setting\", \"SafeExceptionReporterFilter.cleanse_special_types\", \"SafeExceptionReporterFilter.get_cleansed_multivaluedict\", \"SafeExceptionReporterFilter.get_safe_settings\"], \"source\": \"89:             if self.hidden_settings.search(key):\\n90:                 cleansed = self.cleansed_substitute\\n91:             elif isinstance(value, dict):\\n92:                 cleansed = {k: self.cleanse_setting(k, v) for k, v in value.items()}\\n93:             else:\\n94:                 cleansed = value\\n95:         except TypeError:\\n219:             # Potentially cleanse the request and any MultiValueDicts if they\\n220:             # are one of the frame variables.\\n221:             for name, value in tb_frame.f_locals.items():\\n222:                 cleansed[name] = self.cleanse_special_types(request, value)\\n223: \\n224:         if (tb_frame.f_code.co_name == 'sensitive_variables_wrapper' and\\n225:                 'sensitive_variables_wrapper' in tb_frame.f_locals):\"}, {\"path\": \"django/conf/global_settings.py\", \"symbols\": [\"DEFAULT_EXCEPTION_REPORTER_FILTER\", \"DEFAULT_EXCEPTION_REPORTER\", \"DEBUG\", \"DEBUG_PROPAGATE_EXCEPTIONS\"], \"source\": \"429: # a tuple of (header_name, header_value). For any requests that come in with\\n430: # that header/value, request.is_secure() will return True.\\n431: # WARNING! Only set this if you fully understand what you're doing. Otherwise,\\n432: # you may be opening yourself up to a security risk.\\n433: SECURE_PROXY_SSL_HEADER = None\\n434: \\n435: ##############\\n573: \\n574: # Default exception reporter filter class used in case none has been\\n575: # specifically assigned to the HttpRequest instance.\\n576: DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'\\n577: \\n578: ###########\\n579: # TESTING #\"}, {\"path\": \"django/template/base.py\", \"symbols\": [\"Template.get_exception_info\", \"DebugLexer\", \"DebugLexer.tokenize\", \"FILTER_ARGUMENT_SEPARATOR\"], \"source\": \"193:             return parser.parse()\\n194:         except Exception as e:\\n195:             if self.engine.debug:\\n196:                 e.template_debug = self.get_exception_info(e, e.token)\\n197:             raise\\n198: \\n199:     def get_exception_info(self, exception, token):\\n905:             return self.render(context)\\n906:         except Exception as e:\\n907:             if context.template.engine.debug and not hasattr(e, 'template_debug'):\\n908:                 e.template_debug = context.render_context.template.get_exception_info(e, self.token)\\n909:             raise\\n910: \\n911:     def __iter__(self):\"}, {\"path\": \"django/http/request.py\", \"symbols\": [\"HttpRequest._get_full_path\", \"HttpRequest._get_raw_host\", \"HttpRequest._get_scheme\", \"HttpRequest.accepted_types\"], \"source\": \"14: from django.core.files import uploadhandler\\n15: from django.http.multipartparser import MultiPartParser, MultiPartParserError\\n16: from django.utils.datastructures import (\\n17:     CaseInsensitiveMapping, ImmutableList, MultiValueDict,\\n18: )\\n19: from django.utils.deprecation import RemovedInDjango40Warning\\n20: from django.utils.encoding import escape_uri_path, iri_to_uri\\n551:         \\\"\\\"\\\"\\n552:         Return an encoded string of all query string arguments.\\n553: \\n554:         `safe` specifies characters which don't require quoting, for example::\\n555: \\n556:             >>> q = QueryDict(mutable=True)\\n557:             >>> q['next'] = '/a&b/'\"}, {\"path\": \"django/templatetags/i18n.py\", \"symbols\": [\"BlockTranslateNode.render.render_value\", \"BlockTranslateNode.render_token_list\", \"GetAvailableLanguagesNode\", \"GetAvailableLanguagesNode.__init__\"], \"source\": \"417: \\n418:     Usage::\\n419: \\n420:         {% blocktranslate with bar=foo|filter boo=baz|filter %}\\n421:         This is {{ bar }} and {{ boo }}.\\n422:         {% endblocktranslate %}\\n423: \\n433: \\n434:     The \\\"var as value\\\" legacy format is still supported::\\n435: \\n436:         {% blocktranslate with foo|filter as bar and baz|filter as boo %}\\n437:         {% blocktranslate count var|length as count %}\\n438: \\n439:     The translated string can be stored in a variable using `asvar`::\"}, {\"path\": \"django/contrib/auth/views.py\", \"symbols\": [\"INTERNAL_RESET_SESSION_TOKEN\", \"LoginView.get_context_data\", \"LoginView.get_form_class\", \"LoginView.get_form_kwargs\"], \"source\": \"1: from urllib.parse import urlparse, urlunparse\\n2: \\n3: from django.conf import settings\\n4: # Avoid shadowing the login() and logout() views below.\\n5: from django.contrib.auth import (\\n6:     REDIRECT_FIELD_NAME, get_user_model, login as auth_login,\\n7:     logout as auth_logout, update_session_auth_hash,\\n23: from django.utils.translation import gettext_lazy as _\\n24: from django.views.decorators.cache import never_cache\\n25: from django.views.decorators.csrf import csrf_protect\\n26: from django.views.decorators.debug import sensitive_post_parameters\\n27: from django.views.generic.base import TemplateView\\n28: from django.views.generic.edit import FormView\\n29: \"}, {\"path\": \"django/template/defaulttags.py\", \"symbols\": [\"CsrfTokenNode\", \"CsrfTokenNode.render\", \"DebugNode\", \"DebugNode.render\"], \"source\": \"667:     template code.\\n668:     \\\"\\\"\\\"\\n669:     # token.split_contents() isn't useful here because this tag doesn't accept variable as arguments\\n670:     _, rest = token.contents.split(None, 1)\\n671:     filter_expr = parser.compile_filter(\\\"var|%s\\\" % (rest))\\n672:     for func, unused in filter_expr.filters:\\n673:         filter_name = getattr(func, '_filter_name', None)\\n907:     In the above, if ``athlete_list`` is not empty, the number of athletes will\\n908:     be displayed by the ``{{ athlete_list|count }}`` variable.\\n909: \\n910:     The ``if`` tag may take one or several `` {% elif %}`` clauses, as well as\\n911:     an ``{% else %}`` clause that will be displayed if all previous conditions\\n912:     fail. These clauses are optional.\\n913: \"}, {\"path\": \"django/core/checks/security/base.py\", \"symbols\": [\"REFERRER_POLICY_VALUES\", \"SECRET_KEY_MIN_LENGTH\", \"SECRET_KEY_MIN_UNIQUE_CHARACTERS\", \"_security_middleware\"], \"source\": \"33: W004 = Warning(\\n34:     \\\"You have not set a value for the SECURE_HSTS_SECONDS setting. \\\"\\n35:     \\\"If your entire site is served only over SSL, you may want to consider \\\"\\n36:     \\\"setting a value and enabling HTTP Strict Transport Security. \\\"\\n37:     \\\"Be sure to read the documentation first; enabling HSTS carelessly \\\"\\n38:     \\\"can cause serious, irreversible problems.\\\",\\n39:     id='security.W004',\\n69: W009 = Warning(\\n70:     \\\"Your SECRET_KEY has less than %(min_length)s characters or less than \\\"\\n71:     \\\"%(min_unique_chars)s unique characters. Please generate a long and random \\\"\\n72:     \\\"SECRET_KEY, otherwise many of Django's security-critical features will be \\\"\\n73:     \\\"vulnerable to attack.\\\" % {\\n74:         'min_length': SECRET_KEY_MIN_LENGTH,\\n75:         'min_unique_chars': SECRET_KEY_MIN_UNIQUE_CHARACTERS,\"}, {\"path\": \"django/contrib/admindocs/views.py\", \"symbols\": [\"TemplateFilterIndexView.get_context_data\", \"BaseAdminDocsView.get_context_data\", \"ModelDetailView.get_context_data\", \"ModelIndexView.get_context_data\"], \"source\": \"368:     descriptions can contain format strings, which will be interpolated with\\n369:     the values of field.__dict__ before being output.\\n370:     \\\"\\\"\\\"\\n371:     return field.description % field.__dict__\\n372: \\n373: \\n374: def extract_views_from_urlpatterns(urlpatterns, base='', namespace=None):\\n401: \\n402: def simplify_regex(pattern):\\n403:     r\\\"\\\"\\\"\\n404:     Clean up urlpattern regexes into something more readable by humans. For\\n405:     example, turn \\\"^(?P<sport_slug>\\\\w+)/athletes/(?P<athlete_slug>\\\\w+)/$\\\"\\n406:     into \\\"/<sport_slug>/athletes/<athlete_slug>/\\\".\\n407:     \\\"\\\"\\\"\"}, {\"path\": \"django/utils/encoding.py\", \"symbols\": [\"DjangoUnicodeDecodeError\", \"DjangoUnicodeDecodeError.__init__\", \"DjangoUnicodeDecodeError.__str__\", \"_PROTECTED_TYPES\"], \"source\": \"124:     since the input is assumed to be a string rather than an arbitrary byte\\n125:     stream.\\n126: \\n127:     Take an IRI (string or UTF-8 bytes, e.g. '/I ♥ Django/' or\\n128:     b'/I \\\\xe2\\\\x99\\\\xa5 Django/') and return a string containing the encoded\\n129:     result with ASCII chars only (e.g. '/I%20%E2%99%A5%20Django/').\\n130:     \\\"\\\"\\\"\\n180:     uri = force_bytes(uri)\\n181:     # Fast selective unqote: First, split on '%' and then starting with the\\n182:     # second block, decode the first 2 bytes if they represent a hex code to\\n183:     # decode. The rest of the block is the part after '%AB', not containing\\n184:     # any '%'. Add that to the output without further processing.\\n185:     bits = uri.split(b'%')\\n186:     if len(bits) == 1:\"}], \"actions\": [{\"id\": 1, \"from\": \"django/views/debug.py\", \"path\": \"django/template/defaultfilters.py\", \"direction\": \"imports\", \"importer\": \"django/views/debug.py\", \"imported\": \"django/template/defaultfilters.py\", \"name\": \"django.template.defaultfilters\", \"line\": 10, \"source\": \"from django.template.defaultfilters import pprint\", \"symbols\": [\"escape_filter\", \"escapejs_filter\", \"get_digit\", \"linebreaks_filter\"], \"line_hint\": \"449:     individually, as safe, after converting them to strings. Return a list\"}, {\"id\": 2, \"from\": \"django/utils/encoding.py\", \"path\": \"django/db/backends/oracle/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/base.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 17, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"FormatStylePlaceholderCursor._get_decimal_converter\", \"_UninitializedOperatorsDescriptor.__get__\"], \"line_hint\": \"52: # Some of these import cx_Oracle, so import them after checking if it's installed.\"}, {\"id\": 3, \"from\": \"django/views/debug.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/views/debug.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 7, \"source\": \"from django.conf import settings\", \"symbols\": [\"LazySettings\", \"LazySettings.MEDIA_URL\", \"LazySettings.PASSWORD_RESET_TIMEOUT_DAYS\", \"LazySettings.STATIC_URL\"], \"line_hint\": \"190:             raise ImproperlyConfigured(\\\"The SECRET_KEY setting must not be empty.\\\")\"}, {\"id\": 4, \"from\": \"django/utils/encoding.py\", \"path\": \"django/utils/cache.py\", \"direction\": \"imported_by\", \"importer\": \"django/utils/cache.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 26, \"source\": \"from django.utils.encoding import iri_to_uri\", \"symbols\": [\"get_cache_key\", \"get_conditional_response\", \"get_max_age\", \"_generate_cache_header_key\"], \"line_hint\": \"369:     Learn what headers to take into account for some request URL from the\"}, {\"id\": 5, \"from\": \"django/template/base.py\", \"path\": \"django/utils/html.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/html.py\", \"name\": \"django.utils.html\", \"line\": 60, \"source\": \"from django.utils.html import conditional_escape, escape\", \"symbols\": [\"MLStripper.get_data\", \"html_safe\", \"DOTS\", \"MLStripper\"], \"line_hint\": \"226:         # urlencode will take care of quoting\"}, {\"id\": 6, \"from\": \"django/views/debug.py\", \"path\": \"django/utils/datastructures.py\", \"direction\": \"imports\", \"importer\": \"django/views/debug.py\", \"imported\": \"django/utils/datastructures.py\", \"name\": \"django.utils.datastructures\", \"line\": 13, \"source\": \"from django.utils.datastructures import MultiValueDict\", \"symbols\": [\"MultiValueDict.get\", \"MultiValueDict.values\", \"MultiValueDict\", \"MultiValueDict.__copy__\"], \"line_hint\": \"259:     The prefix is removed before looking up the real value.\"}, {\"id\": 7, \"from\": \"django/http/request.py\", \"path\": \"django/utils/functional.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/utils/functional.py\", \"name\": \"django.utils.functional\", \"line\": 21, \"source\": \"from django.utils.functional import cached_property\", \"symbols\": [\"cached_property.__get__\", \"classproperty.__get__\", \"LazyObject\", \"LazyObject.__copy__\"], \"line_hint\": \"408:     Split the values into two sets, based on the return value of the function\"}, {\"id\": 8, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/mail/message.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/mail/message.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 19, \"source\": \"from django.utils.encoding import force_str, punycode\", \"symbols\": [\"EmailMessage.get_connection\", \"SafeMIMEMessage\", \"SafeMIMEMessage.__setitem__\", \"SafeMIMEMultipart\"], \"line_hint\": \"82:             token, rest = parser.get_mailbox(addr)\"}, {\"id\": 9, \"from\": \"django/http/request.py\", \"path\": \"django/http/multipartparser.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/http/multipartparser.py\", \"name\": \"django.http.multipartparser\", \"line\": 15, \"source\": \"from django.http.multipartparser import MultiPartParser, MultiPartParserError\", \"symbols\": [\"BoundaryIter\", \"BoundaryIter.__init__\", \"BoundaryIter.__iter__\", \"BoundaryIter.__next__\"], \"line_hint\": \"267:                         # Just use up the rest of this file...\"}, {\"id\": 10, \"from\": \"django/views/debug.py\", \"path\": \"django/core/handlers/exception.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/handlers/exception.py\", \"imported\": \"django/views/debug.py\", \"name\": \"django.views.debug\", \"line\": 18, \"source\": \"from django.views import debug\", \"symbols\": [\"get_exception_response\", \"convert_exception_to_response\", \"handle_uncaught_exception\", \"response_for_exception\"], \"line_hint\": \"18: from django.views import debug\"}, {\"id\": 11, \"from\": \"django/http/request.py\", \"path\": \"django/utils/http.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/utils/http.py\", \"name\": \"django.utils.http\", \"line\": 22, \"source\": \"from django.utils.http import is_same_domain, limited_parse_qsl\", \"symbols\": [\"is_safe_url\", \"parse_http_date_safe\", \"ASCTIME_DATE\", \"ETAG_MATCH\"], \"line_hint\": \"290:     ``foo.example.com``). Anything else is an exact string match.\"}, {\"id\": 12, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/management/utils.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/utils.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 8, \"source\": \"from django.utils.encoding import DEFAULT_LOCALE_ENCODING\", \"symbols\": [\"get_random_secret_key\", \"get_command_line_option\", \"find_command\", \"handle_extensions\"], \"line_hint\": \"79:     Return a 50 character random string usable as a SECRET_KEY setting value.\"}, {\"id\": 13, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/utils/layermapping.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/utils/layermapping.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 23, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"InvalidDecimal\", \"InvalidInteger\", \"InvalidString\", \"LayerMapError\"], \"line_hint\": \"500:            interval. For example, if step=1000, a commit would occur after\"}, {\"id\": 14, \"from\": \"django/utils/encoding.py\", \"path\": \"django/db/models/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 35, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"Model._get_FIELD_display\", \"Model._get_next_or_previous_by_FIELD\", \"Model._get_next_or_previous_in_order\", \"Model._get_pk_val\"], \"line_hint\": \"906:             # case we just say the update succeeded. Another case ending up here\"}, {\"id\": 15, \"from\": \"django/template/base.py\", \"path\": \"django/template/library.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/library.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 8, \"source\": \"from .base import Node, Template, token_kwargs\", \"symbols\": [\"Library.filter\", \"Library.filter_function\", \"TagHelperNode.get_resolved_arguments\", \"InclusionNode\"], \"line_hint\": \"56:         Register a callable as a template filter. Example:\"}, {\"id\": 16, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/flatpages/views.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/flatpages/views.py\", \"imported\": \"django/contrib/auth/views.py\", \"name\": \"django.contrib.auth.views\", \"line\": 56, \"source\": \"        from django.contrib.auth.views import redirect_to_login\", \"symbols\": [\"DEFAULT_TEMPLATE\", \"flatpage\", \"render_flatpage\"], \"line_hint\": \"15: # to use @csrf_protect, in case the template needs {% csrf_token %}.\"}, {\"id\": 17, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/serializers/python.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/serializers/python.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 10, \"source\": \"from django.utils.encoding import is_protected_type\", \"symbols\": [\"Serializer._value_from_field\", \"Serializer.get_dump_object\", \"_get_model\", \"Deserializer\"], \"line_hint\": \"89:         # Look up the model and starting build a dict of data for it.\"}, {\"id\": 18, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/admin/sites.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/contrib/auth/views.py\", \"name\": \"django.contrib.auth.views\", \"line\": 226, \"source\": \"                from django.contrib.auth.views import redirect_to_login\", \"symbols\": [\"AdminSite._build_app_dict\", \"AdminSite.empty_value_display\", \"AdminSite.empty_value_display\", \"AdminSite.get_action\"], \"line_hint\": \"77:         app_configs = set(app_configs)  # Speed up lookups below\"}, {\"id\": 19, \"from\": \"django/views/debug.py\", \"path\": \"django/utils/module_loading.py\", \"direction\": \"imports\", \"importer\": \"django/views/debug.py\", \"imported\": \"django/utils/module_loading.py\", \"name\": \"django.utils.module_loading\", \"line\": 15, \"source\": \"from django.utils.module_loading import import_string\", \"symbols\": [\"autodiscover_modules\", \"import_string\", \"module_dir\", \"module_has_submodule\"], \"line_hint\": \"56:                 # Decide whether to bubble up this error. If the app just\"}, {\"id\": 20, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/auth/forms.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/contrib/auth/forms.py\", \"name\": \"django.contrib.auth.forms\", \"line\": 10, \"source\": \"from django.contrib.auth.forms import (\", \"symbols\": [\"AuthenticationForm.get_invalid_login_error\", \"AuthenticationForm.get_user\", \"PasswordResetForm.get_users\", \"ReadOnlyPasswordHashWidget.get_context\"], \"line_hint\": \"113:         password1 = self.cleaned_data.get(\\\"password1\\\")\"}, {\"id\": 21, \"from\": \"django/template/base.py\", \"path\": \"django/template/context.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/template/context.py\", \"name\": \"django.template.context\", \"line\": 58, \"source\": \"from django.template.context import BaseContext\", \"symbols\": [\"BaseContext.get\", \"ContextDict\", \"ContextDict.__enter__\", \"ContextDict.__exit__\"], \"line_hint\": \"230:         # (so that context processors don't overwrite them)\"}, {\"id\": 22, \"from\": \"django/http/request.py\", \"path\": \"django/core/signing.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/core/signing.py\", \"name\": \"django.core.signing\", \"line\": 10, \"source\": \"from django.core import signing\", \"symbols\": [\"get_cookie_signer\", \"BadSignature\", \"JSONSerializer\", \"JSONSerializer.dumps\"], \"line_hint\": \"77:     key = force_bytes(settings.SECRET_KEY)  # SECRET_KEY may be str or bytes.\"}, {\"id\": 23, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/management/commands/makemessages.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/makemessages.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 16, \"source\": \"from django.utils.encoding import DEFAULT_LOCALE_ENCODING\", \"symbols\": [\"Command.settings_available\", \"BuildFile\", \"BuildFile.__init__\", \"BuildFile.cleanup\"], \"line_hint\": \"257:             help=\\\"Don't break long message lines into several lines.\\\",\"}, {\"id\": 24, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/raster/band.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/raster/band.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 7, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"GDALBand.description\", \"GDALBand.nodata_value\", \"GDALBand.nodata_value\", \"BandList\"], \"line_hint\": \"90:             # existing PAM file to take the values from.\"}, {\"id\": 25, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/auth/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/contrib/auth/__init__.py\", \"name\": \"django.contrib.auth\", \"line\": 5, \"source\": \"from django.contrib.auth import (\", \"symbols\": [\"_get_backends\", \"_get_user_session_key\", \"get_backends\", \"get_permission_codename\"], \"line_hint\": \"47:     SENSITIVE_CREDENTIALS = re.compile('api|token|key|secret|password|signature', re.I)\"}, {\"id\": 26, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/auth/tokens.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/contrib/auth/tokens.py\", \"name\": \"django.contrib.auth.tokens\", \"line\": 13, \"source\": \"from django.contrib.auth.tokens import default_token_generator\", \"symbols\": [\"PasswordResetTokenGenerator._make_hash_value\", \"PasswordResetTokenGenerator\", \"PasswordResetTokenGenerator._make_token_with_timestamp\", \"PasswordResetTokenGenerator._now\"], \"line_hint\": \"86:         attempts using the reset token, provided the secret isn't compromised.\"}, {\"id\": 27, \"from\": \"django/template/base.py\", \"path\": \"django/template/loader_tags.py\", \"direction\": \"imported_by\", \"importer\": \"django/template/loader_tags.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 6, \"source\": \"from .base import (\", \"symbols\": [\"BlockContext.get_block\", \"ExtendsNode.get_parent\", \"BLOCK_CONTEXT_KEY\", \"BlockContext\"], \"line_hint\": \"307:             value = token_kwargs(remaining_bits, parser, support_legacy=False)\"}, {\"id\": 28, \"from\": \"django/template/base.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 63, \"source\": \"from django.utils.text import (\", \"symbols\": [\"camel_case_to_spaces\", \"get_text_list\", \"get_valid_filename\", \"re_camel_case\"], \"line_hint\": \"187:                 # Don't worry about non tags or tags after our truncate point\"}, {\"id\": 29, \"from\": \"django/utils/encoding.py\", \"path\": \"django/db/backends/base/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/base/operations.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 11, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"BaseDatabaseOperations._get_limit_offset_params\", \"BaseDatabaseOperations.adapt_datefield_value\", \"BaseDatabaseOperations.adapt_datetimefield_value\", \"BaseDatabaseOperations.adapt_decimalfield_value\"], \"line_hint\": \"253:         Given a cursor object that has just performed an INSERT statement into\"}, {\"id\": 30, \"from\": \"django/conf/global_settings.py\", \"path\": \"django/core/management/commands/diffsettings.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/diffsettings.py\", \"imported\": \"django/conf/global_settings.py\", \"name\": \"django.conf.global_settings\", \"line\": 42, \"source\": \"        from django.conf import settings, Settings, global_settings\", \"symbols\": [\"module_to_dict\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"line_hint\": \"34:                 \\\"setting, with the settings that don't appear in the defaults \\\"\"}, {\"id\": 31, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/raster/source.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/raster/source.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 20, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"GDALRaster\", \"GDALRaster.__del__\", \"GDALRaster.__init__\", \"GDALRaster.__repr__\"], \"line_hint\": \"243:         return force_str(capi.get_ds_description(self._ptr))\"}, {\"id\": 32, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/datasource.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/datasource.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 43, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"DataSource\", \"DataSource.__getitem__\", \"DataSource.__init__\", \"DataSource.__len__\"], \"line_hint\": \"14:   ds = DataSource('/home/foo/bar.shp')\"}, {\"id\": 33, \"from\": \"django/utils/encoding.py\", \"path\": \"django/http/response.py\", \"direction\": \"imported_by\", \"importer\": \"django/http/response.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 18, \"source\": \"from django.utils.encoding import iri_to_uri\", \"symbols\": [\"HttpResponseBase.get\", \"BadHeaderError\", \"FileResponse\", \"FileResponse.__init__\"], \"line_hint\": \"547:     :param safe: Controls if only ``dict`` objects may be serialized. Defaults\"}, {\"id\": 34, \"from\": \"django/template/base.py\", \"path\": \"django/utils/translation/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/translation/__init__.py\", \"name\": \"django.utils.translation\", \"line\": 67, \"source\": \"from django.utils.translation import gettext_lazy, pgettext_lazy\", \"symbols\": [\"get_language\", \"get_language_bidi\", \"get_language_from_path\", \"get_language_from_request\"], \"line_hint\": \"161:             def _get_number_value(self, values):\"}, {\"id\": 35, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/handlers/wsgi.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/handlers/wsgi.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 8, \"source\": \"from django.utils.encoding import repercent_broken_unicode\", \"symbols\": [\"WSGIRequest.GET\", \"WSGIRequest._get_post\", \"WSGIRequest._get_scheme\", \"get_bytes_from_wsgi\"], \"line_hint\": \"146:             # response.close instead which takes care of closing all files.\"}, {\"id\": 36, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/files/storage.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/files/storage.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 14, \"source\": \"from django.utils.encoding import filepath_to_uri\", \"symbols\": [\"FileSystemStorage._value_or_setting\", \"FileSystemStorage.get_accessed_time\", \"FileSystemStorage.get_created_time\", \"FileSystemStorage.get_modified_time\"], \"line_hint\": \"210:         return self._value_or_setting(self._location, settings.MEDIA_ROOT)\"}, {\"id\": 37, \"from\": \"django/http/request.py\", \"path\": \"django/contrib/sites/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/sites/models.py\", \"imported\": \"django/http/request.py\", \"name\": \"django.http.request\", \"line\": 6, \"source\": \"from django.http.request import split_domain_port\", \"symbols\": [\"SiteManager._get_site_by_id\", \"SiteManager._get_site_by_request\", \"SiteManager.get_by_natural_key\", \"SiteManager.get_current\"], \"line_hint\": \"42:             # Fallback to looking up site after stripping port from the host.\"}, {\"id\": 38, \"from\": \"django/template/defaulttags.py\", \"path\": \"django/template/smartif.py\", \"direction\": \"imports\", \"importer\": \"django/template/defaulttags.py\", \"imported\": \"django/template/smartif.py\", \"name\": \"django.template.smartif\", \"line\": 25, \"source\": \"from .smartif import IfParser, Literal\", \"symbols\": [\"EndToken\", \"EndToken.nud\", \"IfParser.next_token\", \"IfParser.translate_token\"], \"line_hint\": \"61:                 # most likely to get exceptions for things like {% if foo in bar\"}, {\"id\": 39, \"from\": \"django/utils/encoding.py\", \"path\": \"django/db/backends/mysql/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/operations.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 7, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"DatabaseOperations.adapt_datetimefield_value\", \"DatabaseOperations.adapt_timefield_value\", \"DatabaseOperations.convert_booleanfield_value\", \"DatabaseOperations.convert_datetimefield_value\"], \"line_hint\": \"167:         # See MySQLdb/cursors.py in the source distribution.\"}, {\"id\": 40, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/auth/urls.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/urls.py\", \"imported\": \"django/contrib/auth/views.py\", \"name\": \"django.contrib.auth.views\", \"line\": 6, \"source\": \"from django.contrib.auth import views\", \"symbols\": [\"urlpatterns\"], \"line_hint\": \"1: # The views used below are normally mapped in django.contrib.admin.urls.py\"}, {\"id\": 41, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/views/decorators/cache.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/views/decorators/cache.py\", \"name\": \"django.views.decorators.cache\", \"line\": 24, \"source\": \"from django.views.decorators.cache import never_cache\", \"symbols\": [\"cache_control\", \"cache_control._cache_controller\", \"cache_control._cache_controller._cache_controlled\", \"cache_page\"], \"line_hint\": \"20:     into account on caching -- just like the middleware does.\"}, {\"id\": 42, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/geos/geometry.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/geos/geometry.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 21, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"GEOSGeometry\", \"GEOSGeometry.__init__\", \"GEOSGeometryBase\", \"GEOSGeometryBase.__and__\"], \"line_hint\": \"464:             # We don't care about SRID because CoordTransform presupposes\"}, {\"id\": 43, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/field.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/field.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 7, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"Field.value\", \"OFTDate.value\", \"OFTDateTime.value\", \"OFTInteger.value\"], \"line_hint\": \"159:         except (TypeError, ValueError, GDALException):\"}, {\"id\": 44, \"from\": \"django/utils/encoding.py\", \"path\": \"django/db/backends/oracle/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/operations.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 13, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"DatabaseOperations._get_no_autofield_sequence_name\", \"DatabaseOperations._get_sequence_name\", \"DatabaseOperations.adapt_datefield_value\", \"DatabaseOperations.adapt_datetimefield_value\"], \"line_hint\": \"137:         # Since `TimeField` values are stored as TIMESTAMP where only the date\"}, {\"id\": 45, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/geometries.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/geometries.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 52, \"source\": \"from django.utils.encoding import force_bytes\", \"symbols\": [\"OGRGeometry._get_coord_dim\", \"OGRGeometry._get_srid\", \"OGRGeometry._get_srs\", \"GEO_CLASSES\"], \"line_hint\": \"106:         # Now checking the Geometry pointer before finishing initialization\"}, {\"id\": 46, \"from\": \"django/utils/encoding.py\", \"path\": \"django/templatetags/static.py\", \"direction\": \"imported_by\", \"importer\": \"django/templatetags/static.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 5, \"source\": \"from django.utils.encoding import iri_to_uri\", \"symbols\": [\"PrefixNode.handle_token\", \"StaticNode.handle_token\", \"get_media_prefix\", \"get_static_prefix\"], \"line_hint\": \"28:         # token.split_contents() isn't useful here because tags using this method don't accept variable as arguments\"}, {\"id\": 47, \"from\": \"django/utils/encoding.py\", \"path\": \"django/utils/crypto.py\", \"direction\": \"imported_by\", \"importer\": \"django/utils/crypto.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 11, \"source\": \"from django.utils.encoding import force_bytes\", \"symbols\": [\"get_random_string\", \"InvalidAlgorithm\", \"NOT_PROVIDED\", \"constant_time_compare\"], \"line_hint\": \"22:     secret (which defaults to settings.SECRET_KEY). Default algorithm is SHA1,\"}, {\"id\": 48, \"from\": \"django/template/base.py\", \"path\": \"django/utils/formats.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/formats.py\", \"name\": \"django.utils.formats\", \"line\": 59, \"source\": \"from django.utils.formats import localize\", \"symbols\": [\"FORMAT_SETTINGS\", \"get_format\", \"get_format_lazy\", \"get_format_modules\"], \"line_hint\": \"249:                 # Special case where we suspect a dot meant decimal separator (see #22171)\"}, {\"id\": 49, \"from\": \"django/http/request.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 11, \"source\": \"from django.core.exceptions import (\", \"symbols\": [\"ValidationError.message_dict\", \"ValidationError.update_error_dict\", \"AppRegistryNotReady\", \"DisallowedHost\"], \"line_hint\": \"134:                     self.error_list.extend(sum(message.error_dict.values(), []))\"}, {\"id\": 50, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/contrib/auth/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/contrib/auth/decorators.py\", \"name\": \"django.contrib.auth.decorators\", \"line\": 9, \"source\": \"from django.contrib.auth.decorators import login_required\", \"symbols\": [\"login_required\", \"permission_required\", \"permission_required.check_perms\", \"user_passes_test\"], \"line_hint\": \"68:         # In case the 403 handler should be called raise the exception\"}, {\"id\": 51, \"from\": \"django/utils/encoding.py\", \"path\": \"django/core/validators.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/validators.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 8, \"source\": \"from django.utils.encoding import punycode\", \"symbols\": [\"EMPTY_VALUES\", \"MaxValueValidator\", \"MaxValueValidator.compare\", \"MinValueValidator\"], \"line_hint\": \"308:         cleaned = self.clean(value)\"}, {\"id\": 52, \"from\": \"django/contrib/admindocs/views.py\", \"path\": \"django/contrib/admindocs/utils.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/admindocs/views.py\", \"imported\": \"django/contrib/admindocs/utils.py\", \"name\": \"django.contrib.admindocs.utils\", \"line\": 10, \"source\": \"from django.contrib.admindocs import utils\", \"symbols\": [\"get_view_name\", \"ROLES\", \"create_reference_role\", \"create_reference_role._role\"], \"line_hint\": \"91:     'view': '%s/views/%s/',\"}, {\"id\": 53, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/driver.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/driver.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 6, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"Driver\", \"Driver.__init__\", \"Driver.__str__\", \"Driver.driver_count\"], \"line_hint\": \"42:             # Checking the alias dictionary (case-insensitive) to see if an\"}, {\"id\": 54, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/utils/decorators.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/utils/decorators.py\", \"name\": \"django.utils.decorators\", \"line\": 19, \"source\": \"from django.utils.decorators import method_decorator\", \"symbols\": [\"classonlymethod.__get__\", \"_multi_decorate\", \"_multi_decorate._wrapper\", \"_update_method_wrapper\"], \"line_hint\": \"1: \\\"Functions that help with dynamically creating decorators for views.\\\"\"}, {\"id\": 55, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/layer.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/layer.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 14, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"Layer._get_spatial_filter\", \"Layer._set_spatial_filter\", \"Layer.field_types\", \"Layer.get_fields\"], \"line_hint\": \"144:         Return a list of the types of fields in this Layer.  For example,\"}, {\"id\": 56, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/views/generic/base.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/views/generic/base.py\", \"name\": \"django.views.generic.base\", \"line\": 27, \"source\": \"from django.views.generic.base import TemplateView\", \"symbols\": [\"ContextMixin.get_context_data\", \"RedirectView.get\", \"RedirectView.get_redirect_url\", \"TemplateResponseMixin.get_template_names\"], \"line_hint\": \"36:     dispatch-by-method and simple sanity checking.\"}, {\"id\": 57, \"from\": \"django/views/debug.py\", \"path\": \"django/utils/regex_helper.py\", \"direction\": \"imports\", \"importer\": \"django/views/debug.py\", \"imported\": \"django/utils/regex_helper.py\", \"name\": \"django.utils.regex_helper\", \"line\": 16, \"source\": \"from django.utils.regex_helper import _lazy_re_compile\", \"symbols\": [\"get_quantifier\", \"Choice\", \"ESCAPE_MAPPINGS\", \"Group\"], \"line_hint\": \"128:                         # Anything else, other than a named group, is something\"}, {\"id\": 58, \"from\": \"django/template/base.py\", \"path\": \"django/utils/safestring.py\", \"direction\": \"imports\", \"importer\": \"django/template/base.py\", \"imported\": \"django/utils/safestring.py\", \"name\": \"django.utils.safestring\", \"line\": 62, \"source\": \"from django.utils.safestring import SafeData, mark_safe\", \"symbols\": [\"SafeData\", \"SafeData.__html__\", \"SafeString\", \"SafeString.__add__\"], \"line_hint\": \"3: without further escaping in HTML. Marking something as a \\\"safe string\\\" means\"}, {\"id\": 59, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/views/decorators/csrf.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/views/decorators/csrf.py\", \"name\": \"django.views.decorators.csrf\", \"line\": 25, \"source\": \"from django.views.decorators.csrf import csrf_protect\", \"symbols\": [\"_EnsureCsrfToken\", \"_EnsureCsrfToken._reject\", \"requires_csrf_token\", \"_EnsureCsrfCookie\"], \"line_hint\": \"24: Use this decorator on views that need a correct csrf_token available to\"}, {\"id\": 60, \"from\": \"django/template/base.py\", \"path\": \"django/utils/translation/template.py\", \"direction\": \"imported_by\", \"importer\": \"django/utils/translation/template.py\", \"imported\": \"django/template/base.py\", \"name\": \"django.template.base\", \"line\": 4, \"source\": \"from django.template.base import TRANSLATOR_COMMENT_MARK, Lexer, TokenType\", \"symbols\": [\"blankout\", \"block_re\", \"constant_re\", \"context_re\"], \"line_hint\": \"37:     Turn a Django template into something that is understood by xgettext. It\"}, {\"id\": 61, \"from\": \"django/utils/encoding.py\", \"path\": \"django/contrib/gis/gdal/srs.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/gdal/srs.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 34, \"source\": \"from django.utils.encoding import force_bytes, force_str\", \"symbols\": [\"SpatialReference.attr_value\", \"CoordTransform\", \"CoordTransform.__init__\", \"CoordTransform.__str__\"], \"line_hint\": \"98:         where child is the index of the attribute in the WKT.  For example:\"}, {\"id\": 62, \"from\": \"django/http/request.py\", \"path\": \"django/core/files/uploadhandler.py\", \"direction\": \"imports\", \"importer\": \"django/http/request.py\", \"imported\": \"django/core/files/uploadhandler.py\", \"name\": \"django.core.files.uploadhandler\", \"line\": 14, \"source\": \"from django.core.files import uploadhandler\", \"symbols\": [\"UploadFileException\", \"FileUploadHandler\", \"FileUploadHandler.__init__\", \"FileUploadHandler.file_complete\"], \"line_hint\": \"34:         without consuming the rest of the upload. This will cause the browser to\"}, {\"id\": 63, \"from\": \"django/core/checks/security/base.py\", \"path\": \"django/core/checks/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/core/checks/security/base.py\", \"imported\": \"django/core/checks/__init__.py\", \"name\": \"django.core.checks\", \"line\": 3, \"source\": \"from .. import Error, Tags, Warning, register\", \"symbols\": [\"__all__\"], \"line_hint\": \"12: import django.core.checks.security.base  # NOQA isort:skip\"}, {\"id\": 64, \"from\": \"django/contrib/auth/views.py\", \"path\": \"django/shortcuts.py\", \"direction\": \"imports\", \"importer\": \"django/contrib/auth/views.py\", \"imported\": \"django/shortcuts.py\", \"name\": \"django.shortcuts\", \"line\": 17, \"source\": \"from django.shortcuts import resolve_url\", \"symbols\": [\"_get_queryset\", \"get_list_or_404\", \"get_object_or_404\", \"redirect\"], \"line_hint\": \"83:     Use filter() to return a list of objects, or raise a Http404 exception if\"}]}",
+  "neighbors": 98,
+  "action_estimate": 11760,
+  "query_estimate": 3078
+}

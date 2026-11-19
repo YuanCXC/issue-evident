@@ -1,0 +1,1915 @@
+{
+  "online": {
+    "issue": "MigrationRecorder does not obey db_router allow_migrate rules\nDescription\n\t\nHi,\nWe have a multi-db setup. We have one connection that is for the django project, and several connections that talk to other dbs for information (ie models with managed = False). Django should only create tables in the first connection, never in any of the other connections. We have a simple router that does the following: \nclass Router(object):\n\tdef allow_migrate(self, db, model):\n\t\tif db == 'default':\n\t\t\treturn True\n\t\treturn False\nCurrent Behaviour\nWe run our functional tests and the migrate command is called against each connection when the test databases are created (see django/test/runner.py, setup_databases, line 300-ish, which calls django/db/backends/creation.py, create_test_db, line 377-ish)\nWhen this migrate runs, it tries to apply our migrations, which tries to record that a migration has been applied (see django/db/migrations/executor.py, apply_migration, which has several calls to self.recorder.record_applied). \nThe first thing that record_applied does is a call to self.ensure_schema() (see django/db/migrations/recorder.py, record_applied, lien 66-ish). \nensure_schema checks to see if the Migration model is in the tables in the connection. If it does not find the table then it tries to create the table. \nI believe that this is incorrect behaviour when a db_router has been provided. If using the router above, my expectation would be that the table is not created on any connection other than the 'default' connection. Looking at the other methods on the MigrationRecorder, I would expect that there will be similar issues with applied_migrations and record_unapplied.\n",
+    "seeds": [
+      "django/db/migrations/executor.py",
+      "django/db/migrations/recorder.py",
+      "django/db/backends/base/creation.py",
+      "django/db/migrations/state.py",
+      "django/db/migrations/migration.py",
+      "django/core/management/commands/migrate.py",
+      "django/db/models/manager.py",
+      "django/db/backends/oracle/creation.py",
+      "django/db/backends/base/schema.py",
+      "django/db/backends/base/base.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/db/migrations/executor.py",
+        "symbols": [
+          "MigrationExecutor._create_project_state",
+          "MigrationExecutor.detect_soft_applied.should_skip_detecting_model",
+          "MigrationExecutor._migrate_all_backwards",
+          "MigrationExecutor._migrate_all_forwards"
+        ],
+        "source": "250:             for app_label, name in migration.replaces:\n251:                 self.recorder.record_applied(app_label, name)\n252:         else:\n253:             self.recorder.record_applied(migration.app_label, migration.name)\n254: \n255:     def unapply_migration(self, state, migration, fake=False):\n256:         \"\"\"Run a migration backwards.\"\"\"\n263:         if migration.replaces:\n264:             for app_label, name in migration.replaces:\n265:                 self.recorder.record_unapplied(app_label, name)\n266:         self.recorder.record_unapplied(migration.app_label, migration.name)\n267:         # Report progress\n268:         if self.progress_callback:\n269:             self.progress_callback(\"unapply_success\", migration, fake)"
+      },
+      {
+        "path": "django/db/migrations/recorder.py",
+        "symbols": [
+          "MigrationRecorder.applied_migrations",
+          "MigrationRecorder.ensure_schema",
+          "MigrationRecorder.record_applied",
+          "MigrationRecorder.record_unapplied"
+        ],
+        "source": "67:             with self.connection.schema_editor() as editor:\n68:                 editor.create_model(self.Migration)\n69:         except DatabaseError as exc:\n70:             raise MigrationSchemaMissing(\"Unable to create the django_migrations table (%s)\" % exc)\n71: \n72:     def applied_migrations(self):\n73:         \"\"\"\n87:         self.migration_qs.create(app=app, name=name)\n88: \n89:     def record_unapplied(self, app, name):\n90:         \"\"\"Record that a migration was unapplied.\"\"\"\n91:         self.ensure_schema()\n92:         self.migration_qs.filter(app=app, name=name).delete()\n93: "
+      },
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation._create_test_db",
+          "BaseDatabaseCreation._execute_create_test_db",
+          "BaseDatabaseCreation.create_test_db",
+          "BaseDatabaseCreation._clone_test_db"
+        ],
+        "source": "125:                     for model in app_config.get_models():\n126:                         if (\n127:                             model._meta.can_migrate(self.connection) and\n128:                             router.allow_migrate_model(self.connection.alias, model)\n129:                         ):\n130:                             queryset = model._base_manager.using(\n131:                                 self.connection.alias,\n167:     def _get_test_db_name(self):\n168:         \"\"\"\n169:         Internal implementation - return the name of the test DB that will be\n170:         created. Only useful when called from create_test_db() and\n171:         _create_test_db() and when no external munging is done with the 'NAME'\n172:         settings.\n173:         \"\"\""
+      },
+      {
+        "path": "django/db/migrations/state.py",
+        "symbols": [
+          "ProjectState._find_concrete_model_from_proxy",
+          "ProjectState._find_reload_model",
+          "ProjectState._get_concrete_models_mapping_and_proxy_models",
+          "ProjectState.add_model"
+        ],
+        "source": "780:             )\n781:             for base in flattened_bases\n782:         )\n783:         # Ensure at least one base inherits from models.Model\n784:         if not any((isinstance(base, str) or issubclass(base, models.Model)) for base in bases):\n785:             bases = (models.Model,)\n786: \n849:         )\n850: \n851:     def render(self, apps):\n852:         \"\"\"Create a Model object from our current state into the given apps.\"\"\"\n853:         # First, make a Meta object\n854:         meta_contents = {'app_label': self.app_label, 'apps': apps, **self.options}\n855:         meta = type(\"Meta\", (), meta_contents)"
+      },
+      {
+        "path": "django/db/migrations/migration.py",
+        "symbols": [
+          "Migration.apply",
+          "Migration",
+          "Migration.__eq__",
+          "Migration.__hash__"
+        ],
+        "source": "24:     # Operations to apply during this migration, in order.\n25:     operations = []\n26: \n27:     # Other migrations that should be run before this migration.\n28:     # Should be a list of (app, migration_name).\n29:     dependencies = []\n30: \n88:             operation.state_forwards(self.app_label, new_state)\n89:         return new_state\n90: \n91:     def apply(self, project_state, schema_editor, collect_sql=False):\n92:         \"\"\"\n93:         Take a project_state representing all migrations prior to this one\n94:         and a schema_editor for a live database and apply the migration"
+      },
+      {
+        "path": "django/core/management/commands/migrate.py",
+        "symbols": [
+          "Command.migration_progress_callback",
+          "Command.sync_apps.model_installed",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "source": "11: )\n12: from django.db import DEFAULT_DB_ALIAS, connections, router\n13: from django.db.migrations.autodetector import MigrationAutodetector\n14: from django.db.migrations.executor import MigrationExecutor\n15: from django.db.migrations.loader import AmbiguityError\n16: from django.db.migrations.state import ModelState, ProjectState\n17: from django.utils.module_loading import module_has_submodule\n207:                         % (targets[0][1], targets[0][0])\n208:                     )\n209: \n210:         pre_migrate_state = executor._create_project_state(with_applied_migrations=True)\n211:         pre_migrate_apps = pre_migrate_state.apps\n212:         emit_pre_migrate_signal(\n213:             self.verbosity, self.interactive, connection.alias, stdout=self.stdout, apps=pre_migrate_apps, plan=plan,"
+      },
+      {
+        "path": "django/db/models/manager.py",
+        "symbols": [
+          "BaseManager._get_queryset_methods.create_method",
+          "BaseManager._get_queryset_methods.create_method.manager_method",
+          "BaseManager._get_queryset_methods",
+          "BaseManager._set_creation_counter"
+        ],
+        "source": "2: import inspect\n3: from importlib import import_module\n4: \n5: from django.db import router\n6: from django.db.models.query import QuerySet\n7: \n8: \n133: \n134:     @property\n135:     def db(self):\n136:         return self._db or router.db_for_read(self.model, **self._hints)\n137: \n138:     #######################\n139:     # PROXIES TO QUERYSET #"
+      },
+      {
+        "path": "django/db/backends/oracle/creation.py",
+        "symbols": [
+          "DatabaseCreation._create_test_db",
+          "DatabaseCreation._create_test_user",
+          "DatabaseCreation._destroy_test_db",
+          "DatabaseCreation._execute_test_db_creation"
+        ],
+        "source": "32:         with self._maindb_connection.cursor() as cursor:\n33:             if self._test_database_create():\n34:                 try:\n35:                     self._execute_test_db_creation(cursor, parameters, verbosity, keepdb)\n36:                 except Exception as e:\n37:                     if 'ORA-01543' not in str(e):\n38:                         # All errors except \"tablespace already exists\" cancel tests\n379:         return self._test_settings_get('DATAFILE_TMP_EXTSIZE', default='25M')\n380: \n381:     def _test_database_oracle_managed_files(self):\n382:         return self._test_settings_get('ORACLE_MANAGED_FILES', default=False)\n383: \n384:     def _get_test_db_name(self):\n385:         \"\"\""
+      },
+      {
+        "path": "django/db/backends/base/schema.py",
+        "symbols": [
+          "BaseDatabaseSchemaEditor.alter_db_table",
+          "BaseDatabaseSchemaEditor.create_model",
+          "BaseDatabaseSchemaEditor._alter_column_default_sql",
+          "BaseDatabaseSchemaEditor._column_default_sql"
+        ],
+        "source": "51: class BaseDatabaseSchemaEditor:\n52:     \"\"\"\n53:     This class and its subclasses are responsible for emitting schema-changing\n54:     statements to the databases - model creation/removal/alteration, field\n55:     renaming, index fiddling, and so on.\n56:     \"\"\"\n57: \n1042:                           db_tablespace=None, col_suffixes=(), sql=None, opclasses=(),\n1043:                           condition=None, include=None, expressions=None):\n1044:         \"\"\"\n1045:         Return the SQL statement to create the index for one or several fields\n1046:         or expressions. `sql` can be specified if the syntax differs from the\n1047:         standard (GIS indexes, ...).\n1048:         \"\"\""
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.ensure_connection",
+          "BaseDatabaseWrapper.allow_thread_sharing",
+          "BaseDatabaseWrapper.constraint_checks_disabled",
+          "BaseDatabaseWrapper.create_cursor"
+        ],
+        "source": "16: from django.db import DEFAULT_DB_ALIAS, DatabaseError\n17: from django.db.backends import utils\n18: from django.db.backends.base.validation import BaseDatabaseValidation\n19: from django.db.backends.signals import connection_created\n20: from django.db.transaction import TransactionManagementError\n21: from django.db.utils import DatabaseErrorWrapper\n22: from django.utils import timezone\n710:         \"\"\"\n711:         Return a copy of this connection.\n712: \n713:         For tests that require two connections to the same database.\n714:         \"\"\"\n715:         settings_dict = copy.deepcopy(self.settings_dict)\n716:         if alias is None:"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "BaseCommand.check_migrations",
+          "BaseCommand.create_parser",
+          "BaseCommand.run_from_argv",
+          "ALL_CHECKS"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/executor.py",
+        "line": "495:             executor = MigrationExecutor(connections[DEFAULT_DB_ALIAS])"
+      },
+      {
+        "path": "django/db/migrations/loader.py",
+        "symbols": [
+          "MigrationLoader.migrations_module",
+          "MigrationLoader.project_state",
+          "MIGRATIONS_MODULE_NAME",
+          "MigrationLoader"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/executor.py",
+        "line": "8: from django.db.migrations.recorder import MigrationRecorder"
+      },
+      {
+        "path": "django/db/utils.py",
+        "symbols": [
+          "ConnectionRouter.allow_migrate_model",
+          "ConnectionRouter.allow_migrate",
+          "ConnectionRouter._router_func._route_db",
+          "ConnectionRouter.allow_relation"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "297:         return [model for model in models if self.allow_migrate_model(db, model)]"
+      },
+      {
+        "path": "django/core/management/commands/showmigrations.py",
+        "symbols": [
+          "Command",
+          "Command._validate_app_names",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/recorder.py",
+        "line": "7: from django.db.migrations.recorder import MigrationRecorder"
+      },
+      {
+        "path": "django/core/management/commands/makemigrations.py",
+        "symbols": [
+          "Command.write_migration_files",
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "101:                     router.allow_migrate(connection.alias, app_label, model_name=model._meta.object_name)"
+      },
+      {
+        "path": "django/core/management/commands/loaddata.py",
+        "symbols": [
+          "Command.find_fixture_files_in_dir",
+          "Command.find_fixtures",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "176:         if router.allow_migrate_model(self.using, obj.object.__class__):"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "AutoField.rel_db_type",
+          "AutoFieldMixin.get_db_prep_value",
+          "BigAutoField.rel_db_type",
+          "BinaryField._check_str_default_value"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1047:             if not router.allow_migrate_model(db, self.model):"
+      },
+      {
+        "path": "django/db/backends/base/introspection.py",
+        "symbols": [
+          "BaseDatabaseIntrospection.django_table_names",
+          "BaseDatabaseIntrospection.get_table_description",
+          "BaseDatabaseIntrospection.get_migratable_models",
+          "BaseDatabaseIntrospection.get_table_list"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "92:             tables.add(model._meta.db_table)"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "Model._check_default_pk",
+          "Model._check_model_name_db_lookup_clashes",
+          "Model._get_unique_checks",
+          "Model._perform_date_checks"
+        ],
+        "distance": 1,
+        "via": "django/db/models/manager.py",
+        "line": "1700:             if not router.allow_migrate_model(db, cls):"
+      },
+      {
+        "path": "django/core/management/commands/createcachetable.py",
+        "symbols": [
+          "Command.create_table",
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "47:         if not router.allow_migrate_model(database, cache.cache_model_class):"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "DEFAULT_NAMES",
+          "Options._get_default_pk_class",
+          "Options.can_migrate",
+          "Options.db_returning_fields"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "200:         # If the db_table wasn't provided, use the app_label + model_name."
+      },
+      {
+        "path": "django/core/management/commands/inspectdb.py",
+        "symbols": [
+          "Command.handle_inspection.table2model",
+          "Command",
+          "Command.add_arguments",
+          "Command.get_field_type"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "86:                     table_description = connection.introspection.get_table_description(cursor, table_name)"
+      },
+      {
+        "path": "django/db/migrations/operations/base.py",
+        "symbols": [
+          "Operation.allow_migrate_model",
+          "Operation.migration_name_fragment",
+          "Operation.references_model",
+          "Operation"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "121:         return router.allow_migrate_model(connection_alias, model)"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "create_reverse_many_to_one_manager.RelatedManager.__call__",
+          "create_reverse_many_to_one_manager.RelatedManager._apply_rel_filters",
+          "ForwardManyToOneDescriptor.RelatedObjectDoesNotExist",
+          "ForwardManyToOneDescriptor.get_object"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "340:         # Following the example above, `related` is an instance of OneToOneRel"
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "ModelIterable",
+          "ModelIterable.__iter__",
+          "Prefetch.get_current_prefetch_to",
+          "Prefetch.get_current_queryset"
+        ],
+        "distance": 1,
+        "via": "django/db/models/manager.py",
+        "line": "497:                 raise ValueError(\"Can't bulk create a multi-table inherited model\")"
+      },
+      {
+        "path": "django/db/migrations/operations/models.py",
+        "symbols": [
+          "AlterModelTable.migration_name_fragment",
+          "CreateModel.migration_name_fragment",
+          "AlterModelManagers.migration_name_fragment",
+          "AlterModelOptions.migration_name_fragment"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "91:         if self.allow_migrate_model(schema_editor.connection.alias, model):"
+      },
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "call_command",
+          "call_command.get_actions",
+          "execute_from_command_line",
+          "ManagementUtility.fetch_command"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "89:         call_command('migrate')"
+      },
+      {
+        "path": "django/db/migrations/graph.py",
+        "symbols": [
+          "MigrationGraph.ensure_not_cyclic",
+          "MigrationGraph",
+          "MigrationGraph.__contains__",
+          "MigrationGraph.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "74:     migration files and if the replaced migrations are all either unapplied"
+      },
+      {
+        "path": "django/db/migrations/questioner.py",
+        "symbols": [
+          "InteractiveMigrationQuestioner._ask_default",
+          "InteractiveMigrationQuestioner.ask_rename_model",
+          "InteractiveMigrationQuestioner.ask_unique_callable_default_addition",
+          "MigrationQuestioner.ask_rename_model"
+        ],
+        "distance": 2,
+        "via": "django/db/migrations/loader.py",
+        "line": "163:                     'Quit and manually define a default value in models.py.',"
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "create_many_to_many_intermediary_model.set_managed",
+          "ManyToManyField._get_m2m_db_table",
+          "create_many_to_many_intermediary_model",
+          "ForeignKey.db_check"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "1483:         model = registered_tables.get(m2m_db_table)"
+      },
+      {
+        "path": "django/contrib/postgres/operations.py",
+        "symbols": [
+          "CreateCollation.migration_name_fragment",
+          "CreateExtension.migration_name_fragment",
+          "AddConstraintNotValid.migration_name_fragment",
+          "CollationOperation.create_collation"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "22:             not router.allow_migrate(schema_editor.connection.alias, app_label)"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "Query.base_table",
+          "Query.check_query_object_type",
+          "Query.count_active_tables",
+          "Query.has_limit_one"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1211:         # A similar thing is done in is_nullable(), too."
+      },
+      {
+        "path": "django/db/migrations/operations/special.py",
+        "symbols": [
+          "RunPython",
+          "RunPython.__init__",
+          "RunPython.database_backwards",
+          "RunPython.database_forwards"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "104:         if router.allow_migrate(schema_editor.connection.alias, app_label, **self.hints):"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.get_select_for_update_of_arguments._get_first_selected_col_from_model",
+          "SQLCompiler._setup_joins",
+          "SQLCompiler.apply_converters",
+          "SQLCompiler.find_ordering_name"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "693:             # Finally do cleanup - get rid of the joins we created above."
+      },
+      {
+        "path": "django/db/backends/sqlite3/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor.alter_db_table",
+          "DatabaseSchemaEditor._remake_table",
+          "DatabaseSchemaEditor._remake_table.is_self_referential",
+          "DatabaseSchemaEditor.delete_model"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/schema.py",
+        "line": "342:             # For implicit M2M tables, delete the auto-created table"
+      },
+      {
+        "path": "django/db/migrations/autodetector.py",
+        "symbols": [
+          "MigrationAutodetector.generate_altered_db_table",
+          "MigrationAutodetector.generate_created_models",
+          "MigrationAutodetector._generate_through_model_map",
+          "MigrationAutodetector._optimize_migrations"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/migration.py",
+        "line": "522:         Find all new models (both managed and unmanaged) and make create"
+      },
+      {
+        "path": "django/db/backends/mysql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_description.to_int",
+          "DatabaseIntrospection.get_table_list",
+          "InfoLine"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "94:             FROM    information_schema.tables"
+      },
+      {
+        "path": "django/db/backends/oracle/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._get_default_collation",
+          "DatabaseSchemaEditor.delete_model",
+          "DatabaseSchemaEditor.prepare_default",
+          "DatabaseSchemaEditor"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/schema.py",
+        "line": "63:         /\"\"\" % {'sq_name': self.connection.ops._get_no_autofield_sequence_name(model._meta.db_table)})"
+      },
+      {
+        "path": "django/db/backends/base/operations.py",
+        "symbols": [
+          "BaseDatabaseOperations.get_db_converters",
+          "BaseDatabaseOperations.pk_default_value",
+          "BaseDatabaseOperations.savepoint_create_sql",
+          "BaseDatabaseOperations"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "310:         cursor.execute() call and PEP 249 doesn't talk about this use case,"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "create_generic_related_manager.GenericRelatedObjectManager.__call__",
+          "create_generic_related_manager.GenericRelatedObjectManager._apply_rel_filters",
+          "create_generic_related_manager.GenericRelatedObjectManager",
+          "create_generic_related_manager.GenericRelatedObjectManager.__init__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "8: from django.db import DEFAULT_DB_ALIAS, models, router, transaction"
+      },
+      {
+        "path": "django/db/backends/mysql/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._column_default_sql",
+          "DatabaseSchemaEditor.skip_default",
+          "DatabaseSchemaEditor.skip_default_on_alter",
+          "DatabaseSchemaEditor"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/schema.py",
+        "line": "113:             self.connection.cursor(), model._meta.db_table"
+      },
+      {
+        "path": "django/db/backends/base/features.py",
+        "symbols": [
+          "BaseDatabaseFeatures.allows_group_by_selected_pks_on_model",
+          "BaseDatabaseFeatures",
+          "BaseDatabaseFeatures.__init__",
+          "BaseDatabaseFeatures.supports_explaining_query_execution"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "48:     # Does the default test database allow multiple connections?"
+      },
+      {
+        "path": "django/db/models/fields/reverse_related.py",
+        "symbols": [
+          "ForeignObjectRel.db_type",
+          "ForeignObjectRel.many_to_one",
+          "ForeignObjectRel.one_to_many",
+          "ForeignObjectRel.one_to_one"
+        ],
+        "distance": 2,
+        "via": "django/utils/functional.py",
+        "line": "161:         Analog of django.db.models.fields.Field.get_choices(), provided"
+      },
+      {
+        "path": "django/contrib/auth/management/__init__.py",
+        "symbols": [
+          "create_permissions",
+          "get_default_username",
+          "_get_all_permissions",
+          "_get_builtin_permissions"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "52:     if not router.allow_migrate_model(using, Permission):"
+      },
+      {
+        "path": "django/contrib/sites/management.py",
+        "symbols": [
+          "create_default_site"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "17:     if not router.allow_migrate_model(using, Site):"
+      },
+      {
+        "path": "django/contrib/contenttypes/management/__init__.py",
+        "symbols": [
+          "create_contenttypes",
+          "get_contenttypes_and_models",
+          "RenameContentType",
+          "RenameContentType.__init__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "60:         if not router.allow_migrate_model(using, ContentType):"
+      },
+      {
+        "path": "django/core/management/commands/testserver.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "34:         db_name = connection.creation.create_test_db(verbosity=verbosity, autoclobber=not interactive, serialize=False)"
+      },
+      {
+        "path": "django/apps/registry.py",
+        "symbols": [
+          "Apps.check_models_ready",
+          "Apps.get_model",
+          "Apps.get_models",
+          "Apps.get_registered_model"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/executor.py",
+        "line": "370:         # Call expire cache on each model. This will purge"
+      },
+      {
+        "path": "django/core/management/commands/flush.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "7: from django.db import DEFAULT_DB_ALIAS, connections"
+      },
+      {
+        "path": "django/conf/global_settings.py",
+        "symbols": [
+          "TEST_RUNNER",
+          "AUTHENTICATION_BACKENDS",
+          "AUTH_USER_MODEL",
+          "DATABASES"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "597: TEST_RUNNER = 'django.test.runner.DiscoverRunner'"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "ModelAdmin._create_formsets",
+          "ModelAdmin._get_action_description",
+          "ModelAdmin._get_edited_object_pks",
+          "ModelAdmin.get_object"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1550:         with transaction.atomic(using=router.db_for_write(self.model)):"
+      },
+      {
+        "path": "django/utils/functional.py",
+        "symbols": [
+          "SimpleLazyObject._setup",
+          "LazyObject._setup",
+          "SimpleLazyObject",
+          "SimpleLazyObject.__copy__"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/recorder.py",
+        "line": "97:         until one of the methods on the result is called."
+      },
+      {
+        "path": "django/core/management/commands/squashmigrations.py",
+        "symbols": [
+          "Command.find_migration",
+          "Command",
+          "Command.add_arguments",
+          "Command.handle"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/migration.py",
+        "line": "96:             self.stdout.write(self.style.MIGRATE_HEADING(\"Will squash the following migrations:\"))"
+      },
+      {
+        "path": "django/db/backends/sqlite3/features.py",
+        "symbols": [
+          "DatabaseFeatures.django_test_skips",
+          "DatabaseFeatures",
+          "DatabaseFeatures.can_return_columns_from_insert",
+          "DatabaseFeatures.introspected_field_types"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "84:                     'servers.tests.LiveServerTestCloseConnectionTest.test_closes_connections',"
+      },
+      {
+        "path": "django/db/backends/mysql/features.py",
+        "symbols": [
+          "DatabaseFeatures.django_test_skips",
+          "DatabaseFeatures.ignores_table_name_case",
+          "DatabaseFeatures.supports_default_in_lead_lag",
+          "DatabaseFeatures.test_collations"
+        ],
+        "distance": 2,
+        "via": "django/utils/functional.py",
+        "line": "77:                 'schema.tests.SchemaTests.test_func_index_json_key_transform',"
+      },
+      {
+        "path": "django/core/cache/backends/db.py",
+        "symbols": [
+          "BaseDatabaseCache",
+          "BaseDatabaseCache.__init__",
+          "BaseDatabaseCache.__init__.CacheEntry",
+          "DatabaseCache"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "8: from django.db import DatabaseError, connections, models, router, transaction"
+      },
+      {
+        "path": "django/template/base.py",
+        "symbols": [
+          "Lexer.create_token",
+          "Parser.delete_first_token",
+          "Parser.find_filter",
+          "BLOCK_TAG_END"
+        ],
+        "distance": 2,
+        "via": "django/utils/timezone.py",
+        "line": "569:         msg = \"Unclosed tag on line %d: '%s'. Looking for one of: %s.\" % ("
+      },
+      {
+        "path": "django/core/management/commands/sqlmigrate.py",
+        "symbols": [
+          "Command",
+          "Command.add_arguments",
+          "Command.execute",
+          "Command.handle"
+        ],
+        "distance": 2,
+        "via": "django/core/management/base.py",
+        "line": "39:         # Resolve command-line arguments into a migration"
+      },
+      {
+        "path": "django/apps/config.py",
+        "symbols": [
+          "AppConfig._is_default_auto_field_overridden",
+          "AppConfig.create",
+          "AppConfig.default_auto_field",
+          "AppConfig.get_model"
+        ],
+        "distance": 2,
+        "via": "django/apps/registry.py",
+        "line": "55:         # None to prevent accidental access before import_models() runs."
+      },
+      {
+        "path": "django/db/transaction.py",
+        "symbols": [
+          "get_connection",
+          "Atomic",
+          "Atomic.__enter__",
+          "Atomic.__exit__"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "150:     ensure that some code runs within a transaction without creating overhead."
+      },
+      {
+        "path": "django/db/backends/postgresql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_list",
+          "DatabaseIntrospection",
+          "DatabaseIntrospection.get_constraints"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "62:         Return a description of the table with the DB-API cursor.description"
+      },
+      {
+        "path": "django/contrib/postgres/signals.py",
+        "symbols": [
+          "get_citext_oids",
+          "get_hstore_oids",
+          "register_type_handlers"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "47:         # If someone tries to create an hstore field it will error there."
+      },
+      {
+        "path": "django/db/migrations/operations/fields.py",
+        "symbols": [
+          "AddField.migration_name_fragment",
+          "AlterField.migration_name_fragment",
+          "FieldOperation.is_same_model_operation",
+          "FieldOperation.model_name_lower"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "95:         if self.allow_migrate_model(schema_editor.connection.alias, to_model):"
+      },
+      {
+        "path": "django/contrib/postgres/apps.py",
+        "symbols": [
+          "PostgresConfig",
+          "PostgresConfig.ready",
+          "RANGE_TYPES",
+          "uninstall_if_needed"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "7: from django.db.backends.signals import connection_created"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.create_cursor",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection",
+          "DatabaseWrapper.init_connection_state"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "237:         # See https://github.com/PyMySQL/mysqlclient/issues/489"
+      },
+      {
+        "path": "django/db/backends/mysql/validation.py",
+        "symbols": [
+          "DatabaseValidation",
+          "DatabaseValidation._check_sql_mode",
+          "DatabaseValidation.check",
+          "DatabaseValidation.check_field_type"
+        ],
+        "distance": 2,
+        "via": "django/core/__init__.py",
+        "line": "13:         if not (self.connection.sql_mode & {'STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'}):"
+      },
+      {
+        "path": "django/template/context_processors.py",
+        "symbols": [
+          "csrf",
+          "csrf._get_val",
+          "debug",
+          "i18n"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "45:         # to ensure it contains queries triggered after this function runs."
+      },
+      {
+        "path": "django/core/checks/model_checks.py",
+        "symbols": [
+          "_check_lazy_references.app_model_error",
+          "_check_lazy_references.default_error",
+          "check_all_models",
+          "_check_lazy_references"
+        ],
+        "distance": 1,
+        "via": "django/db/migrations/state.py",
+        "line": "192:         ('django.db.models.fields.related', 'set_managed'): None,"
+      },
+      {
+        "path": "django/db/backends/postgresql/base.py",
+        "symbols": [
+          "DatabaseWrapper.create_cursor",
+          "DatabaseWrapper.ensure_timezone",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "322:             for connection in connections.all():"
+      },
+      {
+        "path": "django/contrib/gis/db/models/fields.py",
+        "symbols": [
+          "MultiLineStringField",
+          "BaseSpatialField.db_type",
+          "BaseSpatialField.get_db_prep_value",
+          "LineStringField"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "317:     description = _(\"Multi-line string\")"
+      },
+      {
+        "path": "django/db/backends/postgresql/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._create_index_sql",
+          "DatabaseSchemaEditor._create_like_index_sql",
+          "DatabaseSchemaEditor",
+          "DatabaseSchemaEditor._alter_column_type_sql"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/schema.py",
+        "line": "32:     # Setting the constraint to IMMEDIATE runs any deferred checks to allow"
+      },
+      {
+        "path": "django/contrib/gis/db/backends/oracle/schema.py",
+        "symbols": [
+          "OracleGISSchemaEditor.create_model",
+          "OracleGISSchemaEditor._create_spatial_index_name",
+          "OracleGISSchemaEditor.delete_model",
+          "OracleGISSchemaEditor.run_geometry_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/backends/oracle/schema.py",
+        "line": "2: from django.db.backends.oracle.schema import DatabaseSchemaEditor"
+      },
+      {
+        "path": "django/db/backends/dummy/base.py",
+        "symbols": [
+          "DatabaseCreation",
+          "DatabaseClient",
+          "DatabaseIntrospection",
+          "DatabaseOperations"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "13: from django.db.backends.base.creation import BaseDatabaseCreation"
+      },
+      {
+        "path": "django/core/servers/basehttp.py",
+        "symbols": [
+          "ThreadedWSGIServer._close_connections",
+          "WSGIRequestHandler.handle_one_request",
+          "run",
+          "ServerHandler"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "7: been reviewed for security issues. DON'T USE IT FOR PRODUCTION USE!"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/core/management/base.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/base.py",
+      "imported": "django/db/migrations/executor.py",
+      "name": "django.db.migrations.executor",
+      "line": 493,
+      "source": "        from django.db.migrations.executor import MigrationExecutor",
+      "symbols": [
+        "BaseCommand.check_migrations",
+        "BaseCommand.create_parser",
+        "BaseCommand.run_from_argv",
+        "ALL_CHECKS"
+      ],
+      "line_hint": "495:             executor = MigrationExecutor(connections[DEFAULT_DB_ALIAS])"
+    },
+    {
+      "id": 2,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/db/migrations/loader.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/db/migrations/loader.py",
+      "name": "django.db.migrations.loader",
+      "line": 5,
+      "source": "from .loader import MigrationLoader",
+      "symbols": [
+        "MigrationLoader.migrations_module",
+        "MigrationLoader.project_state",
+        "MIGRATIONS_MODULE_NAME",
+        "MigrationLoader"
+      ],
+      "line_hint": "8: from django.db.migrations.recorder import MigrationRecorder"
+    },
+    {
+      "id": 3,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/utils.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/utils.py",
+      "name": "django.db.utils",
+      "line": 21,
+      "source": "from django.db.utils import DatabaseErrorWrapper",
+      "symbols": [
+        "ConnectionRouter.allow_migrate_model",
+        "ConnectionRouter.allow_migrate",
+        "ConnectionRouter._router_func._route_db",
+        "ConnectionRouter.allow_relation"
+      ],
+      "line_hint": "297:         return [model for model in models if self.allow_migrate_model(db, model)]"
+    },
+    {
+      "id": 4,
+      "from": "django/db/migrations/recorder.py",
+      "path": "django/core/management/commands/showmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/showmigrations.py",
+      "imported": "django/db/migrations/recorder.py",
+      "name": "django.db.migrations.recorder",
+      "line": 7,
+      "source": "from django.db.migrations.recorder import MigrationRecorder",
+      "symbols": [
+        "Command",
+        "Command._validate_app_names",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "line_hint": "7: from django.db.migrations.recorder import MigrationRecorder"
+    },
+    {
+      "id": 5,
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/management/commands/makemigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/makemigrations.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 19,
+      "source": "from django.db.migrations.state import ProjectState",
+      "symbols": [
+        "Command.write_migration_files",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "line_hint": "101:                     router.allow_migrate(connection.alias, app_label, model_name=model._meta.object_name)"
+    },
+    {
+      "id": 6,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/models/options.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 14,
+      "source": "from django.db.models.options import DEFAULT_NAMES, normalize_together",
+      "symbols": [
+        "DEFAULT_NAMES",
+        "Options._get_default_pk_class",
+        "Options.can_migrate",
+        "Options.db_returning_fields"
+      ],
+      "line_hint": "200:         # If the db_table wasn't provided, use the app_label + model_name."
+    },
+    {
+      "id": 7,
+      "from": "django/db/models/manager.py",
+      "path": "django/db/models/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/manager.py",
+      "name": "django.db.models.manager",
+      "line": 29,
+      "source": "from django.db.models.manager import Manager",
+      "symbols": [
+        "Model._check_default_pk",
+        "Model._check_model_name_db_lookup_clashes",
+        "Model._get_unique_checks",
+        "Model._perform_date_checks"
+      ],
+      "line_hint": "1700:             if not router.allow_migrate_model(db, cls):"
+    },
+    {
+      "id": 8,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/apps/registry.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/apps/registry.py",
+      "name": "django.apps.registry",
+      "line": 1,
+      "source": "from django.apps.registry import apps as global_apps",
+      "symbols": [
+        "Apps.check_models_ready",
+        "Apps.get_model",
+        "Apps.get_models",
+        "Apps.get_registered_model"
+      ],
+      "line_hint": "370:         # Call expire cache on each model. This will purge"
+    },
+    {
+      "id": 9,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/core/management/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/core/management/__init__.py",
+      "name": "django.core.management",
+      "line": 38,
+      "source": "        from django.core.management import call_command",
+      "symbols": [
+        "call_command",
+        "call_command.get_actions",
+        "execute_from_command_line",
+        "ManagementUtility.fetch_command"
+      ],
+      "line_hint": "89:         call_command('migrate')"
+    },
+    {
+      "id": 10,
+      "from": "django/db/models/manager.py",
+      "path": "django/db/models/query.py",
+      "direction": "imports",
+      "importer": "django/db/models/manager.py",
+      "imported": "django/db/models/query.py",
+      "name": "django.db.models.query",
+      "line": 6,
+      "source": "from django.db.models.query import QuerySet",
+      "symbols": [
+        "ModelIterable",
+        "ModelIterable.__iter__",
+        "Prefetch.get_current_prefetch_to",
+        "Prefetch.get_current_queryset"
+      ],
+      "line_hint": "497:                 raise ValueError(\"Can't bulk create a multi-table inherited model\")"
+    },
+    {
+      "id": 11,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/graph.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/graph.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 3,
+      "source": "from django.db.migrations.state import ProjectState",
+      "symbols": [
+        "MigrationGraph.ensure_not_cyclic",
+        "MigrationGraph",
+        "MigrationGraph.__contains__",
+        "MigrationGraph.__init__"
+      ],
+      "line_hint": "74:     migration files and if the replaced migrations are all either unapplied"
+    },
+    {
+      "id": 12,
+      "from": "django/db/migrations/migration.py",
+      "path": "django/core/management/commands/squashmigrations.py",
+      "direction": "imported_by",
+      "importer": "django/core/management/commands/squashmigrations.py",
+      "imported": "django/db/migrations/migration.py",
+      "name": "django.db.migrations.migration",
+      "line": 8,
+      "source": "from django.db.migrations.migration import SwappableTuple",
+      "symbols": [
+        "Command.find_migration",
+        "Command",
+        "Command.add_arguments",
+        "Command.handle"
+      ],
+      "line_hint": "96:             self.stdout.write(self.style.MIGRATE_HEADING(\"Will squash the following migrations:\"))"
+    },
+    {
+      "id": 13,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/operations/models.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/models.py",
+      "imported": "django/db/migrations/state.py",
+      "name": "django.db.migrations.state",
+      "line": 3,
+      "source": "from django.db.migrations.state import ModelState",
+      "symbols": [
+        "AlterModelTable.migration_name_fragment",
+        "CreateModel.migration_name_fragment",
+        "AlterModelManagers.migration_name_fragment",
+        "AlterModelOptions.migration_name_fragment"
+      ],
+      "line_hint": "91:         if self.allow_migrate_model(schema_editor.connection.alias, model):"
+    },
+    {
+      "id": 14,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/models/fields/related.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 13,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+      "symbols": [
+        "create_many_to_many_intermediary_model.set_managed",
+        "ManyToManyField._get_m2m_db_table",
+        "create_many_to_many_intermediary_model",
+        "ForeignKey.db_check"
+      ],
+      "line_hint": "1483:         model = registered_tables.get(m2m_db_table)"
+    },
+    {
+      "id": 15,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/postgresql/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 15,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.create_cursor",
+        "DatabaseWrapper.ensure_timezone",
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection"
+      ],
+      "line_hint": "322:             for connection in connections.all():"
+    },
+    {
+      "id": 16,
+      "from": "django/db/migrations/migration.py",
+      "path": "django/db/migrations/autodetector.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/autodetector.py",
+      "imported": "django/db/migrations/migration.py",
+      "name": "django.db.migrations.migration",
+      "line": 8,
+      "source": "from django.db.migrations.migration import Migration",
+      "symbols": [
+        "MigrationAutodetector.generate_altered_db_table",
+        "MigrationAutodetector.generate_created_models",
+        "MigrationAutodetector._generate_through_model_map",
+        "MigrationAutodetector._optimize_migrations"
+      ],
+      "line_hint": "522:         Find all new models (both managed and unmanaged) and make create"
+    },
+    {
+      "id": 17,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/sqlite3/schema.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/schema.py",
+      "imported": "django/db/backends/base/schema.py",
+      "name": "django.db.backends.base.schema",
+      "line": 6,
+      "source": "from django.db.backends.base.schema import BaseDatabaseSchemaEditor",
+      "symbols": [
+        "DatabaseSchemaEditor.alter_db_table",
+        "DatabaseSchemaEditor._remake_table",
+        "DatabaseSchemaEditor._remake_table.is_self_referential",
+        "DatabaseSchemaEditor.delete_model"
+      ],
+      "line_hint": "342:             # For implicit M2M tables, delete the auto-created table"
+    },
+    {
+      "id": 18,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/dummy/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/dummy/base.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 13,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation",
+        "DatabaseClient",
+        "DatabaseIntrospection",
+        "DatabaseOperations"
+      ],
+      "line_hint": "13: from django.db.backends.base.creation import BaseDatabaseCreation"
+    },
+    {
+      "id": 19,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/oracle/schema.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/schema.py",
+      "imported": "django/db/backends/base/schema.py",
+      "name": "django.db.backends.base.schema",
+      "line": 6,
+      "source": "from django.db.backends.base.schema import (",
+      "symbols": [
+        "DatabaseSchemaEditor._get_default_collation",
+        "DatabaseSchemaEditor.delete_model",
+        "DatabaseSchemaEditor.prepare_default",
+        "DatabaseSchemaEditor"
+      ],
+      "line_hint": "63:         /\"\"\" % {'sq_name': self.connection.ops._get_no_autofield_sequence_name(model._meta.db_table)})"
+    },
+    {
+      "id": 20,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/sqlite3/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 11,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.create_cursor",
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper.init_connection_state"
+      ],
+      "line_hint": "318:         return self.creation.is_in_memory_db(self.settings_dict['NAME'])"
+    },
+    {
+      "id": 21,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/mysql/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 9,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.create_cursor",
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper.init_connection_state"
+      ],
+      "line_hint": "237:         # See https://github.com/PyMySQL/mysqlclient/issues/489"
+    },
+    {
+      "id": 22,
+      "from": "django/db/models/manager.py",
+      "path": "django/contrib/auth/models.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/auth/models.py",
+      "imported": "django/db/models/manager.py",
+      "name": "django.db.models.manager",
+      "line": 9,
+      "source": "from django.db.models.manager import EmptyManager",
+      "symbols": [
+        "UserManager._create_user",
+        "UserManager.create_superuser",
+        "UserManager.create_user",
+        "AbstractUser"
+      ],
+      "line_hint": "57:     The permissions listed above are automatically created for each model."
+    },
+    {
+      "id": 23,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/mysql/schema.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/schema.py",
+      "imported": "django/db/backends/base/schema.py",
+      "name": "django.db.backends.base.schema",
+      "line": 1,
+      "source": "from django.db.backends.base.schema import BaseDatabaseSchemaEditor",
+      "symbols": [
+        "DatabaseSchemaEditor._column_default_sql",
+        "DatabaseSchemaEditor.skip_default",
+        "DatabaseSchemaEditor.skip_default_on_alter",
+        "DatabaseSchemaEditor"
+      ],
+      "line_hint": "113:             self.connection.cursor(), model._meta.db_table"
+    },
+    {
+      "id": 24,
+      "from": "django/db/backends/oracle/creation.py",
+      "path": "django/db/backends/oracle/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/base.py",
+      "imported": "django/db/backends/oracle/creation.py",
+      "name": "django.db.backends.oracle.creation",
+      "line": 54,
+      "source": "from .creation import DatabaseCreation  # NOQA",
+      "symbols": [
+        "DatabaseWrapper.create_cursor",
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper.init_connection_state"
+      ],
+      "line_hint": "420:         Called for each db column fetched from cursors. Return numbers as the"
+    },
+    {
+      "id": 25,
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/checks/model_checks.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/core/checks/model_checks.py",
+      "name": "django.core.checks.model_checks",
+      "line": 565,
+      "source": "        from django.core.checks.model_checks import _check_lazy_references",
+      "symbols": [
+        "_check_lazy_references.app_model_error",
+        "_check_lazy_references.default_error",
+        "check_all_models",
+        "_check_lazy_references"
+      ],
+      "line_hint": "192:         ('django.db.models.fields.related', 'set_managed'): None,"
+    },
+    {
+      "id": 26,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 10,
+      "source": "from django.db.transaction import atomic",
+      "symbols": [
+        "get_connection",
+        "Atomic",
+        "Atomic.__enter__",
+        "Atomic.__exit__"
+      ],
+      "line_hint": "150:     ensure that some code runs within a transaction without creating overhead."
+    },
+    {
+      "id": 27,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/contrib/postgres/signals.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/signals.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 8,
+      "source": "from django.db.backends.base.base import NO_DB_ALIAS",
+      "symbols": [
+        "get_citext_oids",
+        "get_hstore_oids",
+        "register_type_handlers"
+      ],
+      "line_hint": "47:         # If someone tries to create an hstore field it will error there."
+    },
+    {
+      "id": 28,
+      "from": "django/db/migrations/recorder.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/recorder.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 3,
+      "source": "from django.utils.functional import classproperty",
+      "symbols": [
+        "SimpleLazyObject._setup",
+        "LazyObject._setup",
+        "SimpleLazyObject",
+        "SimpleLazyObject.__copy__"
+      ],
+      "line_hint": "97:         until one of the methods on the result is called."
+    },
+    {
+      "id": 29,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/postgresql/schema.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/schema.py",
+      "imported": "django/db/backends/base/schema.py",
+      "name": "django.db.backends.base.schema",
+      "line": 3,
+      "source": "from django.db.backends.base.schema import BaseDatabaseSchemaEditor",
+      "symbols": [
+        "DatabaseSchemaEditor._create_index_sql",
+        "DatabaseSchemaEditor._create_like_index_sql",
+        "DatabaseSchemaEditor",
+        "DatabaseSchemaEditor._alter_column_type_sql"
+      ],
+      "line_hint": "32:     # Setting the constraint to IMMEDIATE runs any deferred checks to allow"
+    },
+    {
+      "id": 30,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/postgresql/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 6,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._execute_create_test_db",
+        "DatabaseCreation._clone_test_db",
+        "DatabaseCreation._get_database_create_suffix",
+        "DatabaseCreation.sql_table_creation_suffix"
+      ],
+      "line_hint": "6: from django.db.backends.base.creation import BaseDatabaseCreation"
+    },
+    {
+      "id": 31,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 7,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "LazySettings._setup",
+        "CSRF_COOKIE_MASKED_DEPRECATED_MSG",
+        "ENVIRONMENT_VARIABLE",
+        "LazySettings"
+      ],
+      "line_hint": "5: variable, and then from django.conf.global_settings; see the global_settings.py"
+    },
+    {
+      "id": 32,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/mysql/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 5,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._execute_create_test_db",
+        "DatabaseCreation._clone_test_db",
+        "DatabaseCreation._clone_db",
+        "DatabaseCreation.sql_table_creation_suffix"
+      ],
+      "line_hint": "5: from django.db.backends.base.creation import BaseDatabaseCreation"
+    },
+    {
+      "id": 33,
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 18,
+      "source": "from django.utils.text import Truncator",
+      "symbols": [
+        "StreamingBuffer",
+        "StreamingBuffer.read",
+        "Truncator",
+        "Truncator.__init__"
+      ],
+      "line_hint": "8: from django.utils.functional import SimpleLazyObject, keep_lazy_text, lazy"
+    },
+    {
+      "id": 34,
+      "from": "django/db/backends/oracle/creation.py",
+      "path": "django/utils/crypto.py",
+      "direction": "imports",
+      "importer": "django/db/backends/oracle/creation.py",
+      "imported": "django/utils/crypto.py",
+      "name": "django.utils.crypto",
+      "line": 6,
+      "source": "from django.utils.crypto import get_random_string",
+      "symbols": [
+        "InvalidAlgorithm",
+        "RANDOM_STRING_CHARS",
+        "constant_time_compare",
+        "get_random_string"
+      ],
+      "line_hint": "82: # have been applied by downstream package maintainers to other versions in"
+    },
+    {
+      "id": 35,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/utils.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/schema.py",
+      "imported": "django/db/backends/utils.py",
+      "name": "django.db.backends.utils",
+      "line": 7,
+      "source": "from django.db.backends.utils import names_digest, split_identifier",
+      "symbols": [
+        "CursorDebugWrapper",
+        "CursorDebugWrapper.debug_sql",
+        "CursorDebugWrapper.execute",
+        "CursorDebugWrapper.executemany"
+      ],
+      "line_hint": "45:     # The following methods cannot be implemented in __getattr__, because the"
+    },
+    {
+      "id": 36,
+      "from": "django/core/management/commands/migrate.py",
+      "path": "django/core/management/sql.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/migrate.py",
+      "imported": "django/core/management/sql.py",
+      "name": "django.core.management.sql",
+      "line": 9,
+      "source": "from django.core.management.sql import (",
+      "symbols": [
+        "emit_post_migrate_signal",
+        "emit_pre_migrate_signal",
+        "sql_flush"
+      ],
+      "line_hint": "11:     tables = connection.introspection.django_table_names(only_existing=True, include_views=False)"
+    },
+    {
+      "id": 37,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/sqlite3/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 6,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._create_test_db",
+        "DatabaseCreation._clone_test_db",
+        "DatabaseCreation._destroy_test_db",
+        "DatabaseCreation._get_test_db_name"
+      ],
+      "line_hint": "6: from django.db.backends.base.creation import BaseDatabaseCreation"
+    },
+    {
+      "id": 38,
+      "from": "django/db/migrations/recorder.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/recorder.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 4,
+      "source": "from django.utils.timezone import now",
+      "symbols": [
+        "get_current_timezone",
+        "get_current_timezone_name",
+        "get_default_timezone",
+        "get_default_timezone_name"
+      ],
+      "line_hint": "191:         raise ValueError(\"localtime() cannot be applied to a naive datetime\")"
+    },
+    {
+      "id": 39,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/core/serializers/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/core/serializers/__init__.py",
+      "name": "django.core.serializers",
+      "line": 8,
+      "source": "from django.core import serializers",
+      "symbols": [
+        "BadSerializer.__call__",
+        "BUILTIN_SERIALIZERS",
+        "BadSerializer",
+        "BadSerializer.__init__"
+      ],
+      "line_hint": "194:             # Also add a dependency for any simple M2M relation with a model"
+    },
+    {
+      "id": 40,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/db/migrations/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/db/migrations/exceptions.py",
+      "name": "django.db.migrations.exceptions",
+      "line": 4,
+      "source": "from .exceptions import InvalidMigrationPlan",
+      "symbols": [
+        "MigrationSchemaMissing",
+        "BadMigrationError",
+        "InconsistentMigrationHistory",
+        "InvalidMigrationPlan"
+      ],
+      "line_hint": "20:     \"\"\"An applied migration has some of its dependencies not applied.\"\"\""
+    },
+    {
+      "id": 41,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/db/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/db/__init__.py",
+      "name": "django.db",
+      "line": 2,
+      "source": "from django.db import migrations, router",
+      "symbols": [
+        "close_old_connections",
+        "connection",
+        "connections",
+        "router"
+      ],
+      "line_hint": "11:     'connection', 'connections', 'router', 'DatabaseError', 'IntegrityError',"
+    },
+    {
+      "id": 42,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/migrations/utils.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/migrations/utils.py",
+      "name": "django.db.migrations.utils",
+      "line": 11,
+      "source": "from django.db.migrations.utils import field_is_referenced, get_references",
+      "symbols": [
+        "RegexObject",
+        "RegexObject.__eq__",
+        "RegexObject.__init__",
+        "get_migration_name_timestamp"
+      ],
+      "line_hint": "36:                     'app_label and model_name must be provided to resolve '"
+    },
+    {
+      "id": 43,
+      "from": "django/db/migrations/recorder.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/recorder.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 2,
+      "source": "from django.db import DatabaseError, models",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "31: from django.db.models.base import DEFERRED, Model  # isort:skip"
+    },
+    {
+      "id": 44,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/contrib/gis/db/backends/postgis/base.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/backends/postgis/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 1,
+      "source": "from django.db.backends.base.base import NO_DB_ALIAS",
+      "symbols": [
+        "DatabaseWrapper",
+        "DatabaseWrapper.__init__",
+        "DatabaseWrapper.prepare_database"
+      ],
+      "line_hint": "1: from django.db.backends.base.base import NO_DB_ALIAS"
+    },
+    {
+      "id": 45,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/utils/module_loading.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/utils/module_loading.py",
+      "name": "django.utils.module_loading",
+      "line": 11,
+      "source": "from django.utils.module_loading import import_string",
+      "symbols": [
+        "autodiscover_modules",
+        "cached_import",
+        "import_string",
+        "module_dir"
+      ],
+      "line_hint": "96:     over several directories."
+    },
+    {
+      "id": 46,
+      "from": "django/db/migrations/state.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 9,
+      "source": "from django.core.exceptions import FieldDoesNotExist",
+      "symbols": [
+        "ObjectDoesNotExist",
+        "AppRegistryNotReady",
+        "BadRequest",
+        "DisallowedHost"
+      ],
+      "line_hint": "113:         an \"error\" can be either a simple string or an instance of"
+    },
+    {
+      "id": 47,
+      "from": "django/db/migrations/state.py",
+      "path": "django/utils/version.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/utils/version.py",
+      "name": "django.utils.version",
+      "line": 18,
+      "source": "from django.utils.version import get_docs_version",
+      "symbols": [
+        "PY310",
+        "PY36",
+        "PY37",
+        "PY38"
+      ],
+      "line_hint": "13: PY36 = sys.version_info >= (3, 6)"
+    },
+    {
+      "id": 48,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/backends/ddl_references.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/schema.py",
+      "imported": "django/db/backends/ddl_references.py",
+      "name": "django.db.backends.ddl_references",
+      "line": 4,
+      "source": "from django.db.backends.ddl_references import (",
+      "symbols": [
+        "Expressions.rename_table_references",
+        "ForeignKeyName.references_table",
+        "ForeignKeyName.rename_table_references",
+        "Reference.references_table"
+      ],
+      "line_hint": "102:     def __init__(self, table, columns, suffix, create_index_name):"
+    },
+    {
+      "id": 49,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/base/validation.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/backends/base/validation.py",
+      "name": "django.db.backends.base.validation",
+      "line": 18,
+      "source": "from django.db.backends.base.validation import BaseDatabaseValidation",
+      "symbols": [
+        "BaseDatabaseValidation",
+        "BaseDatabaseValidation.__init__",
+        "BaseDatabaseValidation.check",
+        "BaseDatabaseValidation.check_field"
+      ],
+      "line_hint": "21:                 field_type = field.db_type(self.connection)"
+    },
+    {
+      "id": 50,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/sqlite3/_functions.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/_functions.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 15,
+      "source": "from django.db.backends.base.base import timezone_constructor",
+      "symbols": [
+        "ListAggregate",
+        "StdDevPop",
+        "StdDevSamp",
+        "VarPop"
+      ],
+      "line_hint": "26:         connection.create_function,"
+    },
+    {
+      "id": 51,
+      "from": "django/db/migrations/state.py",
+      "path": "django/db/models/utils.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/utils.py",
+      "name": "django.db.models.utils",
+      "line": 15,
+      "source": "from django.db.models.utils import make_model_tuple",
+      "symbols": [
+        "create_namedtuple_class",
+        "create_namedtuple_class.__reduce__",
+        "make_model_tuple",
+        "resolve_callables"
+      ],
+      "line_hint": "43:     # Cache type() with @lru_cache since it's too slow to be called for every"
+    },
+    {
+      "id": 52,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/signals.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/backends/signals.py",
+      "name": "django.db.backends.signals",
+      "line": 19,
+      "source": "from django.db.backends.signals import connection_created",
+      "symbols": [
+        "connection_created"
+      ],
+      "line_hint": "3: connection_created = Signal()"
+    },
+    {
+      "id": 53,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/utils/asyncio.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/utils/asyncio.py",
+      "name": "django.utils.asyncio",
+      "line": 23,
+      "source": "from django.utils.asyncio import async_unsafe",
+      "symbols": [
+        "async_unsafe",
+        "async_unsafe.decorator",
+        "async_unsafe.decorator.inner"
+      ],
+      "line_hint": "30:         message = 'You cannot call this from an async context - use a thread or sync_to_async.'"
+    },
+    {
+      "id": 54,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/db/models/sql/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/schema.py",
+      "imported": "django/db/models/sql/__init__.py",
+      "name": "django.db.models.sql",
+      "line": 9,
+      "source": "from django.db.models.sql import Query",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "1: from django.db.models.sql.query import *  # NOQA"
+    },
+    {
+      "id": 55,
+      "from": "django/db/migrations/executor.py",
+      "path": "django/db/migrations/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/migrations/executor.py",
+      "imported": "django/db/migrations/__init__.py",
+      "name": "django.db.migrations",
+      "line": 2,
+      "source": "from django.db import migrations, router",
+      "symbols": [],
+      "line_hint": "1: from .migration import Migration, swappable_dependency  # NOQA"
+    },
+    {
+      "id": 56,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/apps/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/apps/__init__.py",
+      "name": "django.apps",
+      "line": 6,
+      "source": "from django.apps import apps",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "1: from .config import AppConfig"
+    },
+    {
+      "id": 57,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/core/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/core/__init__.py",
+      "name": "django.core",
+      "line": 8,
+      "source": "from django.core import serializers",
+      "symbols": [],
+      "line_hint": ""
+    },
+    {
+      "id": 58,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/backends/__init__.py",
+      "name": "django.db.backends",
+      "line": 17,
+      "source": "from django.db.backends import utils",
+      "symbols": [],
+      "line_hint": ""
+    },
+    {
+      "id": 59,
+      "from": "django/db/backends/base/schema.py",
+      "path": "django/utils/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/schema.py",
+      "imported": "django/utils/__init__.py",
+      "name": "django.utils",
+      "line": 11,
+      "source": "from django.utils import timezone",
+      "symbols": [],
+      "line_hint": ""
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"MigrationRecorder does not obey db_router allow_migrate rules\\nDescription\\n\\t\\nHi,\\nWe have a multi-db setup. We have one connection that is for the django project, and several connections that talk to other dbs for information (ie models with managed = False). Django should only create tables in the first connection, never in any of the other connections. We have a simple router that does the following: \\nclass Router(object):\\n\\tdef allow_migrate(self, db, model):\\n\\t\\tif db == 'default':\\n\\t\\t\\treturn True\\n\\t\\treturn False\\nCurrent Behaviour\\nWe run our functional tests and the migrate command is called against each connection when the test databases are created (see django/test/runner.py, setup_databases, line 300-ish, which calls django/db/backends/creation.py, create_test_db, line 377-ish)\\nWhen this migrate runs, it tries to apply our migrations, which tries to record that a migration has been applied (see django/db/migrations/executor.py, apply_migration, which has several calls to self.recorder.record_applied). \\nThe first thing that record_applied does is a call to self.ensure_schema() (see django/db/migrations/recorder.py, record_applied, lien 66-ish). \\nensure_schema checks to see if the Migration model is in the tables in the connection. If it does not find the table then it tries to create the table. \\nI believe that this is incorrect behaviour when a db_router has been provided. If using the router above, my expectation would be that the table is not created on any connection other than the 'default' connection. Looking at the other methods on the MigrationRecorder, I would expect that there will be similar issues with applied_migrations and record_unapplied.\\n\", \"initial_code\": [{\"path\": \"django/db/migrations/executor.py\", \"symbols\": [\"MigrationExecutor._create_project_state\", \"MigrationExecutor.detect_soft_applied.should_skip_detecting_model\", \"MigrationExecutor._migrate_all_backwards\", \"MigrationExecutor._migrate_all_forwards\"], \"source\": \"250:             for app_label, name in migration.replaces:\\n251:                 self.recorder.record_applied(app_label, name)\\n252:         else:\\n253:             self.recorder.record_applied(migration.app_label, migration.name)\\n254: \\n255:     def unapply_migration(self, state, migration, fake=False):\\n256:         \\\"\\\"\\\"Run a migration backwards.\\\"\\\"\\\"\\n263:         if migration.replaces:\\n264:             for app_label, name in migration.replaces:\\n265:                 self.recorder.record_unapplied(app_label, name)\\n266:         self.recorder.record_unapplied(migration.app_label, migration.name)\\n267:         # Report progress\\n268:         if self.progress_callback:\\n269:             self.progress_callback(\\\"unapply_success\\\", migration, fake)\"}, {\"path\": \"django/db/migrations/recorder.py\", \"symbols\": [\"MigrationRecorder.applied_migrations\", \"MigrationRecorder.ensure_schema\", \"MigrationRecorder.record_applied\", \"MigrationRecorder.record_unapplied\"], \"source\": \"67:             with self.connection.schema_editor() as editor:\\n68:                 editor.create_model(self.Migration)\\n69:         except DatabaseError as exc:\\n70:             raise MigrationSchemaMissing(\\\"Unable to create the django_migrations table (%s)\\\" % exc)\\n71: \\n72:     def applied_migrations(self):\\n73:         \\\"\\\"\\\"\\n87:         self.migration_qs.create(app=app, name=name)\\n88: \\n89:     def record_unapplied(self, app, name):\\n90:         \\\"\\\"\\\"Record that a migration was unapplied.\\\"\\\"\\\"\\n91:         self.ensure_schema()\\n92:         self.migration_qs.filter(app=app, name=name).delete()\\n93: \"}, {\"path\": \"django/db/backends/base/creation.py\", \"symbols\": [\"BaseDatabaseCreation._create_test_db\", \"BaseDatabaseCreation._execute_create_test_db\", \"BaseDatabaseCreation.create_test_db\", \"BaseDatabaseCreation._clone_test_db\"], \"source\": \"125:                     for model in app_config.get_models():\\n126:                         if (\\n127:                             model._meta.can_migrate(self.connection) and\\n128:                             router.allow_migrate_model(self.connection.alias, model)\\n129:                         ):\\n130:                             queryset = model._base_manager.using(\\n131:                                 self.connection.alias,\\n167:     def _get_test_db_name(self):\\n168:         \\\"\\\"\\\"\\n169:         Internal implementation - return the name of the test DB that will be\\n170:         created. Only useful when called from create_test_db() and\\n171:         _create_test_db() and when no external munging is done with the 'NAME'\\n172:         settings.\\n173:         \\\"\\\"\\\"\"}, {\"path\": \"django/db/migrations/state.py\", \"symbols\": [\"ProjectState._find_concrete_model_from_proxy\", \"ProjectState._find_reload_model\", \"ProjectState._get_concrete_models_mapping_and_proxy_models\", \"ProjectState.add_model\"], \"source\": \"780:             )\\n781:             for base in flattened_bases\\n782:         )\\n783:         # Ensure at least one base inherits from models.Model\\n784:         if not any((isinstance(base, str) or issubclass(base, models.Model)) for base in bases):\\n785:             bases = (models.Model,)\\n786: \\n849:         )\\n850: \\n851:     def render(self, apps):\\n852:         \\\"\\\"\\\"Create a Model object from our current state into the given apps.\\\"\\\"\\\"\\n853:         # First, make a Meta object\\n854:         meta_contents = {'app_label': self.app_label, 'apps': apps, **self.options}\\n855:         meta = type(\\\"Meta\\\", (), meta_contents)\"}, {\"path\": \"django/db/migrations/migration.py\", \"symbols\": [\"Migration.apply\", \"Migration\", \"Migration.__eq__\", \"Migration.__hash__\"], \"source\": \"24:     # Operations to apply during this migration, in order.\\n25:     operations = []\\n26: \\n27:     # Other migrations that should be run before this migration.\\n28:     # Should be a list of (app, migration_name).\\n29:     dependencies = []\\n30: \\n88:             operation.state_forwards(self.app_label, new_state)\\n89:         return new_state\\n90: \\n91:     def apply(self, project_state, schema_editor, collect_sql=False):\\n92:         \\\"\\\"\\\"\\n93:         Take a project_state representing all migrations prior to this one\\n94:         and a schema_editor for a live database and apply the migration\"}, {\"path\": \"django/core/management/commands/migrate.py\", \"symbols\": [\"Command.migration_progress_callback\", \"Command.sync_apps.model_installed\", \"Command\", \"Command.add_arguments\"], \"source\": \"11: )\\n12: from django.db import DEFAULT_DB_ALIAS, connections, router\\n13: from django.db.migrations.autodetector import MigrationAutodetector\\n14: from django.db.migrations.executor import MigrationExecutor\\n15: from django.db.migrations.loader import AmbiguityError\\n16: from django.db.migrations.state import ModelState, ProjectState\\n17: from django.utils.module_loading import module_has_submodule\\n207:                         % (targets[0][1], targets[0][0])\\n208:                     )\\n209: \\n210:         pre_migrate_state = executor._create_project_state(with_applied_migrations=True)\\n211:         pre_migrate_apps = pre_migrate_state.apps\\n212:         emit_pre_migrate_signal(\\n213:             self.verbosity, self.interactive, connection.alias, stdout=self.stdout, apps=pre_migrate_apps, plan=plan,\"}, {\"path\": \"django/db/models/manager.py\", \"symbols\": [\"BaseManager._get_queryset_methods.create_method\", \"BaseManager._get_queryset_methods.create_method.manager_method\", \"BaseManager._get_queryset_methods\", \"BaseManager._set_creation_counter\"], \"source\": \"2: import inspect\\n3: from importlib import import_module\\n4: \\n5: from django.db import router\\n6: from django.db.models.query import QuerySet\\n7: \\n8: \\n133: \\n134:     @property\\n135:     def db(self):\\n136:         return self._db or router.db_for_read(self.model, **self._hints)\\n137: \\n138:     #######################\\n139:     # PROXIES TO QUERYSET #\"}, {\"path\": \"django/db/backends/oracle/creation.py\", \"symbols\": [\"DatabaseCreation._create_test_db\", \"DatabaseCreation._create_test_user\", \"DatabaseCreation._destroy_test_db\", \"DatabaseCreation._execute_test_db_creation\"], \"source\": \"32:         with self._maindb_connection.cursor() as cursor:\\n33:             if self._test_database_create():\\n34:                 try:\\n35:                     self._execute_test_db_creation(cursor, parameters, verbosity, keepdb)\\n36:                 except Exception as e:\\n37:                     if 'ORA-01543' not in str(e):\\n38:                         # All errors except \\\"tablespace already exists\\\" cancel tests\\n379:         return self._test_settings_get('DATAFILE_TMP_EXTSIZE', default='25M')\\n380: \\n381:     def _test_database_oracle_managed_files(self):\\n382:         return self._test_settings_get('ORACLE_MANAGED_FILES', default=False)\\n383: \\n384:     def _get_test_db_name(self):\\n385:         \\\"\\\"\\\"\"}, {\"path\": \"django/db/backends/base/schema.py\", \"symbols\": [\"BaseDatabaseSchemaEditor.alter_db_table\", \"BaseDatabaseSchemaEditor.create_model\", \"BaseDatabaseSchemaEditor._alter_column_default_sql\", \"BaseDatabaseSchemaEditor._column_default_sql\"], \"source\": \"51: class BaseDatabaseSchemaEditor:\\n52:     \\\"\\\"\\\"\\n53:     This class and its subclasses are responsible for emitting schema-changing\\n54:     statements to the databases - model creation/removal/alteration, field\\n55:     renaming, index fiddling, and so on.\\n56:     \\\"\\\"\\\"\\n57: \\n1042:                           db_tablespace=None, col_suffixes=(), sql=None, opclasses=(),\\n1043:                           condition=None, include=None, expressions=None):\\n1044:         \\\"\\\"\\\"\\n1045:         Return the SQL statement to create the index for one or several fields\\n1046:         or expressions. `sql` can be specified if the syntax differs from the\\n1047:         standard (GIS indexes, ...).\\n1048:         \\\"\\\"\\\"\"}, {\"path\": \"django/db/backends/base/base.py\", \"symbols\": [\"BaseDatabaseWrapper.ensure_connection\", \"BaseDatabaseWrapper.allow_thread_sharing\", \"BaseDatabaseWrapper.constraint_checks_disabled\", \"BaseDatabaseWrapper.create_cursor\"], \"source\": \"16: from django.db import DEFAULT_DB_ALIAS, DatabaseError\\n17: from django.db.backends import utils\\n18: from django.db.backends.base.validation import BaseDatabaseValidation\\n19: from django.db.backends.signals import connection_created\\n20: from django.db.transaction import TransactionManagementError\\n21: from django.db.utils import DatabaseErrorWrapper\\n22: from django.utils import timezone\\n710:         \\\"\\\"\\\"\\n711:         Return a copy of this connection.\\n712: \\n713:         For tests that require two connections to the same database.\\n714:         \\\"\\\"\\\"\\n715:         settings_dict = copy.deepcopy(self.settings_dict)\\n716:         if alias is None:\"}], \"actions\": [{\"id\": 1, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/core/management/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/base.py\", \"imported\": \"django/db/migrations/executor.py\", \"name\": \"django.db.migrations.executor\", \"line\": 493, \"source\": \"        from django.db.migrations.executor import MigrationExecutor\", \"symbols\": [\"BaseCommand.check_migrations\", \"BaseCommand.create_parser\", \"BaseCommand.run_from_argv\", \"ALL_CHECKS\"], \"line_hint\": \"495:             executor = MigrationExecutor(connections[DEFAULT_DB_ALIAS])\"}, {\"id\": 2, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/db/migrations/loader.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/executor.py\", \"imported\": \"django/db/migrations/loader.py\", \"name\": \"django.db.migrations.loader\", \"line\": 5, \"source\": \"from .loader import MigrationLoader\", \"symbols\": [\"MigrationLoader.migrations_module\", \"MigrationLoader.project_state\", \"MIGRATIONS_MODULE_NAME\", \"MigrationLoader\"], \"line_hint\": \"8: from django.db.migrations.recorder import MigrationRecorder\"}, {\"id\": 3, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/utils.py\", \"name\": \"django.db.utils\", \"line\": 21, \"source\": \"from django.db.utils import DatabaseErrorWrapper\", \"symbols\": [\"ConnectionRouter.allow_migrate_model\", \"ConnectionRouter.allow_migrate\", \"ConnectionRouter._router_func._route_db\", \"ConnectionRouter.allow_relation\"], \"line_hint\": \"297:         return [model for model in models if self.allow_migrate_model(db, model)]\"}, {\"id\": 4, \"from\": \"django/db/migrations/recorder.py\", \"path\": \"django/core/management/commands/showmigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/showmigrations.py\", \"imported\": \"django/db/migrations/recorder.py\", \"name\": \"django.db.migrations.recorder\", \"line\": 7, \"source\": \"from django.db.migrations.recorder import MigrationRecorder\", \"symbols\": [\"Command\", \"Command._validate_app_names\", \"Command.add_arguments\", \"Command.handle\"], \"line_hint\": \"7: from django.db.migrations.recorder import MigrationRecorder\"}, {\"id\": 5, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/core/management/commands/makemigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/makemigrations.py\", \"imported\": \"django/db/migrations/state.py\", \"name\": \"django.db.migrations.state\", \"line\": 19, \"source\": \"from django.db.migrations.state import ProjectState\", \"symbols\": [\"Command.write_migration_files\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"line_hint\": \"101:                     router.allow_migrate(connection.alias, app_label, model_name=model._meta.object_name)\"}, {\"id\": 6, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/models/options.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/options.py\", \"name\": \"django.db.models.options\", \"line\": 14, \"source\": \"from django.db.models.options import DEFAULT_NAMES, normalize_together\", \"symbols\": [\"DEFAULT_NAMES\", \"Options._get_default_pk_class\", \"Options.can_migrate\", \"Options.db_returning_fields\"], \"line_hint\": \"200:         # If the db_table wasn't provided, use the app_label + model_name.\"}, {\"id\": 7, \"from\": \"django/db/models/manager.py\", \"path\": \"django/db/models/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/manager.py\", \"name\": \"django.db.models.manager\", \"line\": 29, \"source\": \"from django.db.models.manager import Manager\", \"symbols\": [\"Model._check_default_pk\", \"Model._check_model_name_db_lookup_clashes\", \"Model._get_unique_checks\", \"Model._perform_date_checks\"], \"line_hint\": \"1700:             if not router.allow_migrate_model(db, cls):\"}, {\"id\": 8, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/apps/registry.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/executor.py\", \"imported\": \"django/apps/registry.py\", \"name\": \"django.apps.registry\", \"line\": 1, \"source\": \"from django.apps.registry import apps as global_apps\", \"symbols\": [\"Apps.check_models_ready\", \"Apps.get_model\", \"Apps.get_models\", \"Apps.get_registered_model\"], \"line_hint\": \"370:         # Call expire cache on each model. This will purge\"}, {\"id\": 9, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/core/management/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/core/management/__init__.py\", \"name\": \"django.core.management\", \"line\": 38, \"source\": \"        from django.core.management import call_command\", \"symbols\": [\"call_command\", \"call_command.get_actions\", \"execute_from_command_line\", \"ManagementUtility.fetch_command\"], \"line_hint\": \"89:         call_command('migrate')\"}, {\"id\": 10, \"from\": \"django/db/models/manager.py\", \"path\": \"django/db/models/query.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/manager.py\", \"imported\": \"django/db/models/query.py\", \"name\": \"django.db.models.query\", \"line\": 6, \"source\": \"from django.db.models.query import QuerySet\", \"symbols\": [\"ModelIterable\", \"ModelIterable.__iter__\", \"Prefetch.get_current_prefetch_to\", \"Prefetch.get_current_queryset\"], \"line_hint\": \"497:                 raise ValueError(\\\"Can't bulk create a multi-table inherited model\\\")\"}, {\"id\": 11, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/migrations/graph.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/graph.py\", \"imported\": \"django/db/migrations/state.py\", \"name\": \"django.db.migrations.state\", \"line\": 3, \"source\": \"from django.db.migrations.state import ProjectState\", \"symbols\": [\"MigrationGraph.ensure_not_cyclic\", \"MigrationGraph\", \"MigrationGraph.__contains__\", \"MigrationGraph.__init__\"], \"line_hint\": \"74:     migration files and if the replaced migrations are all either unapplied\"}, {\"id\": 12, \"from\": \"django/db/migrations/migration.py\", \"path\": \"django/core/management/commands/squashmigrations.py\", \"direction\": \"imported_by\", \"importer\": \"django/core/management/commands/squashmigrations.py\", \"imported\": \"django/db/migrations/migration.py\", \"name\": \"django.db.migrations.migration\", \"line\": 8, \"source\": \"from django.db.migrations.migration import SwappableTuple\", \"symbols\": [\"Command.find_migration\", \"Command\", \"Command.add_arguments\", \"Command.handle\"], \"line_hint\": \"96:             self.stdout.write(self.style.MIGRATE_HEADING(\\\"Will squash the following migrations:\\\"))\"}, {\"id\": 13, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/migrations/operations/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/operations/models.py\", \"imported\": \"django/db/migrations/state.py\", \"name\": \"django.db.migrations.state\", \"line\": 3, \"source\": \"from django.db.migrations.state import ModelState\", \"symbols\": [\"AlterModelTable.migration_name_fragment\", \"CreateModel.migration_name_fragment\", \"AlterModelManagers.migration_name_fragment\", \"AlterModelOptions.migration_name_fragment\"], \"line_hint\": \"91:         if self.allow_migrate_model(schema_editor.connection.alias, model):\"}, {\"id\": 14, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/models/fields/related.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 13, \"source\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"symbols\": [\"create_many_to_many_intermediary_model.set_managed\", \"ManyToManyField._get_m2m_db_table\", \"create_many_to_many_intermediary_model\", \"ForeignKey.db_check\"], \"line_hint\": \"1483:         model = registered_tables.get(m2m_db_table)\"}, {\"id\": 15, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/postgresql/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 15, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.create_cursor\", \"DatabaseWrapper.ensure_timezone\", \"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\"], \"line_hint\": \"322:             for connection in connections.all():\"}, {\"id\": 16, \"from\": \"django/db/migrations/migration.py\", \"path\": \"django/db/migrations/autodetector.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/autodetector.py\", \"imported\": \"django/db/migrations/migration.py\", \"name\": \"django.db.migrations.migration\", \"line\": 8, \"source\": \"from django.db.migrations.migration import Migration\", \"symbols\": [\"MigrationAutodetector.generate_altered_db_table\", \"MigrationAutodetector.generate_created_models\", \"MigrationAutodetector._generate_through_model_map\", \"MigrationAutodetector._optimize_migrations\"], \"line_hint\": \"522:         Find all new models (both managed and unmanaged) and make create\"}, {\"id\": 17, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/sqlite3/schema.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/schema.py\", \"imported\": \"django/db/backends/base/schema.py\", \"name\": \"django.db.backends.base.schema\", \"line\": 6, \"source\": \"from django.db.backends.base.schema import BaseDatabaseSchemaEditor\", \"symbols\": [\"DatabaseSchemaEditor.alter_db_table\", \"DatabaseSchemaEditor._remake_table\", \"DatabaseSchemaEditor._remake_table.is_self_referential\", \"DatabaseSchemaEditor.delete_model\"], \"line_hint\": \"342:             # For implicit M2M tables, delete the auto-created table\"}, {\"id\": 18, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/dummy/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/dummy/base.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 13, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation\", \"DatabaseClient\", \"DatabaseIntrospection\", \"DatabaseOperations\"], \"line_hint\": \"13: from django.db.backends.base.creation import BaseDatabaseCreation\"}, {\"id\": 19, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/oracle/schema.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/schema.py\", \"imported\": \"django/db/backends/base/schema.py\", \"name\": \"django.db.backends.base.schema\", \"line\": 6, \"source\": \"from django.db.backends.base.schema import (\", \"symbols\": [\"DatabaseSchemaEditor._get_default_collation\", \"DatabaseSchemaEditor.delete_model\", \"DatabaseSchemaEditor.prepare_default\", \"DatabaseSchemaEditor\"], \"line_hint\": \"63:         /\\\"\\\"\\\" % {'sq_name': self.connection.ops._get_no_autofield_sequence_name(model._meta.db_table)})\"}, {\"id\": 20, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/sqlite3/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 11, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.create_cursor\", \"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper.init_connection_state\"], \"line_hint\": \"318:         return self.creation.is_in_memory_db(self.settings_dict['NAME'])\"}, {\"id\": 21, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/mysql/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 9, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.create_cursor\", \"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper.init_connection_state\"], \"line_hint\": \"237:         # See https://github.com/PyMySQL/mysqlclient/issues/489\"}, {\"id\": 22, \"from\": \"django/db/models/manager.py\", \"path\": \"django/contrib/auth/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/auth/models.py\", \"imported\": \"django/db/models/manager.py\", \"name\": \"django.db.models.manager\", \"line\": 9, \"source\": \"from django.db.models.manager import EmptyManager\", \"symbols\": [\"UserManager._create_user\", \"UserManager.create_superuser\", \"UserManager.create_user\", \"AbstractUser\"], \"line_hint\": \"57:     The permissions listed above are automatically created for each model.\"}, {\"id\": 23, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/mysql/schema.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/schema.py\", \"imported\": \"django/db/backends/base/schema.py\", \"name\": \"django.db.backends.base.schema\", \"line\": 1, \"source\": \"from django.db.backends.base.schema import BaseDatabaseSchemaEditor\", \"symbols\": [\"DatabaseSchemaEditor._column_default_sql\", \"DatabaseSchemaEditor.skip_default\", \"DatabaseSchemaEditor.skip_default_on_alter\", \"DatabaseSchemaEditor\"], \"line_hint\": \"113:             self.connection.cursor(), model._meta.db_table\"}, {\"id\": 24, \"from\": \"django/db/backends/oracle/creation.py\", \"path\": \"django/db/backends/oracle/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/base.py\", \"imported\": \"django/db/backends/oracle/creation.py\", \"name\": \"django.db.backends.oracle.creation\", \"line\": 54, \"source\": \"from .creation import DatabaseCreation  # NOQA\", \"symbols\": [\"DatabaseWrapper.create_cursor\", \"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper.init_connection_state\"], \"line_hint\": \"420:         Called for each db column fetched from cursors. Return numbers as the\"}, {\"id\": 25, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/core/checks/model_checks.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/core/checks/model_checks.py\", \"name\": \"django.core.checks.model_checks\", \"line\": 565, \"source\": \"        from django.core.checks.model_checks import _check_lazy_references\", \"symbols\": [\"_check_lazy_references.app_model_error\", \"_check_lazy_references.default_error\", \"check_all_models\", \"_check_lazy_references\"], \"line_hint\": \"192:         ('django.db.models.fields.related', 'set_managed'): None,\"}, {\"id\": 26, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/transaction.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/db/transaction.py\", \"name\": \"django.db.transaction\", \"line\": 10, \"source\": \"from django.db.transaction import atomic\", \"symbols\": [\"get_connection\", \"Atomic\", \"Atomic.__enter__\", \"Atomic.__exit__\"], \"line_hint\": \"150:     ensure that some code runs within a transaction without creating overhead.\"}, {\"id\": 27, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/contrib/postgres/signals.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/postgres/signals.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 8, \"source\": \"from django.db.backends.base.base import NO_DB_ALIAS\", \"symbols\": [\"get_citext_oids\", \"get_hstore_oids\", \"register_type_handlers\"], \"line_hint\": \"47:         # If someone tries to create an hstore field it will error there.\"}, {\"id\": 28, \"from\": \"django/db/migrations/recorder.py\", \"path\": \"django/utils/functional.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/recorder.py\", \"imported\": \"django/utils/functional.py\", \"name\": \"django.utils.functional\", \"line\": 3, \"source\": \"from django.utils.functional import classproperty\", \"symbols\": [\"SimpleLazyObject._setup\", \"LazyObject._setup\", \"SimpleLazyObject\", \"SimpleLazyObject.__copy__\"], \"line_hint\": \"97:         until one of the methods on the result is called.\"}, {\"id\": 29, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/postgresql/schema.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/schema.py\", \"imported\": \"django/db/backends/base/schema.py\", \"name\": \"django.db.backends.base.schema\", \"line\": 3, \"source\": \"from django.db.backends.base.schema import BaseDatabaseSchemaEditor\", \"symbols\": [\"DatabaseSchemaEditor._create_index_sql\", \"DatabaseSchemaEditor._create_like_index_sql\", \"DatabaseSchemaEditor\", \"DatabaseSchemaEditor._alter_column_type_sql\"], \"line_hint\": \"32:     # Setting the constraint to IMMEDIATE runs any deferred checks to allow\"}, {\"id\": 30, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/postgresql/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 6, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._execute_create_test_db\", \"DatabaseCreation._clone_test_db\", \"DatabaseCreation._get_database_create_suffix\", \"DatabaseCreation.sql_table_creation_suffix\"], \"line_hint\": \"6: from django.db.backends.base.creation import BaseDatabaseCreation\"}, {\"id\": 31, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 7, \"source\": \"from django.conf import settings\", \"symbols\": [\"LazySettings._setup\", \"CSRF_COOKIE_MASKED_DEPRECATED_MSG\", \"ENVIRONMENT_VARIABLE\", \"LazySettings\"], \"line_hint\": \"5: variable, and then from django.conf.global_settings; see the global_settings.py\"}, {\"id\": 32, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/mysql/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 5, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._execute_create_test_db\", \"DatabaseCreation._clone_test_db\", \"DatabaseCreation._clone_db\", \"DatabaseCreation.sql_table_creation_suffix\"], \"line_hint\": \"5: from django.db.backends.base.creation import BaseDatabaseCreation\"}, {\"id\": 33, \"from\": \"django/core/management/commands/migrate.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/migrate.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 18, \"source\": \"from django.utils.text import Truncator\", \"symbols\": [\"StreamingBuffer\", \"StreamingBuffer.read\", \"Truncator\", \"Truncator.__init__\"], \"line_hint\": \"8: from django.utils.functional import SimpleLazyObject, keep_lazy_text, lazy\"}, {\"id\": 34, \"from\": \"django/db/backends/oracle/creation.py\", \"path\": \"django/utils/crypto.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/oracle/creation.py\", \"imported\": \"django/utils/crypto.py\", \"name\": \"django.utils.crypto\", \"line\": 6, \"source\": \"from django.utils.crypto import get_random_string\", \"symbols\": [\"InvalidAlgorithm\", \"RANDOM_STRING_CHARS\", \"constant_time_compare\", \"get_random_string\"], \"line_hint\": \"82: # have been applied by downstream package maintainers to other versions in\"}, {\"id\": 35, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/schema.py\", \"imported\": \"django/db/backends/utils.py\", \"name\": \"django.db.backends.utils\", \"line\": 7, \"source\": \"from django.db.backends.utils import names_digest, split_identifier\", \"symbols\": [\"CursorDebugWrapper\", \"CursorDebugWrapper.debug_sql\", \"CursorDebugWrapper.execute\", \"CursorDebugWrapper.executemany\"], \"line_hint\": \"45:     # The following methods cannot be implemented in __getattr__, because the\"}, {\"id\": 36, \"from\": \"django/core/management/commands/migrate.py\", \"path\": \"django/core/management/sql.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/migrate.py\", \"imported\": \"django/core/management/sql.py\", \"name\": \"django.core.management.sql\", \"line\": 9, \"source\": \"from django.core.management.sql import (\", \"symbols\": [\"emit_post_migrate_signal\", \"emit_pre_migrate_signal\", \"sql_flush\"], \"line_hint\": \"11:     tables = connection.introspection.django_table_names(only_existing=True, include_views=False)\"}, {\"id\": 37, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/sqlite3/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 6, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._create_test_db\", \"DatabaseCreation._clone_test_db\", \"DatabaseCreation._destroy_test_db\", \"DatabaseCreation._get_test_db_name\"], \"line_hint\": \"6: from django.db.backends.base.creation import BaseDatabaseCreation\"}, {\"id\": 38, \"from\": \"django/db/migrations/recorder.py\", \"path\": \"django/utils/timezone.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/recorder.py\", \"imported\": \"django/utils/timezone.py\", \"name\": \"django.utils.timezone\", \"line\": 4, \"source\": \"from django.utils.timezone import now\", \"symbols\": [\"get_current_timezone\", \"get_current_timezone_name\", \"get_default_timezone\", \"get_default_timezone_name\"], \"line_hint\": \"191:         raise ValueError(\\\"localtime() cannot be applied to a naive datetime\\\")\"}, {\"id\": 39, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/core/serializers/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/core/serializers/__init__.py\", \"name\": \"django.core.serializers\", \"line\": 8, \"source\": \"from django.core import serializers\", \"symbols\": [\"BadSerializer.__call__\", \"BUILTIN_SERIALIZERS\", \"BadSerializer\", \"BadSerializer.__init__\"], \"line_hint\": \"194:             # Also add a dependency for any simple M2M relation with a model\"}, {\"id\": 40, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/db/migrations/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/executor.py\", \"imported\": \"django/db/migrations/exceptions.py\", \"name\": \"django.db.migrations.exceptions\", \"line\": 4, \"source\": \"from .exceptions import InvalidMigrationPlan\", \"symbols\": [\"MigrationSchemaMissing\", \"BadMigrationError\", \"InconsistentMigrationHistory\", \"InvalidMigrationPlan\"], \"line_hint\": \"20:     \\\"\\\"\\\"An applied migration has some of its dependencies not applied.\\\"\\\"\\\"\"}, {\"id\": 41, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/db/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/executor.py\", \"imported\": \"django/db/__init__.py\", \"name\": \"django.db\", \"line\": 2, \"source\": \"from django.db import migrations, router\", \"symbols\": [\"close_old_connections\", \"connection\", \"connections\", \"router\"], \"line_hint\": \"11:     'connection', 'connections', 'router', 'DatabaseError', 'IntegrityError',\"}, {\"id\": 42, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/migrations/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/migrations/utils.py\", \"name\": \"django.db.migrations.utils\", \"line\": 11, \"source\": \"from django.db.migrations.utils import field_is_referenced, get_references\", \"symbols\": [\"RegexObject\", \"RegexObject.__eq__\", \"RegexObject.__init__\", \"get_migration_name_timestamp\"], \"line_hint\": \"36:                     'app_label and model_name must be provided to resolve '\"}, {\"id\": 43, \"from\": \"django/db/migrations/recorder.py\", \"path\": \"django/db/models/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/recorder.py\", \"imported\": \"django/db/models/__init__.py\", \"name\": \"django.db.models\", \"line\": 2, \"source\": \"from django.db import DatabaseError, models\", \"symbols\": [\"__all__\"], \"line_hint\": \"31: from django.db.models.base import DEFERRED, Model  # isort:skip\"}, {\"id\": 44, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/contrib/gis/db/backends/postgis/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/db/backends/postgis/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 1, \"source\": \"from django.db.backends.base.base import NO_DB_ALIAS\", \"symbols\": [\"DatabaseWrapper\", \"DatabaseWrapper.__init__\", \"DatabaseWrapper.prepare_database\"], \"line_hint\": \"1: from django.db.backends.base.base import NO_DB_ALIAS\"}, {\"id\": 45, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/utils/module_loading.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/utils/module_loading.py\", \"name\": \"django.utils.module_loading\", \"line\": 11, \"source\": \"from django.utils.module_loading import import_string\", \"symbols\": [\"autodiscover_modules\", \"cached_import\", \"import_string\", \"module_dir\"], \"line_hint\": \"96:     over several directories.\"}, {\"id\": 46, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 9, \"source\": \"from django.core.exceptions import FieldDoesNotExist\", \"symbols\": [\"ObjectDoesNotExist\", \"AppRegistryNotReady\", \"BadRequest\", \"DisallowedHost\"], \"line_hint\": \"113:         an \\\"error\\\" can be either a simple string or an instance of\"}, {\"id\": 47, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/utils/version.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/utils/version.py\", \"name\": \"django.utils.version\", \"line\": 18, \"source\": \"from django.utils.version import get_docs_version\", \"symbols\": [\"PY310\", \"PY36\", \"PY37\", \"PY38\"], \"line_hint\": \"13: PY36 = sys.version_info >= (3, 6)\"}, {\"id\": 48, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/backends/ddl_references.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/schema.py\", \"imported\": \"django/db/backends/ddl_references.py\", \"name\": \"django.db.backends.ddl_references\", \"line\": 4, \"source\": \"from django.db.backends.ddl_references import (\", \"symbols\": [\"Expressions.rename_table_references\", \"ForeignKeyName.references_table\", \"ForeignKeyName.rename_table_references\", \"Reference.references_table\"], \"line_hint\": \"102:     def __init__(self, table, columns, suffix, create_index_name):\"}, {\"id\": 49, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/base/validation.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/backends/base/validation.py\", \"name\": \"django.db.backends.base.validation\", \"line\": 18, \"source\": \"from django.db.backends.base.validation import BaseDatabaseValidation\", \"symbols\": [\"BaseDatabaseValidation\", \"BaseDatabaseValidation.__init__\", \"BaseDatabaseValidation.check\", \"BaseDatabaseValidation.check_field\"], \"line_hint\": \"21:                 field_type = field.db_type(self.connection)\"}, {\"id\": 50, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/sqlite3/_functions.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/_functions.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 15, \"source\": \"from django.db.backends.base.base import timezone_constructor\", \"symbols\": [\"ListAggregate\", \"StdDevPop\", \"StdDevSamp\", \"VarPop\"], \"line_hint\": \"26:         connection.create_function,\"}, {\"id\": 51, \"from\": \"django/db/migrations/state.py\", \"path\": \"django/db/models/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/utils.py\", \"name\": \"django.db.models.utils\", \"line\": 15, \"source\": \"from django.db.models.utils import make_model_tuple\", \"symbols\": [\"create_namedtuple_class\", \"create_namedtuple_class.__reduce__\", \"make_model_tuple\", \"resolve_callables\"], \"line_hint\": \"43:     # Cache type() with @lru_cache since it's too slow to be called for every\"}, {\"id\": 52, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/signals.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/backends/signals.py\", \"name\": \"django.db.backends.signals\", \"line\": 19, \"source\": \"from django.db.backends.signals import connection_created\", \"symbols\": [\"connection_created\"], \"line_hint\": \"3: connection_created = Signal()\"}, {\"id\": 53, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/utils/asyncio.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/utils/asyncio.py\", \"name\": \"django.utils.asyncio\", \"line\": 23, \"source\": \"from django.utils.asyncio import async_unsafe\", \"symbols\": [\"async_unsafe\", \"async_unsafe.decorator\", \"async_unsafe.decorator.inner\"], \"line_hint\": \"30:         message = 'You cannot call this from an async context - use a thread or sync_to_async.'\"}, {\"id\": 54, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/db/models/sql/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/schema.py\", \"imported\": \"django/db/models/sql/__init__.py\", \"name\": \"django.db.models.sql\", \"line\": 9, \"source\": \"from django.db.models.sql import Query\", \"symbols\": [\"__all__\"], \"line_hint\": \"1: from django.db.models.sql.query import *  # NOQA\"}, {\"id\": 55, \"from\": \"django/db/migrations/executor.py\", \"path\": \"django/db/migrations/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/migrations/executor.py\", \"imported\": \"django/db/migrations/__init__.py\", \"name\": \"django.db.migrations\", \"line\": 2, \"source\": \"from django.db import migrations, router\", \"symbols\": [], \"line_hint\": \"1: from .migration import Migration, swappable_dependency  # NOQA\"}, {\"id\": 56, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/apps/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/apps/__init__.py\", \"name\": \"django.apps\", \"line\": 6, \"source\": \"from django.apps import apps\", \"symbols\": [\"__all__\"], \"line_hint\": \"1: from .config import AppConfig\"}, {\"id\": 57, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/core/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/core/__init__.py\", \"name\": \"django.core\", \"line\": 8, \"source\": \"from django.core import serializers\", \"symbols\": [], \"line_hint\": \"\"}, {\"id\": 58, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/backends/__init__.py\", \"name\": \"django.db.backends\", \"line\": 17, \"source\": \"from django.db.backends import utils\", \"symbols\": [], \"line_hint\": \"\"}, {\"id\": 59, \"from\": \"django/db/backends/base/schema.py\", \"path\": \"django/utils/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/schema.py\", \"imported\": \"django/utils/__init__.py\", \"name\": \"django.utils\", \"line\": 11, \"source\": \"from django.utils import timezone\", \"symbols\": [], \"line_hint\": \"\"}]}",
+  "neighbors": 59,
+  "action_estimate": 10974,
+  "query_estimate": 2802
+}

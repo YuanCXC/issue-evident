@@ -1,0 +1,2019 @@
+{
+  "online": {
+    "issue": "`TransactionTestCase.serialized_rollback` fails to restore objects due to ordering constraints\nDescription\n\t\nI hit this problem in a fairly complex projet and haven't had the time to write a minimal reproduction case. I think it can be understood just by inspecting the code so I'm going to describe it while I have it in mind.\nSetting serialized_rollback = True on a TransactionTestCase triggers ​rollback emulation. In practice, for each database:\nBaseDatabaseCreation.create_test_db calls connection._test_serialized_contents = connection.creation.serialize_db_to_string()\nTransactionTestCase._fixture_setup calls connection.creation.deserialize_db_from_string(connection._test_serialized_contents)\n(The actual code isn't written that way; it's equivalent but the symmetry is less visible.)\nserialize_db_to_string orders models with serializers.sort_dependencies and serializes them. The sorting algorithm only deals with natural keys. It doesn't do anything to order models referenced by foreign keys before models containing said foreign keys. That wouldn't be possible in general because circular foreign keys are allowed.\ndeserialize_db_from_string deserializes and saves models without wrapping in a transaction. This can result in integrity errors if an instance containing a foreign key is saved before the instance it references. I'm suggesting to fix it as follows:\ndiff --git a/django/db/backends/base/creation.py b/django/db/backends/base/creation.py\nindex bca8376..7bed2be 100644\n--- a/django/db/backends/base/creation.py\n+++ b/django/db/backends/base/creation.py\n@@ -4,7 +4,7 @@ import time\n from django.apps import apps\n from django.conf import settings\n from django.core import serializers\n-from django.db import router\n+from django.db import router, transaction\n from django.utils.six import StringIO\n from django.utils.six.moves import input\n \n@@ -128,8 +128,9 @@ class BaseDatabaseCreation(object):\n\t\t the serialize_db_to_string method.\n\t\t \"\"\"\n\t\t data = StringIO(data)\n-\t\tfor obj in serializers.deserialize(\"json\", data, using=self.connection.alias):\n-\t\t\tobj.save()\n+\t\twith transaction.atomic(using=self.connection.alias):\n+\t\t\tfor obj in serializers.deserialize(\"json\", data, using=self.connection.alias):\n+\t\t\t\tobj.save()\n \n\t def _get_database_display_str(self, verbosity, database_name):\n\t\t \"\"\"\nNote that loaddata doesn't have this problem because it wraps everything in a transaction:\n\tdef handle(self, *fixture_labels, **options):\n\t\t# ...\n\t\twith transaction.atomic(using=self.using):\n\t\t\tself.loaddata(fixture_labels)\n\t\t# ...\nThis suggest that the transaction was just forgotten in the implementation of deserialize_db_from_string.\nIt should be possible to write a deterministic test for this bug because the order in which serialize_db_to_string serializes models depends on the app registry, and the app registry uses OrderedDict to store apps and models in a deterministic order.\n",
+    "seeds": [
+      "django/db/backends/base/creation.py",
+      "django/db/models/base.py",
+      "django/core/management/commands/loaddata.py",
+      "django/db/backends/base/base.py",
+      "django/db/backends/base/features.py",
+      "django/db/models/options.py",
+      "django/db/models/fields/related.py",
+      "django/core/management/commands/dumpdata.py",
+      "django/db/models/query.py",
+      "django/db/backends/base/operations.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "django/db/backends/base/creation.py",
+        "symbols": [
+          "BaseDatabaseCreation.serialize_db_to_string.get_objects",
+          "BaseDatabaseCreation._get_test_db_name",
+          "BaseDatabaseCreation.get_test_db_clone_settings",
+          "BaseDatabaseCreation._create_test_db"
+        ],
+        "source": "74:         # who are testing on databases without transactions or who are using\n75:         # a TransactionTestCase still get a clean database on every test run.\n76:         if serialize:\n77:             self.connection._test_serialized_contents = self.serialize_db_to_string()\n78: \n79:         call_command('createcachetable', database=self.connection.alias)\n80: \n126:         the serialize_db_to_string() method.\n127:         \"\"\"\n128:         data = StringIO(data)\n129:         for obj in serializers.deserialize(\"json\", data, using=self.connection.alias):\n130:             obj.save()\n131: \n132:     def _get_database_display_str(self, verbosity, database_name):"
+      },
+      {
+        "path": "django/db/models/base.py",
+        "symbols": [
+          "method_get_order",
+          "Model._check_model_name_db_lookup_clashes",
+          "Model._get_FIELD_display",
+          "Model._get_next_or_previous_in_order"
+        ],
+        "source": "1869: \n1870: # ORDERING METHODS #########################\n1871: \n1872: def method_set_order(self, ordered_obj, id_list, using=None):\n1873:     if using is None:\n1874:         using = DEFAULT_DB_ALIAS\n1875:     order_wrt = ordered_obj._meta.order_with_respect_to\n1879:     ], ['_order'])\n1880: \n1881: \n1882: def method_get_order(self, ordered_obj):\n1883:     order_wrt = ordered_obj._meta.order_with_respect_to\n1884:     filter_args = order_wrt.get_forward_related_filter(self)\n1885:     pk_name = ordered_obj._meta.pk.name"
+      },
+      {
+        "path": "django/core/management/commands/loaddata.py",
+        "symbols": [
+          "Command.fixture_dirs",
+          "Command.handle",
+          "Command.loaddata",
+          "Command.parse_name"
+        ],
+        "source": "69:         self.format = options['format']\n70: \n71:         with transaction.atomic(using=self.using):\n72:             self.loaddata(fixture_labels)\n73: \n74:         # Close the DB connection -- unless we're still in a transaction. This\n75:         # is required as a workaround for an edge case in MySQL: if the same\n78:         if transaction.get_autocommit(self.using):\n79:             connections[self.using].close()\n80: \n81:     def loaddata(self, fixture_labels):\n82:         connection = connections[self.using]\n83: \n84:         # Keep a count of the installed objects and fixtures"
+      },
+      {
+        "path": "django/db/backends/base/base.py",
+        "symbols": [
+          "BaseDatabaseWrapper.get_connection_params",
+          "BaseDatabaseWrapper.get_new_connection",
+          "BaseDatabaseWrapper.get_rollback",
+          "BaseDatabaseWrapper._rollback"
+        ],
+        "source": "424:         \"\"\"Get the \"needs rollback\" flag -- for *advanced use* only.\"\"\"\n425:         if not self.in_atomic_block:\n426:             raise TransactionManagementError(\n427:                 \"The rollback flag doesn't work outside of an 'atomic' block.\")\n428:         return self.needs_rollback\n429: \n430:     def set_rollback(self, rollback):\n481:         \"\"\"\n482:         Backends can override this method if they can apply constraint\n483:         checking (e.g. via \"SET CONSTRAINTS ALL IMMEDIATE\"). Should raise an\n484:         IntegrityError if any invalid foreign key references are encountered.\n485:         \"\"\"\n486:         pass\n487: "
+      },
+      {
+        "path": "django/db/backends/base/features.py",
+        "symbols": [
+          "BaseDatabaseFeatures",
+          "BaseDatabaseFeatures.__init__",
+          "BaseDatabaseFeatures.allows_group_by_selected_pks_on_model",
+          "BaseDatabaseFeatures.supports_explaining_query_execution"
+        ],
+        "source": "44:     # Usually an indication that the test database is in-memory\n45:     test_db_allows_multiple_connections = True\n46: \n47:     # Can an object be saved without an explicit primary key?\n48:     supports_unspecified_pk = False\n49: \n50:     # Can a fixture contain forward references? i.e., are\n179:     # Does it support foreign keys?\n180:     supports_foreign_keys = True\n181: \n182:     # Can it create foreign key constraints inline when adding columns?\n183:     can_create_inline_fk = True\n184: \n185:     # Does it support CHECK constraints?"
+      },
+      {
+        "path": "django/db/models/options.py",
+        "symbols": [
+          "Options.fields.is_not_a_generic_foreign_key",
+          "Options.get_base_chain",
+          "Options.__str__",
+          "Options._get_fields"
+        ],
+        "source": "527:         fields = self._get_fields(reverse=False)\n528:         for field in fields:\n529:             res[field.name] = field\n530:             # Due to the way Django's internals work, get_field() should also\n531:             # be able to fetch a field by attname. In the case of a concrete\n532:             # field with relation, includes the *_id name too\n533:             try:\n542:         fields = self._get_fields(forward=False, include_hidden=True)\n543:         for field in fields:\n544:             res[field.name] = field\n545:             # Due to the way Django's internals work, get_field() should also\n546:             # be able to fetch a field by attname. In the case of a concrete\n547:             # field with relation, includes the *_id name too\n548:             try:"
+      },
+      {
+        "path": "django/db/models/fields/related.py",
+        "symbols": [
+          "ForeignKey.get_db_prep_save",
+          "ForeignKey.get_db_converters",
+          "ForeignKey.get_db_prep_value",
+          "ForeignObject.get_instance_value_for_fields"
+        ],
+        "source": "853:     def _check_unique(self, **kwargs):\n854:         return [\n855:             checks.Warning(\n856:                 'Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.',\n857:                 hint='ForeignKey(unique=True) is usually better served by a OneToOneField.',\n858:                 obj=self,\n859:                 id='fields.W342',\n906:         if value is None:\n907:             return\n908: \n909:         using = router.db_for_read(self.remote_field.model, instance=model_instance)\n910:         qs = self.remote_field.model._default_manager.using(using).filter(\n911:             **{self.remote_field.field_name: value}\n912:         )"
+      },
+      {
+        "path": "django/core/management/commands/dumpdata.py",
+        "symbols": [
+          "Command.handle.get_objects",
+          "Command.handle",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "source": "42:                  '(use multiple --exclude to exclude multiple apps/models).',\n43:         )\n44:         parser.add_argument(\n45:             '--natural-foreign', action='store_true', dest='use_natural_foreign_keys',\n46:             help='Use natural foreign keys if they are available.',\n47:         )\n48:         parser.add_argument(\n144:             Collate the objects to be serialized. If count_only is True, just\n145:             count the number of objects to be serialized.\n146:             \"\"\"\n147:             models = serializers.sort_dependencies(app_list.items())\n148:             for model in models:\n149:                 if model in excluded_models:\n150:                     continue"
+      },
+      {
+        "path": "django/db/models/query.py",
+        "symbols": [
+          "QuerySet._create_object_from_params",
+          "QuerySet.get_or_create",
+          "BaseIterable",
+          "BaseIterable.__init__"
+        ],
+        "source": "766:         query.add_update_values(kwargs)\n767:         # Clear any annotations so that they won't be present in subqueries.\n768:         query.annotations = {}\n769:         with transaction.mark_for_rollback_on_error(using=self.db):\n770:             rows = query.get_compiler(self.db).execute_sql(CURSOR)\n771:         self._result_cache = None\n772:         return rows\n1886:     to use, how to instantiate the model, and how to populate the links\n1887:     between the objects.\n1888: \n1889:     The actual creation of the objects is done in populate() method. This\n1890:     method gets row and from_obj as input and populates the select_related()\n1891:     model instance.\n1892:     \"\"\""
+      },
+      {
+        "path": "django/db/backends/base/operations.py",
+        "symbols": [
+          "BaseDatabaseOperations.get_db_converters",
+          "BaseDatabaseOperations._get_limit_offset_params",
+          "BaseDatabaseOperations.cache_key_culling_sql",
+          "BaseDatabaseOperations.datetime_cast_time_sql"
+        ],
+        "source": "233: \n234:         `sql` is the raw query containing placeholders and `params` is the\n235:         sequence of parameters. These are used by default, but this method\n236:         exists for database backends to provide a better implementation\n237:         according to their own quoting schemes.\n238:         \"\"\"\n239:         # Convert params to contain string values.\n400: \n401:     def execute_sql_flush(self, using, sql_list):\n402:         \"\"\"Execute a list of SQL statements to flush the database.\"\"\"\n403:         with transaction.atomic(using=using, savepoint=self.connection.features.can_rollback_ddl):\n404:             with self.connection.cursor() as cursor:\n405:                 for sql in sql_list:\n406:                     cursor.execute(sql)"
+      }
+    ],
+    "cards": [
+      {
+        "path": "django/core/serializers/base.py",
+        "symbols": [
+          "DeserializedObject.save",
+          "DeserializedObject.save_deferred_fields",
+          "DeserializationError.WithData",
+          "DeserializedObject"
+        ],
+        "distance": 2,
+        "via": "django/core/serializers/__init__.py",
+        "line": "75:     def serialize(self, queryset, *, stream=None, fields=None, use_natural_foreign_keys=False,"
+      },
+      {
+        "path": "django/core/serializers/__init__.py",
+        "symbols": [
+          "sort_dependencies",
+          "BUILTIN_SERIALIZERS",
+          "_load_serializers",
+          "_serializers"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "8:     objects = list(serializers.deserialize(\"json\", json))"
+      },
+      {
+        "path": "django/core/management/commands/migrate.py",
+        "symbols": [
+          "Command.describe_operation",
+          "Command.handle",
+          "Command.sync_apps",
+          "Command.sync_apps.model_installed"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "303:                 router.get_migratable_models(app_config, connection.alias, include_auto_created=False),"
+      },
+      {
+        "path": "django/db/utils.py",
+        "symbols": [
+          "ConnectionRouter.get_migratable_models",
+          "ConnectionHandler.prepare_test_settings",
+          "ConnectionRouter._router_func._route_db",
+          "ConnectionRouter"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "93:         # Note that we are intentionally not using @wraps here for performance"
+      },
+      {
+        "path": "django/core/management/base.py",
+        "symbols": [
+          "AppCommand.handle",
+          "AppCommand.handle_app_config",
+          "BaseCommand.create_parser",
+          "BaseCommand.get_version"
+        ],
+        "distance": 1,
+        "via": "django/core/management/commands/loaddata.py",
+        "line": "372:                 connection = connections[options.get('database', DEFAULT_DB_ALIAS)]"
+      },
+      {
+        "path": "django/core/management/commands/makemigrations.py",
+        "symbols": [
+          "Command.handle",
+          "Command.handle_merge",
+          "Command.write_migration_files",
+          "Command"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "97:                     router.allow_migrate(connection.alias, app_label, model_name=model._meta.object_name)"
+      },
+      {
+        "path": "django/db/migrations/autodetector.py",
+        "symbols": [
+          "MigrationAutodetector._get_dependencies_for_foreign_key",
+          "MigrationAutodetector.create_altered_constraints",
+          "MigrationAutodetector.suggest_name",
+          "MigrationAutodetector._sort_migrations"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "355:             # we use a stable sort for deterministic tests & general behavior"
+      },
+      {
+        "path": "django/db/backends/sqlite3/schema.py",
+        "symbols": [
+          "DatabaseSchemaEditor._is_referenced_by_fk_constraint",
+          "DatabaseSchemaEditor.alter_db_table",
+          "DatabaseSchemaEditor",
+          "DatabaseSchemaEditor.__enter__"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "28:                 'before entering a transaction.atomic() context because '"
+      },
+      {
+        "path": "django/db/backends/base/introspection.py",
+        "symbols": [
+          "BaseDatabaseIntrospection.get_constraints",
+          "BaseDatabaseIntrospection.get_key_columns",
+          "BaseDatabaseIntrospection.get_migratable_models",
+          "BaseDatabaseIntrospection.get_primary_key_column"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "63:             for model in router.get_migratable_models(app_config, self.connection.alias)"
+      },
+      {
+        "path": "django/db/backends/oracle/creation.py",
+        "symbols": [
+          "DatabaseCreation._get_test_db_name",
+          "DatabaseCreation._create_test_db",
+          "DatabaseCreation._get_test_db_params",
+          "DatabaseCreation._handle_objects_preventing_db_destruction"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "35:                     self._execute_test_db_creation(cursor, parameters, verbosity, keepdb)"
+      },
+      {
+        "path": "django/db/models/fields/__init__.py",
+        "symbols": [
+          "DateTimeField.get_db_prep_value",
+          "DecimalField.get_db_prep_save",
+          "Field.get_db_prep_save",
+          "TimeField.get_db_prep_value"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "588:         This method provides a way to delay their creation until required."
+      },
+      {
+        "path": "django/db/migrations/state.py",
+        "symbols": [
+          "ModelState.get_index_by_name",
+          "_get_app_label_and_model_name",
+          "AppConfigStub.import_models",
+          "ModelState.get_constraint_by_name"
+        ],
+        "distance": 1,
+        "via": "django/db/models/options.py",
+        "line": "559:         meta_contents = {'app_label': self.app_label, 'apps': apps, **self.options}"
+      },
+      {
+        "path": "django/db/backends/sqlite3/base.py",
+        "symbols": [
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection",
+          "DatabaseWrapper._savepoint_allowed",
+          "DatabaseWrapper._start_transaction_under_autocommit"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "320:                 for table_name, rowid, referenced_table_name, foreign_key_index in violations:"
+      },
+      {
+        "path": "django/core/serializers/python.py",
+        "symbols": [
+          "Serializer.get_dump_object",
+          "Serializer.end_object",
+          "Serializer.handle_field",
+          "Serializer.handle_fk_field"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "122:                     values = base.deserialize_m2m_values(field, field_value, using, handle_forward_references)"
+      },
+      {
+        "path": "django/db/models/fields/related_descriptors.py",
+        "symbols": [
+          "ForeignKeyDeferredAttribute",
+          "ForeignKeyDeferredAttribute.__set__",
+          "ForwardManyToOneDescriptor.get_object",
+          "ForwardOneToOneDescriptor.get_object"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "660:                             \"%r instance isn't saved. Use bulk=False or save \""
+      },
+      {
+        "path": "django/db/backends/oracle/base.py",
+        "symbols": [
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection",
+          "DatabaseWrapper._connect_string",
+          "DatabaseWrapper.check_constraints"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "301:         Check constraints by setting them to immediate. Return them to deferred"
+      },
+      {
+        "path": "django/core/serializers/xml_serializer.py",
+        "symbols": [
+          "Deserializer._handle_object",
+          "DTDForbidden.__str__",
+          "Deserializer._get_model_from_node",
+          "Deserializer._handle_fk_field_node"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "96:             if self.use_natural_foreign_keys and hasattr(field.remote_field.model, 'natural_key'):"
+      },
+      {
+        "path": "django/db/backends/mysql/base.py",
+        "symbols": [
+          "DatabaseWrapper.data_type_check_constraints",
+          "DatabaseWrapper.display_name",
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "258:             BaseDatabaseWrapper._rollback(self)"
+      },
+      {
+        "path": "django/contrib/sessions/backends/db.py",
+        "symbols": [
+          "SessionStore._get_session_from_db",
+          "SessionStore.create_model_instance",
+          "SessionStore.create",
+          "SessionStore.get_model_class"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "7: from django.db import DatabaseError, IntegrityError, router, transaction"
+      },
+      {
+        "path": "django/forms/models.py",
+        "symbols": [
+          "BaseModelFormSet.save_existing_objects",
+          "BaseModelFormSet.save_new_objects",
+          "_get_foreign_key",
+          "BaseInlineFormSet.get_default_prefix"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "796:                 saved_instances.append(self.save_existing(form, obj, commit=commit))"
+      },
+      {
+        "path": "django/apps/registry.py",
+        "symbols": [
+          "Apps.get_containing_app_config",
+          "Apps.get_swappable_settings_name",
+          "Apps.get_app_config",
+          "Apps.get_app_configs"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "31:         # and whether the registry has been populated. Since it isn't possible"
+      },
+      {
+        "path": "django/contrib/contenttypes/fields.py",
+        "symbols": [
+          "GenericForeignKey.get_cache_name",
+          "GenericForeignKey.get_filter_kwargs_for_object",
+          "GenericForeignKey.__get__",
+          "GenericForeignKey.__str__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "9: from django.db import DEFAULT_DB_ALIAS, models, router, transaction"
+      },
+      {
+        "path": "django/contrib/sessions/backends/base.py",
+        "symbols": [
+          "SessionBase._get_or_create_session_key",
+          "SessionBase._get_new_session_key",
+          "SessionBase._get_session_key",
+          "SessionBase._get_session"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "18: # session_key should not be case sensitive because some backends can store it"
+      },
+      {
+        "path": "django/contrib/admin/options.py",
+        "symbols": [
+          "BaseModelAdmin.get_empty_value_display",
+          "BaseModelAdmin.get_ordering",
+          "BaseModelAdmin.get_autocomplete_fields",
+          "BaseModelAdmin.get_exclude"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "1520:         with transaction.atomic(using=router.db_for_write(self.model)):"
+      },
+      {
+        "path": "django/db/transaction.py",
+        "symbols": [
+          "get_connection",
+          "get_rollback",
+          "Atomic",
+          "Atomic.__enter__"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "289:         return Atomic(DEFAULT_DB_ALIAS, savepoint)(using)"
+      },
+      {
+        "path": "django/db/models/sql/compiler.py",
+        "symbols": [
+          "SQLCompiler.find_ordering_name",
+          "SQLCompiler.get_order_by",
+          "SQLCompiler.quote_name_unless_alias",
+          "SQLCompiler._setup_joins"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "699:     def find_ordering_name(self, name, opts, alias=None, default_order='ASC',"
+      },
+      {
+        "path": "django/core/management/commands/testserver.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/core/management/__init__.py",
+        "line": "34:         db_name = connection.creation.create_test_db(verbosity=verbosity, autoclobber=not interactive, serialize=False)"
+      },
+      {
+        "path": "django/core/cache/backends/db.py",
+        "symbols": [
+          "BaseDatabaseCache",
+          "BaseDatabaseCache.__init__",
+          "BaseDatabaseCache.__init__.CacheEntry",
+          "DatabaseCache._base_delete_many"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "8: from django.db import DatabaseError, connections, models, router, transaction"
+      },
+      {
+        "path": "django/db/backends/base/schema.py",
+        "symbols": [
+          "BaseDatabaseSchemaEditor._create_index_name",
+          "BaseDatabaseSchemaEditor._create_index_sql.create_index_name",
+          "BaseDatabaseSchemaEditor._create_index_sql",
+          "BaseDatabaseSchemaEditor._create_primary_key_sql"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "101:         self.atomic_migration = self.connection.features.can_rollback_ddl and atomic"
+      },
+      {
+        "path": "django/db/models/sql/query.py",
+        "symbols": [
+          "Query.get_initial_alias",
+          "get_order_dir",
+          "Query.__str__",
+          "Query._get_col"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "1527:         that can be reused. Note that non-reverse foreign keys are always"
+      },
+      {
+        "path": "django/conf/global_settings.py",
+        "symbols": [
+          "TEST_NON_SERIALIZED_APPS",
+          "TIME_INPUT_FORMATS",
+          "ALLOWED_HOSTS",
+          "AUTHENTICATION_BACKENDS"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "585: # Apps that don't need to be serialized at test database creation time"
+      },
+      {
+        "path": "django/contrib/contenttypes/management/commands/remove_stale_contenttypes.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments",
+          "NoFastDeleteCollector"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "34:             using = router.db_for_write(ContentType)"
+      },
+      {
+        "path": "django/db/migrations/operations/base.py",
+        "symbols": [
+          "Operation._get_model_tuple",
+          "Operation.database_backwards",
+          "Operation.database_forwards",
+          "Operation.describe"
+        ],
+        "distance": 1,
+        "via": "django/db/models/fields/related.py",
+        "line": "17:     Due to the way this class deals with deconstruction, it should be"
+      },
+      {
+        "path": "django/core/management/__init__.py",
+        "symbols": [
+          "call_command.get_actions",
+          "get_commands",
+          "ManagementUtility",
+          "ManagementUtility.__init__"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "354:             # flag on the command class because we haven't located it yet."
+      },
+      {
+        "path": "django/core/management/commands/createcachetable.py",
+        "symbols": [
+          "Command.create_table",
+          "Command.handle",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "95:         with transaction.atomic(using=database, savepoint=connection.features.can_rollback_ddl):"
+      },
+      {
+        "path": "django/contrib/admin/views/main.py",
+        "symbols": [
+          "ChangeList._get_deterministic_ordering",
+          "ChangeList._get_default_ordering",
+          "ChangeList.get_ordering",
+          "ChangeList.get_ordering_field"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "362:                 # Ordering by a related field name orders by the referenced"
+      },
+      {
+        "path": "django/core/checks/model_checks.py",
+        "symbols": [
+          "_check_lazy_references.app_model_error",
+          "_check_lazy_references",
+          "_check_lazy_references.build_error",
+          "_check_lazy_references.default_error"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "73:     for constraint_name, model_labels in constraints.items():"
+      },
+      {
+        "path": "django/core/serializers/pyyaml.py",
+        "symbols": [
+          "DjangoSafeDumper.represent_ordered_dict",
+          "DjangoSafeDumper",
+          "DjangoSafeDumper.represent_decimal",
+          "Serializer.handle_field"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "31:     def represent_ordered_dict(self, data):"
+      },
+      {
+        "path": "django/db/models/deletion.py",
+        "symbols": [
+          "Collector.add_restricted_objects",
+          "Collector.clear_restricted_objects_from_queryset",
+          "Collector.clear_restricted_objects_from_set",
+          "Collector.get_del_batches"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "304:                 'referenced through protected foreign keys: %s.' % ("
+      },
+      {
+        "path": "django/db/models/manager.py",
+        "symbols": [
+          "BaseManager._get_queryset_methods.create_method",
+          "BaseManager._get_queryset_methods.create_method.manager_method",
+          "BaseManager.__str__",
+          "BaseManager._get_queryset_methods"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "10:     # To retain order, track each time a Manager instance is created."
+      },
+      {
+        "path": "django/http/response.py",
+        "symbols": [
+          "HttpResponseBase.get",
+          "HttpResponseBase.serialize_headers",
+          "HttpResponseBase.serialize_headers.to_bytes",
+          "HttpResponseBase.write"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "556:                 'In order to allow non-dict objects to be serialized set the '"
+      },
+      {
+        "path": "django/contrib/sites/models.py",
+        "symbols": [
+          "SiteManager.get_by_natural_key",
+          "Site.natural_key",
+          "Site.__str__",
+          "SiteManager._get_site_by_id"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "105:     Clear the cache (if primed) each time a site is saved or deleted."
+      },
+      {
+        "path": "django/core/management/commands/sqlmigrate.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments",
+          "Command.execute"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "60:         self.output_transaction = migration.atomic and connection.features.can_rollback_ddl"
+      },
+      {
+        "path": "django/contrib/contenttypes/management/__init__.py",
+        "symbols": [
+          "get_contenttypes_and_models",
+          "create_contenttypes",
+          "RenameContentType",
+          "RenameContentType.__init__"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "3:     DEFAULT_DB_ALIAS, IntegrityError, migrations, router, transaction,"
+      },
+      {
+        "path": "django/db/backends/postgresql/base.py",
+        "symbols": [
+          "DatabaseWrapper.get_connection_params",
+          "DatabaseWrapper.get_new_connection",
+          "DatabaseWrapper.check_constraints",
+          "DatabaseWrapper.create_cursor"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/base.py",
+        "line": "277:         Check constraints by setting them to immediate. Return them to deferred"
+      },
+      {
+        "path": "django/core/management/commands/flush.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "57:     Type 'yes' to continue, or 'no' to cancel: \"\"\" % connection.settings_dict['NAME'])"
+      },
+      {
+        "path": "django/contrib/admin/checks.py",
+        "symbols": [
+          "BaseModelAdminChecks._check_ordering",
+          "BaseModelAdminChecks._check_ordering_item",
+          "BaseModelAdminChecks._check_prepopulated_fields_key",
+          "BaseModelAdminChecks._check_radio_fields_key"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "1034:         fk = _get_foreign_key(parent_model, obj.model, fk_name=obj.fk_name)"
+      },
+      {
+        "path": "django/db/migrations/writer.py",
+        "symbols": [
+          "OperationWriter.serialize._write",
+          "MigrationWriter.as_string",
+          "MigrationWriter.serialize",
+          "OperationWriter.serialize"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "153:                 dependencies.append(\"        %s,\" % self.serialize(dependency)[0])"
+      },
+      {
+        "path": "django/contrib/auth/management/__init__.py",
+        "symbols": [
+          "_get_all_permissions",
+          "_get_builtin_permissions",
+          "create_permissions",
+          "get_default_username"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "35: def create_permissions(app_config, verbosity=2, interactive=True, using=DEFAULT_DB_ALIAS, apps=global_apps, **kwargs):"
+      },
+      {
+        "path": "django/contrib/admin/utils.py",
+        "symbols": [
+          "FieldIsAForeignKeyColumnName",
+          "_get_changed_field_labels_from_form",
+          "get_deleted_objects",
+          "get_deleted_objects.format_callback"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "116:         using = router.db_for_write(obj._meta.model)"
+      },
+      {
+        "path": "django/forms/formsets.py",
+        "symbols": [
+          "BaseFormSet.get_ordering_widget",
+          "BaseFormSet.__str__",
+          "BaseFormSet.cleaned_data",
+          "BaseFormSet.errors"
+        ],
+        "distance": 2,
+        "via": "django/core/exceptions.py",
+        "line": "261:             self._ordering.sort(key=compare_ordering_key)"
+      },
+      {
+        "path": "django/contrib/gis/utils/layermapping.py",
+        "symbols": [
+          "MissingForeignKey",
+          "InvalidString",
+          "LayerMapping.save",
+          "LayerMapping.save._save"
+        ],
+        "distance": 2,
+        "via": "django/db/__init__.py",
+        "line": "22: from django.db import connections, models, router, transaction"
+      },
+      {
+        "path": "django/contrib/admin/sites.py",
+        "symbols": [
+          "AdminSite._build_app_dict",
+          "AdminSite.app_index",
+          "AdminSite.get_app_list",
+          "AdminSite.each_context"
+        ],
+        "distance": 1,
+        "via": "django/db/models/base.py",
+        "line": "517:         app_dict['models'].sort(key=lambda x: x['name'])"
+      },
+      {
+        "path": "django/utils/translation/trans_real.py",
+        "symbols": [
+          "DjangoTranslation._add_installed_apps_translations",
+          "DjangoTranslation",
+          "DjangoTranslation.__init__",
+          "DjangoTranslation.__repr__"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "510:     result.sort(key=lambda k: k[1], reverse=True)"
+      },
+      {
+        "path": "django/db/backends/sqlite3/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection._get_foreign_key_constraints",
+          "DatabaseIntrospection.get_constraints",
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_primary_key_column"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "402:                 constraints[index]['orders'] = orders"
+      },
+      {
+        "path": "django/db/migrations/loader.py",
+        "symbols": [
+          "MIGRATIONS_MODULE_NAME",
+          "MigrationLoader.add_external_dependencies",
+          "MigrationLoader.add_internal_dependencies",
+          "MigrationLoader.check_key"
+        ],
+        "distance": 1,
+        "via": "django/db/backends/base/creation.py",
+        "line": "157:             # This app isn't migrated, but something depends on it."
+      },
+      {
+        "path": "django/db/backends/postgresql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_constraints",
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_field_type"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "209:         for index, columns, unique, primary, orders, type_, definition, options in cursor.fetchall():"
+      },
+      {
+        "path": "django/contrib/sessions/backends/file.py",
+        "symbols": [
+          "SessionStore._get_storage_path",
+          "SessionStore._key_to_file",
+          "SessionStore.create",
+          "SessionStore.save"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "142:         # because in order to be atomic and cross-platform, it required a"
+      },
+      {
+        "path": "django/http/multipartparser.py",
+        "symbols": [
+          "InputStreamExhausted",
+          "MultiPartParser.handle_file_complete",
+          "BoundaryIter",
+          "BoundaryIter.__init__"
+        ],
+        "distance": 2,
+        "via": "django/conf/__init__.py",
+        "line": "485:         # rollback an additional six bytes because the format is like"
+      },
+      {
+        "path": "django/db/migrations/operations/models.py",
+        "symbols": [
+          "AddIndex.database_backwards",
+          "AddIndex.database_forwards",
+          "AddIndex.describe",
+          "AlterModelOptions.database_backwards"
+        ],
+        "distance": 1,
+        "via": "django/db/models/options.py",
+        "line": "457:         state.models[app_label, self.name_lower].options[\"db_table\"] = self.table"
+      },
+      {
+        "path": "django/core/management/commands/showmigrations.py",
+        "symbols": [
+          "Command._validate_app_names",
+          "Command.handle",
+          "Command",
+          "Command.add_arguments"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "35:                 'With a verbosity level of 2 or above all direct migration dependencies '"
+      },
+      {
+        "path": "django/db/backends/mysql/introspection.py",
+        "symbols": [
+          "DatabaseIntrospection.get_constraints",
+          "DatabaseIntrospection.get_key_columns",
+          "DatabaseIntrospection.get_table_description",
+          "DatabaseIntrospection.get_table_description.to_int"
+        ],
+        "distance": 2,
+        "via": "django/db/models/__init__.py",
+        "line": "169:         Retrieve any constraints or keys (unique, pk, fk, check, index) across"
+      },
+      {
+        "path": "django/core/management/commands/squashmigrations.py",
+        "symbols": [
+          "Command.handle",
+          "Command",
+          "Command.add_arguments",
+          "Command.find_migration"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "199:                 self.stdout.write(\"  as we could not safely copy their implementation.\")"
+      },
+      {
+        "path": "django/apps/config.py",
+        "symbols": [
+          "AppConfig.get_models",
+          "AppConfig.create",
+          "AppConfig.get_model",
+          "AppConfig.import_models"
+        ],
+        "distance": 2,
+        "via": "django/apps/__init__.py",
+        "line": "141:         # it could be removed if it became a problem in practice.)"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "django/core/management/commands/loaddata.py",
+      "path": "django/core/management/base.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/core/management/base.py",
+      "name": "django.core.management.base",
+      "line": 14,
+      "source": "from django.core.management.base import BaseCommand, CommandError",
+      "symbols": [
+        "AppCommand.handle",
+        "AppCommand.handle_app_config",
+        "BaseCommand.create_parser",
+        "BaseCommand.get_version"
+      ],
+      "line_hint": "372:                 connection = connections[options.get('database', DEFAULT_DB_ALIAS)]"
+    },
+    {
+      "id": 2,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/core/serializers/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/core/serializers/__init__.py",
+      "name": "django.core.serializers",
+      "line": 7,
+      "source": "from django.core import serializers",
+      "symbols": [
+        "sort_dependencies",
+        "BUILTIN_SERIALIZERS",
+        "_load_serializers",
+        "_serializers"
+      ],
+      "line_hint": "8:     objects = list(serializers.deserialize(\"json\", json))"
+    },
+    {
+      "id": 3,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/utils.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/utils.py",
+      "name": "django.db.utils",
+      "line": 18,
+      "source": "from django.db.utils import DatabaseErrorWrapper",
+      "symbols": [
+        "ConnectionRouter.get_migratable_models",
+        "ConnectionHandler.prepare_test_settings",
+        "ConnectionRouter._router_func._route_db",
+        "ConnectionRouter"
+      ],
+      "line_hint": "93:         # Note that we are intentionally not using @wraps here for performance"
+    },
+    {
+      "id": 4,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/oracle/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 15,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper._connect_string",
+        "DatabaseWrapper.check_constraints"
+      ],
+      "line_hint": "301:         Check constraints by setting them to immediate. Return them to deferred"
+    },
+    {
+      "id": 5,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/__init__.py",
+      "name": "django.db.models.fields",
+      "line": 19,
+      "source": "from . import Field",
+      "symbols": [
+        "DateTimeField.get_db_prep_value",
+        "DecimalField.get_db_prep_save",
+        "Field.get_db_prep_save",
+        "TimeField.get_db_prep_value"
+      ],
+      "line_hint": "588:         This method provides a way to delay their creation until required."
+    },
+    {
+      "id": 6,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/mysql/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 9,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.data_type_check_constraints",
+        "DatabaseWrapper.display_name",
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection"
+      ],
+      "line_hint": "258:             BaseDatabaseWrapper._rollback(self)"
+    },
+    {
+      "id": 7,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/sqlite3/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 21,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper._savepoint_allowed",
+        "DatabaseWrapper._start_transaction_under_autocommit"
+      ],
+      "line_hint": "320:                 for table_name, rowid, referenced_table_name, foreign_key_index in violations:"
+    },
+    {
+      "id": 8,
+      "from": "django/db/models/options.py",
+      "path": "django/db/migrations/state.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/state.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 9,
+      "source": "from django.db.models.options import DEFAULT_NAMES, normalize_together",
+      "symbols": [
+        "ModelState.get_index_by_name",
+        "_get_app_label_and_model_name",
+        "AppConfigStub.import_models",
+        "ModelState.get_constraint_by_name"
+      ],
+      "line_hint": "559:         meta_contents = {'app_label': self.app_label, 'apps': apps, **self.options}"
+    },
+    {
+      "id": 9,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/oracle/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 5,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._get_test_db_name",
+        "DatabaseCreation._create_test_db",
+        "DatabaseCreation._get_test_db_params",
+        "DatabaseCreation._handle_objects_preventing_db_destruction"
+      ],
+      "line_hint": "35:                     self._execute_test_db_creation(cursor, parameters, verbosity, keepdb)"
+    },
+    {
+      "id": 10,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/related_descriptors.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/related_descriptors.py",
+      "name": "django.db.models.fields.related_descriptors",
+      "line": 21,
+      "source": "from .related_descriptors import (",
+      "symbols": [
+        "ForeignKeyDeferredAttribute",
+        "ForeignKeyDeferredAttribute.__set__",
+        "ForwardManyToOneDescriptor.get_object",
+        "ForwardOneToOneDescriptor.get_object"
+      ],
+      "line_hint": "660:                             \"%r instance isn't saved. Use bulk=False or save \""
+    },
+    {
+      "id": 11,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/migrations/operations/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/base.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 2,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+      "symbols": [
+        "Operation._get_model_tuple",
+        "Operation.database_backwards",
+        "Operation.database_forwards",
+        "Operation.describe"
+      ],
+      "line_hint": "17:     Due to the way this class deals with deconstruction, it should be"
+    },
+    {
+      "id": 12,
+      "from": "django/db/models/base.py",
+      "path": "django/contrib/contenttypes/fields.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/contenttypes/fields.py",
+      "imported": "django/db/models/base.py",
+      "name": "django.db.models.base",
+      "line": 11,
+      "source": "from django.db.models.base import ModelBase, make_foreign_order_accessors",
+      "symbols": [
+        "GenericForeignKey.get_cache_name",
+        "GenericForeignKey.get_filter_kwargs_for_object",
+        "GenericForeignKey.__get__",
+        "GenericForeignKey.__str__"
+      ],
+      "line_hint": "9: from django.db import DEFAULT_DB_ALIAS, models, router, transaction"
+    },
+    {
+      "id": 13,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/core/management/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/core/management/__init__.py",
+      "name": "django.core.management",
+      "line": 35,
+      "source": "        from django.core.management import call_command",
+      "symbols": [
+        "call_command.get_actions",
+        "get_commands",
+        "ManagementUtility",
+        "ManagementUtility.__init__"
+      ],
+      "line_hint": "354:             # flag on the command class because we haven't located it yet."
+    },
+    {
+      "id": 14,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/deletion.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/deletion.py",
+      "name": "django.db.models.deletion",
+      "line": 23,
+      "source": "from django.db.models.deletion import CASCADE, Collector",
+      "symbols": [
+        "Collector.add_restricted_objects",
+        "Collector.clear_restricted_objects_from_queryset",
+        "Collector.clear_restricted_objects_from_set",
+        "Collector.get_del_batches"
+      ],
+      "line_hint": "304:                 'referenced through protected foreign keys: %s.' % ("
+    },
+    {
+      "id": 15,
+      "from": "django/db/backends/base/features.py",
+      "path": "django/db/backends/mysql/features.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/features.py",
+      "imported": "django/db/backends/base/features.py",
+      "name": "django.db.backends.base.features",
+      "line": 3,
+      "source": "from django.db.backends.base.features import BaseDatabaseFeatures",
+      "symbols": [
+        "DatabaseFeatures.can_introspect_foreign_keys",
+        "DatabaseFeatures.ignores_table_name_case",
+        "DatabaseFeatures.can_introspect_check_constraints",
+        "DatabaseFeatures.supports_column_check_constraints"
+      ],
+      "line_hint": "36:     create_test_procedure_without_params_sql = \"\"\""
+    },
+    {
+      "id": 16,
+      "from": "django/db/models/base.py",
+      "path": "django/contrib/admin/sites.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/admin/sites.py",
+      "imported": "django/db/models/base.py",
+      "name": "django.db.models.base",
+      "line": 9,
+      "source": "from django.db.models.base import ModelBase",
+      "symbols": [
+        "AdminSite._build_app_dict",
+        "AdminSite.app_index",
+        "AdminSite.get_app_list",
+        "AdminSite.each_context"
+      ],
+      "line_hint": "517:         app_dict['models'].sort(key=lambda x: x['name'])"
+    },
+    {
+      "id": 17,
+      "from": "django/db/models/options.py",
+      "path": "django/db/models/query_utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/db/models/query_utils.py",
+      "name": "django.db.models.query_utils",
+      "line": 11,
+      "source": "from django.db.models.query_utils import PathInfo",
+      "symbols": [
+        "DeferredAttribute.__get__",
+        "RegisterLookupMixin._get_lookup",
+        "RegisterLookupMixin.get_lookup",
+        "RegisterLookupMixin.get_lookups"
+      ],
+      "line_hint": "238:     (sql.query.fill_related_selections()) and the model instance creation code"
+    },
+    {
+      "id": 18,
+      "from": "django/db/models/base.py",
+      "path": "django/db/transaction.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/transaction.py",
+      "name": "django.db.transaction",
+      "line": 14,
+      "source": "from django.db import (",
+      "symbols": [
+        "get_connection",
+        "get_rollback",
+        "Atomic",
+        "Atomic.__enter__"
+      ],
+      "line_hint": "289:         return Atomic(DEFAULT_DB_ALIAS, savepoint)(using)"
+    },
+    {
+      "id": 19,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/postgresql/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 15,
+      "source": "from django.db.backends.base.base import BaseDatabaseWrapper",
+      "symbols": [
+        "DatabaseWrapper.get_connection_params",
+        "DatabaseWrapper.get_new_connection",
+        "DatabaseWrapper.check_constraints",
+        "DatabaseWrapper.create_cursor"
+      ],
+      "line_hint": "277:         Check constraints by setting them to immediate. Return them to deferred"
+    },
+    {
+      "id": 20,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/migrations/loader.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/db/migrations/loader.py",
+      "name": "django.db.migrations.loader",
+      "line": 100,
+      "source": "        from django.db.migrations.loader import MigrationLoader",
+      "symbols": [
+        "MIGRATIONS_MODULE_NAME",
+        "MigrationLoader.add_external_dependencies",
+        "MigrationLoader.add_internal_dependencies",
+        "MigrationLoader.check_key"
+      ],
+      "line_hint": "157:             # This app isn't migrated, but something depends on it."
+    },
+    {
+      "id": 21,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/manager.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/manager.py",
+      "name": "django.db.models.manager",
+      "line": 28,
+      "source": "from django.db.models.manager import Manager",
+      "symbols": [
+        "BaseManager._get_queryset_methods.create_method",
+        "BaseManager._get_queryset_methods.create_method.manager_method",
+        "BaseManager.__str__",
+        "BaseManager._get_queryset_methods"
+      ],
+      "line_hint": "10:     # To retain order, track each time a Manager instance is created."
+    },
+    {
+      "id": 22,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/reverse_related.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/reverse_related.py",
+      "name": "django.db.models.fields.reverse_related",
+      "line": 30,
+      "source": "from .reverse_related import (",
+      "symbols": [
+        "ForeignObjectRel.get_accessor_name",
+        "ForeignObjectRel.get_cache_name",
+        "ForeignObjectRel.db_type",
+        "ForeignObjectRel.get_choices"
+      ],
+      "line_hint": "191:     Note: Because we somewhat abuse the Rel objects by using them as reverse"
+    },
+    {
+      "id": 23,
+      "from": "django/db/models/options.py",
+      "path": "django/db/migrations/operations/models.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/models.py",
+      "imported": "django/db/models/options.py",
+      "name": "django.db.models.options",
+      "line": 4,
+      "source": "from django.db.models.options import normalize_together",
+      "symbols": [
+        "AddIndex.database_backwards",
+        "AddIndex.database_forwards",
+        "AddIndex.describe",
+        "AlterModelOptions.database_backwards"
+      ],
+      "line_hint": "457:         state.models[app_label, self.name_lower].options[\"db_table\"] = self.table"
+    },
+    {
+      "id": 24,
+      "from": "django/core/management/commands/loaddata.py",
+      "path": "django/utils/functional.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/utils/functional.py",
+      "name": "django.utils.functional",
+      "line": 21,
+      "source": "from django.utils.functional import cached_property",
+      "symbols": [
+        "LazyObject._setup",
+        "SimpleLazyObject._setup",
+        "LazyObject",
+        "LazyObject.__copy__"
+      ],
+      "line_hint": "280:         raise NotImplementedError('subclasses of LazyObject must provide a _setup() method')"
+    },
+    {
+      "id": 25,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/dummy/base.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/dummy/base.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 13,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation",
+        "DatabaseClient",
+        "DatabaseIntrospection",
+        "DatabaseOperations"
+      ],
+      "line_hint": "13: from django.db.backends.base.creation import BaseDatabaseCreation"
+    },
+    {
+      "id": 26,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/conf/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/conf/__init__.py",
+      "name": "django.conf",
+      "line": 6,
+      "source": "from django.conf import settings",
+      "symbols": [
+        "LazySettings._setup",
+        "LazySettings",
+        "LazySettings.MEDIA_URL",
+        "LazySettings.PASSWORD_RESET_TIMEOUT_DAYS"
+      ],
+      "line_hint": "34:     the value in memory but serializes to a settings.NAME attribute reference."
+    },
+    {
+      "id": 27,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/expressions.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/expressions.py",
+      "name": "django.db.models.expressions",
+      "line": 21,
+      "source": "from django.db.models.expressions import Case, Expression, F, Value, When",
+      "symbols": [
+        "BaseExpression.get_db_converters",
+        "BaseExpression.contains_column_references",
+        "BaseExpression.get_group_by_cols",
+        "BaseExpression.get_lookup"
+      ],
+      "line_hint": "210:           Where `sql` is a string containing ordered sql parameters to be"
+    },
+    {
+      "id": 28,
+      "from": "django/db/backends/base/operations.py",
+      "path": "django/db/backends/oracle/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 7,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations",
+      "symbols": [
+        "DatabaseOperations.__foreign_key_constraints",
+        "DatabaseOperations._foreign_key_constraints",
+        "DatabaseOperations._get_no_autofield_sequence_name",
+        "DatabaseOperations._get_sequence_name"
+      ],
+      "line_hint": "366:     def __foreign_key_constraints(self, table_name, recursive):"
+    },
+    {
+      "id": 29,
+      "from": "django/db/backends/base/operations.py",
+      "path": "django/db/backends/mysql/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 4,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations",
+      "symbols": [
+        "DatabaseOperations.get_db_converters",
+        "DatabaseOperations.datetime_cast_time_sql",
+        "DatabaseOperations.force_no_ordering",
+        "DatabaseOperations.max_name_length"
+      ],
+      "line_hint": "153:         implicit sorting going on."
+    },
+    {
+      "id": 30,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/postgresql/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 5,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._execute_create_test_db",
+        "DatabaseCreation._clone_test_db",
+        "DatabaseCreation._get_database_create_suffix",
+        "DatabaseCreation._quote_name"
+      ],
+      "line_hint": "71:                             self._get_database_display_str(verbosity, target_database_name),"
+    },
+    {
+      "id": 31,
+      "from": "django/db/models/options.py",
+      "path": "django/utils/datastructures.py",
+      "direction": "imports",
+      "importer": "django/db/models/options.py",
+      "imported": "django/utils/datastructures.py",
+      "name": "django.utils.datastructures",
+      "line": 12,
+      "source": "from django.utils.datastructures import ImmutableList, OrderedSet",
+      "symbols": [
+        "MultiValueDict.get",
+        "MultiValueDictKeyError",
+        "CaseInsensitiveMapping",
+        "CaseInsensitiveMapping.__eq__"
+      ],
+      "line_hint": "298:     Mapping allowing case-insensitive key lookups. Original case of keys is"
+    },
+    {
+      "id": 32,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/mysql/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/mysql/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 4,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._execute_create_test_db",
+        "DatabaseCreation._clone_test_db",
+        "DatabaseCreation._clone_db",
+        "DatabaseCreation"
+      ],
+      "line_hint": "48:                             self._get_database_display_str(verbosity, target_database_name),"
+    },
+    {
+      "id": 33,
+      "from": "django/db/backends/base/operations.py",
+      "path": "django/db/backends/sqlite3/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 10,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations",
+      "symbols": [
+        "DatabaseOperations.get_db_converters",
+        "DatabaseOperations.__references_graph",
+        "DatabaseOperations._references_graph",
+        "DatabaseOperations.datetime_cast_time_sql"
+      ],
+      "line_hint": "330:             return 'django_time_diff(%s, %s)' % (lhs_sql, rhs_sql), params"
+    },
+    {
+      "id": 34,
+      "from": "django/core/management/commands/loaddata.py",
+      "path": "django/core/management/utils.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/core/management/utils.py",
+      "name": "django.core.management.utils",
+      "line": 16,
+      "source": "from django.core.management.utils import parse_apps_and_model_labels",
+      "symbols": [
+        "get_random_secret_key",
+        "parse_apps_and_model_labels",
+        "get_command_line_option",
+        "handle_extensions"
+      ],
+      "line_hint": "85: def parse_apps_and_model_labels(labels):"
+    },
+    {
+      "id": 35,
+      "from": "django/db/models/base.py",
+      "path": "django/core/exceptions.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/core/exceptions.py",
+      "name": "django.core.exceptions",
+      "line": 10,
+      "source": "from django.core.exceptions import (",
+      "symbols": [
+        "AppRegistryNotReady",
+        "EmptyResultSet",
+        "MultipleObjectsReturned",
+        "NON_FIELD_ERRORS"
+      ],
+      "line_hint": "107:         list or dictionary can be an actual `list` or `dict` or an instance"
+    },
+    {
+      "id": 36,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/backends/sqlite3/creation.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/creation.py",
+      "imported": "django/db/backends/base/creation.py",
+      "name": "django.db.backends.base.creation",
+      "line": 6,
+      "source": "from django.db.backends.base.creation import BaseDatabaseCreation",
+      "symbols": [
+        "DatabaseCreation._get_test_db_name",
+        "DatabaseCreation.get_test_db_clone_settings",
+        "DatabaseCreation._create_test_db",
+        "DatabaseCreation._clone_test_db"
+      ],
+      "line_hint": "32:                     self._get_database_display_str(verbosity, test_database_name),"
+    },
+    {
+      "id": 37,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/encoding.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/encoding.py",
+      "name": "django.utils.encoding",
+      "line": 35,
+      "source": "from django.utils.encoding import force_str",
+      "symbols": [
+        "DjangoUnicodeDecodeError.__str__",
+        "DjangoUnicodeDecodeError",
+        "DjangoUnicodeDecodeError.__init__",
+        "force_str"
+      ],
+      "line_hint": "176:     a string containing the encoded result (e.g. '/I%20♥%20Django/')."
+    },
+    {
+      "id": 38,
+      "from": "django/db/backends/base/features.py",
+      "path": "django/db/backends/sqlite3/features.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/sqlite3/features.py",
+      "imported": "django/db/backends/base/features.py",
+      "name": "django.db.backends.base.features",
+      "line": 1,
+      "source": "from django.db.backends.base.features import BaseDatabaseFeatures",
+      "symbols": [
+        "DatabaseFeatures"
+      ],
+      "line_hint": "26:     supports_atomic_references_rename = Database.sqlite_version_info >= (3, 26, 0)"
+    },
+    {
+      "id": 39,
+      "from": "django/db/backends/base/features.py",
+      "path": "django/db/backends/postgresql/features.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/features.py",
+      "imported": "django/db/backends/base/features.py",
+      "name": "django.db.backends.base.features",
+      "line": 4,
+      "source": "from django.db.backends.base.features import BaseDatabaseFeatures",
+      "symbols": [
+        "DatabaseFeatures",
+        "DatabaseFeatures.is_postgresql_10",
+        "DatabaseFeatures.is_postgresql_11",
+        "DatabaseFeatures.is_postgresql_12"
+      ],
+      "line_hint": "37:     create_test_procedure_without_params_sql = \"\"\""
+    },
+    {
+      "id": 40,
+      "from": "django/db/backends/base/features.py",
+      "path": "django/db/backends/oracle/features.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/oracle/features.py",
+      "imported": "django/db/backends/base/features.py",
+      "name": "django.db.backends.base.features",
+      "line": 2,
+      "source": "from django.db.backends.base.features import BaseDatabaseFeatures",
+      "symbols": [
+        "DatabaseFeatures"
+      ],
+      "line_hint": "39:     create_test_procedure_without_params_sql = \"\"\""
+    },
+    {
+      "id": 41,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/db/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/db/__init__.py",
+      "name": "django.db",
+      "line": 8,
+      "source": "from django.db import router",
+      "symbols": [
+        "DefaultConnectionProxy",
+        "DefaultConnectionProxy.__delattr__",
+        "DefaultConnectionProxy.__eq__",
+        "DefaultConnectionProxy.__getattr__"
+      ],
+      "line_hint": "4:     ConnectionRouter, DatabaseError, DataError, Error, IntegrityError,"
+    },
+    {
+      "id": 42,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/text.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/text.py",
+      "name": "django.utils.text",
+      "line": 37,
+      "source": "from django.utils.text import capfirst, get_text_list",
+      "symbols": [
+        "camel_case_to_spaces",
+        "compress_string",
+        "get_text_list",
+        "get_valid_filename"
+      ],
+      "line_hint": "267:     \"\"\"Convert a phone number with letters into its numeric equivalent.\"\"\""
+    },
+    {
+      "id": 43,
+      "from": "django/db/backends/base/operations.py",
+      "path": "django/db/backends/postgresql/operations.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/postgresql/operations.py",
+      "imported": "django/db/backends/base/operations.py",
+      "name": "django.db.backends.base.operations",
+      "line": 4,
+      "source": "from django.db.backends.base.operations import BaseDatabaseOperations",
+      "symbols": [
+        "DatabaseOperations.datetime_cast_time_sql",
+        "DatabaseOperations.max_name_length",
+        "DatabaseOperations.quote_name",
+        "DatabaseOperations.sequence_reset_by_name_sql"
+      ],
+      "line_hint": "123:             # us to truncate tables referenced by a foreign key in any other"
+    },
+    {
+      "id": 44,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/__init__.py",
+      "name": "django.db.models",
+      "line": 18,
+      "source": "from django.db.models import (",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "5: from django.db.models.constraints import *  # NOQA"
+    },
+    {
+      "id": 45,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/utils.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/backends/utils.py",
+      "name": "django.db.backends.utils",
+      "line": 14,
+      "source": "from django.db.backends import utils",
+      "symbols": [
+        "truncate_name",
+        "typecast_time",
+        "CursorDebugWrapper",
+        "CursorDebugWrapper.debug_sql"
+      ],
+      "line_hint": "37:         # (#17671). Catch errors liberally because errors in cleanup code"
+    },
+    {
+      "id": 46,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/signals.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/signals.py",
+      "name": "django.db.models.signals",
+      "line": 31,
+      "source": "from django.db.models.signals import (",
+      "symbols": [
+        "ModelSignal._lazy_method",
+        "post_save",
+        "pre_save",
+        "ModelSignal"
+      ],
+      "line_hint": "52: pre_migrate = Signal(providing_args=[\"app_config\", \"verbosity\", \"interactive\", \"using\", \"apps\", \"plan\"])"
+    },
+    {
+      "id": 47,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/related_lookups.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/related_lookups.py",
+      "name": "django.db.models.fields.related_lookups",
+      "line": 26,
+      "source": "from .related_lookups import (",
+      "symbols": [
+        "MultiColSource.get_lookup",
+        "RelatedIn.get_prep_lookup",
+        "RelatedLessThan",
+        "RelatedLessThanOrEqual"
+      ],
+      "line_hint": "37:                 # A case like Restaurant.objects.filter(place=restaurant_instance),"
+    },
+    {
+      "id": 48,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/translation/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/translation/__init__.py",
+      "name": "django.utils.translation",
+      "line": 38,
+      "source": "from django.utils.translation import gettext_lazy as _",
+      "symbols": [
+        "LANGUAGE_SESSION_KEY",
+        "get_language",
+        "get_language_bidi",
+        "get_language_from_path"
+      ],
+      "line_hint": "44:     The purpose of this class is to store the actual translation function upon"
+    },
+    {
+      "id": 49,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/contrib/postgres/signals.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/postgres/signals.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 8,
+      "source": "from django.db.backends.base.base import NO_DB_ALIAS",
+      "symbols": [
+        "get_citext_oids",
+        "get_hstore_oids",
+        "register_type_handlers"
+      ],
+      "line_hint": "8: from django.db.backends.base.base import NO_DB_ALIAS"
+    },
+    {
+      "id": 50,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/migrations/operations/utils.py",
+      "direction": "imported_by",
+      "importer": "django/db/migrations/operations/utils.py",
+      "imported": "django/db/models/fields/related.py",
+      "name": "django.db.models.fields.related",
+      "line": 3,
+      "source": "from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT",
+      "symbols": [
+        "is_referenced_by_foreign_key",
+        "field_references_model",
+        "ModelTuple",
+        "ModelTuple.__eq__"
+      ],
+      "line_hint": "6: def is_referenced_by_foreign_key(state, model_name_lower, field, field_name):"
+    },
+    {
+      "id": 51,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/__init__.py",
+      "name": "django",
+      "line": 5,
+      "source": "from django import forms",
+      "symbols": [
+        "setup",
+        "VERSION",
+        "__version__"
+      ],
+      "line_hint": "11:     first setting), configure logging and populate the app registry."
+    },
+    {
+      "id": 52,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/version.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/version.py",
+      "name": "django.utils.version",
+      "line": 39,
+      "source": "from django.utils.version import get_version",
+      "symbols": [
+        "get_git_changeset",
+        "PY36",
+        "PY37",
+        "PY38"
+      ],
+      "line_hint": "31:         git_changeset = get_git_changeset()"
+    },
+    {
+      "id": 53,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/utils/timezone.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/utils/timezone.py",
+      "name": "django.utils.timezone",
+      "line": 19,
+      "source": "from django.utils import timezone",
+      "symbols": [
+        "_get_timezone_name",
+        "get_current_timezone_name",
+        "get_default_timezone_name",
+        "get_current_timezone"
+      ],
+      "line_hint": "38: # In order to avoid accessing settings at compile time,"
+    },
+    {
+      "id": 54,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/constraints.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/constraints.py",
+      "name": "django.db.models.constraints",
+      "line": 22,
+      "source": "from django.db.models.constraints import CheckConstraint, UniqueConstraint",
+      "symbols": [
+        "BaseConstraint.create_sql",
+        "BaseConstraint",
+        "BaseConstraint.__init__",
+        "BaseConstraint.clone"
+      ],
+      "line_hint": "22:         path = path.replace('django.db.models.constraints', 'django.db.models')"
+    },
+    {
+      "id": 55,
+      "from": "django/db/models/fields/related.py",
+      "path": "django/db/models/fields/mixins.py",
+      "direction": "imports",
+      "importer": "django/db/models/fields/related.py",
+      "imported": "django/db/models/fields/mixins.py",
+      "name": "django.db.models.fields.mixins",
+      "line": 20,
+      "source": "from .mixins import FieldCacheMixin",
+      "symbols": [
+        "FieldCacheMixin.get_cache_name",
+        "FieldCacheMixin.get_cached_value",
+        "CheckFieldDefaultMixin",
+        "CheckFieldDefaultMixin._check_default"
+      ],
+      "line_hint": "22:         return self.get_cache_name() in instance._state.fields_cache"
+    },
+    {
+      "id": 56,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/db/backends/base/validation.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/base.py",
+      "imported": "django/db/backends/base/validation.py",
+      "name": "django.db.backends.base.validation",
+      "line": 15,
+      "source": "from django.db.backends.base.validation import BaseDatabaseValidation",
+      "symbols": [
+        "BaseDatabaseValidation",
+        "BaseDatabaseValidation.__init__",
+        "BaseDatabaseValidation.check",
+        "BaseDatabaseValidation.check_field"
+      ],
+      "line_hint": "11:         # Backends may implement a check_field_type() method."
+    },
+    {
+      "id": 57,
+      "from": "django/db/backends/base/base.py",
+      "path": "django/contrib/gis/db/backends/postgis/base.py",
+      "direction": "imported_by",
+      "importer": "django/contrib/gis/db/backends/postgis/base.py",
+      "imported": "django/db/backends/base/base.py",
+      "name": "django.db.backends.base.base",
+      "line": 1,
+      "source": "from django.db.backends.base.base import NO_DB_ALIAS",
+      "symbols": [
+        "DatabaseWrapper",
+        "DatabaseWrapper.__init__",
+        "DatabaseWrapper.prepare_database"
+      ],
+      "line_hint": "1: from django.db.backends.base.base import NO_DB_ALIAS"
+    },
+    {
+      "id": 58,
+      "from": "django/core/management/commands/loaddata.py",
+      "path": "django/core/management/color.py",
+      "direction": "imports",
+      "importer": "django/core/management/commands/loaddata.py",
+      "imported": "django/core/management/color.py",
+      "name": "django.core.management.color",
+      "line": 15,
+      "source": "from django.core.management.color import no_style",
+      "symbols": [
+        "Style",
+        "color_style",
+        "make_style",
+        "no_style"
+      ],
+      "line_hint": "37:     color_settings = termcolors.parse_color_setting(config_string)"
+    },
+    {
+      "id": 59,
+      "from": "django/db/models/query.py",
+      "path": "django/db/models/sql/constants.py",
+      "direction": "imports",
+      "importer": "django/db/models/query.py",
+      "imported": "django/db/models/sql/constants.py",
+      "name": "django.db.models.sql.constants",
+      "line": 24,
+      "source": "from django.db.models.sql.constants import CURSOR, GET_ITERATOR_CHUNK_SIZE",
+      "symbols": [
+        "GET_ITERATOR_CHUNK_SIZE",
+        "ORDER_DIR",
+        "ORDER_PATTERN",
+        "CURSOR"
+      ],
+      "line_hint": "7: # Size of each \"chunk\" for get_iterator calls."
+    },
+    {
+      "id": 60,
+      "from": "django/db/backends/base/features.py",
+      "path": "django/db/backends/dummy/features.py",
+      "direction": "imported_by",
+      "importer": "django/db/backends/dummy/features.py",
+      "imported": "django/db/backends/base/features.py",
+      "name": "django.db.backends.base.features",
+      "line": 1,
+      "source": "from django.db.backends.base.features import BaseDatabaseFeatures",
+      "symbols": [
+        "DummyDatabaseFeatures"
+      ],
+      "line_hint": "1: from django.db.backends.base.features import BaseDatabaseFeatures"
+    },
+    {
+      "id": 61,
+      "from": "django/db/models/base.py",
+      "path": "django/db/models/utils.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/db/models/utils.py",
+      "name": "django.db.models.utils",
+      "line": 34,
+      "source": "from django.db.models.utils import make_model_tuple",
+      "symbols": [
+        "make_model_tuple",
+        "resolve_callables"
+      ],
+      "line_hint": "19:             \"Invalid model reference '%s'. String model references \""
+    },
+    {
+      "id": 62,
+      "from": "django/db/backends/base/creation.py",
+      "path": "django/apps/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/backends/base/creation.py",
+      "imported": "django/apps/__init__.py",
+      "name": "django.apps",
+      "line": 5,
+      "source": "from django.apps import apps",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "2: from .registry import apps"
+    },
+    {
+      "id": 63,
+      "from": "django/db/models/base.py",
+      "path": "django/core/checks/__init__.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/core/checks/__init__.py",
+      "name": "django.core.checks",
+      "line": 9,
+      "source": "from django.core import checks",
+      "symbols": [
+        "__all__"
+      ],
+      "line_hint": "5: from .registry import Tags, register, run_checks, tag_exists"
+    },
+    {
+      "id": 64,
+      "from": "django/db/models/base.py",
+      "path": "django/utils/hashable.py",
+      "direction": "imports",
+      "importer": "django/db/models/base.py",
+      "imported": "django/utils/hashable.py",
+      "name": "django.utils.hashable",
+      "line": 36,
+      "source": "from django.utils.hashable import make_hashable",
+      "symbols": [
+        "make_hashable"
+      ],
+      "line_hint": "5:     if isinstance(value, dict):"
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"`TransactionTestCase.serialized_rollback` fails to restore objects due to ordering constraints\\nDescription\\n\\t\\nI hit this problem in a fairly complex projet and haven't had the time to write a minimal reproduction case. I think it can be understood just by inspecting the code so I'm going to describe it while I have it in mind.\\nSetting serialized_rollback = True on a TransactionTestCase triggers ​rollback emulation. In practice, for each database:\\nBaseDatabaseCreation.create_test_db calls connection._test_serialized_contents = connection.creation.serialize_db_to_string()\\nTransactionTestCase._fixture_setup calls connection.creation.deserialize_db_from_string(connection._test_serialized_contents)\\n(The actual code isn't written that way; it's equivalent but the symmetry is less visible.)\\nserialize_db_to_string orders models with serializers.sort_dependencies and serializes them. The sorting algorithm only deals with natural keys. It doesn't do anything to order models referenced by foreign keys before models containing said foreign keys. That wouldn't be possible in general because circular foreign keys are allowed.\\ndeserialize_db_from_string deserializes and saves models without wrapping in a transaction. This can result in integrity errors if an instance containing a foreign key is saved before the instance it references. I'm suggesting to fix it as follows:\\ndiff --git a/django/db/backends/base/creation.py b/django/db/backends/base/creation.py\\nindex bca8376..7bed2be 100644\\n--- a/django/db/backends/base/creation.py\\n+++ b/django/db/backends/base/creation.py\\n@@ -4,7 +4,7 @@ import time\\n from django.apps import apps\\n from django.conf import settings\\n from django.core import serializers\\n-from django.db import router\\n+from django.db import router, transaction\\n from django.utils.six import StringIO\\n from django.utils.six.moves import input\\n \\n@@ -128,8 +128,9 @@ class BaseDatabaseCreation(object):\\n\\t\\t the serialize_db_to_string method.\\n\\t\\t \\\"\\\"\\\"\\n\\t\\t data = StringIO(data)\\n-\\t\\tfor obj in serializers.deserialize(\\\"json\\\", data, using=self.connection.alias):\\n-\\t\\t\\tobj.save()\\n+\\t\\twith transaction.atomic(using=self.connection.alias):\\n+\\t\\t\\tfor obj in serializers.deserialize(\\\"json\\\", data, using=self.connection.alias):\\n+\\t\\t\\t\\tobj.save()\\n \\n\\t def _get_database_display_str(self, verbosity, database_name):\\n\\t\\t \\\"\\\"\\\"\\nNote that loaddata doesn't have this problem because it wraps everything in a transaction:\\n\\tdef handle(self, *fixture_labels, **options):\\n\\t\\t# ...\\n\\t\\twith transaction.atomic(using=self.using):\\n\\t\\t\\tself.loaddata(fixture_labels)\\n\\t\\t# ...\\nThis suggest that the transaction was just forgotten in the implementation of deserialize_db_from_string.\\nIt should be possible to write a deterministic test for this bug because the order in which serialize_db_to_string serializes models depends on the app registry, and the app registry uses OrderedDict to store apps and models in a deterministic order.\\n\", \"initial_code\": [{\"path\": \"django/db/backends/base/creation.py\", \"symbols\": [\"BaseDatabaseCreation.serialize_db_to_string.get_objects\", \"BaseDatabaseCreation._get_test_db_name\", \"BaseDatabaseCreation.get_test_db_clone_settings\", \"BaseDatabaseCreation._create_test_db\"], \"source\": \"74:         # who are testing on databases without transactions or who are using\\n75:         # a TransactionTestCase still get a clean database on every test run.\\n76:         if serialize:\\n77:             self.connection._test_serialized_contents = self.serialize_db_to_string()\\n78: \\n79:         call_command('createcachetable', database=self.connection.alias)\\n80: \\n126:         the serialize_db_to_string() method.\\n127:         \\\"\\\"\\\"\\n128:         data = StringIO(data)\\n129:         for obj in serializers.deserialize(\\\"json\\\", data, using=self.connection.alias):\\n130:             obj.save()\\n131: \\n132:     def _get_database_display_str(self, verbosity, database_name):\"}, {\"path\": \"django/db/models/base.py\", \"symbols\": [\"method_get_order\", \"Model._check_model_name_db_lookup_clashes\", \"Model._get_FIELD_display\", \"Model._get_next_or_previous_in_order\"], \"source\": \"1869: \\n1870: # ORDERING METHODS #########################\\n1871: \\n1872: def method_set_order(self, ordered_obj, id_list, using=None):\\n1873:     if using is None:\\n1874:         using = DEFAULT_DB_ALIAS\\n1875:     order_wrt = ordered_obj._meta.order_with_respect_to\\n1879:     ], ['_order'])\\n1880: \\n1881: \\n1882: def method_get_order(self, ordered_obj):\\n1883:     order_wrt = ordered_obj._meta.order_with_respect_to\\n1884:     filter_args = order_wrt.get_forward_related_filter(self)\\n1885:     pk_name = ordered_obj._meta.pk.name\"}, {\"path\": \"django/core/management/commands/loaddata.py\", \"symbols\": [\"Command.fixture_dirs\", \"Command.handle\", \"Command.loaddata\", \"Command.parse_name\"], \"source\": \"69:         self.format = options['format']\\n70: \\n71:         with transaction.atomic(using=self.using):\\n72:             self.loaddata(fixture_labels)\\n73: \\n74:         # Close the DB connection -- unless we're still in a transaction. This\\n75:         # is required as a workaround for an edge case in MySQL: if the same\\n78:         if transaction.get_autocommit(self.using):\\n79:             connections[self.using].close()\\n80: \\n81:     def loaddata(self, fixture_labels):\\n82:         connection = connections[self.using]\\n83: \\n84:         # Keep a count of the installed objects and fixtures\"}, {\"path\": \"django/db/backends/base/base.py\", \"symbols\": [\"BaseDatabaseWrapper.get_connection_params\", \"BaseDatabaseWrapper.get_new_connection\", \"BaseDatabaseWrapper.get_rollback\", \"BaseDatabaseWrapper._rollback\"], \"source\": \"424:         \\\"\\\"\\\"Get the \\\"needs rollback\\\" flag -- for *advanced use* only.\\\"\\\"\\\"\\n425:         if not self.in_atomic_block:\\n426:             raise TransactionManagementError(\\n427:                 \\\"The rollback flag doesn't work outside of an 'atomic' block.\\\")\\n428:         return self.needs_rollback\\n429: \\n430:     def set_rollback(self, rollback):\\n481:         \\\"\\\"\\\"\\n482:         Backends can override this method if they can apply constraint\\n483:         checking (e.g. via \\\"SET CONSTRAINTS ALL IMMEDIATE\\\"). Should raise an\\n484:         IntegrityError if any invalid foreign key references are encountered.\\n485:         \\\"\\\"\\\"\\n486:         pass\\n487: \"}, {\"path\": \"django/db/backends/base/features.py\", \"symbols\": [\"BaseDatabaseFeatures\", \"BaseDatabaseFeatures.__init__\", \"BaseDatabaseFeatures.allows_group_by_selected_pks_on_model\", \"BaseDatabaseFeatures.supports_explaining_query_execution\"], \"source\": \"44:     # Usually an indication that the test database is in-memory\\n45:     test_db_allows_multiple_connections = True\\n46: \\n47:     # Can an object be saved without an explicit primary key?\\n48:     supports_unspecified_pk = False\\n49: \\n50:     # Can a fixture contain forward references? i.e., are\\n179:     # Does it support foreign keys?\\n180:     supports_foreign_keys = True\\n181: \\n182:     # Can it create foreign key constraints inline when adding columns?\\n183:     can_create_inline_fk = True\\n184: \\n185:     # Does it support CHECK constraints?\"}, {\"path\": \"django/db/models/options.py\", \"symbols\": [\"Options.fields.is_not_a_generic_foreign_key\", \"Options.get_base_chain\", \"Options.__str__\", \"Options._get_fields\"], \"source\": \"527:         fields = self._get_fields(reverse=False)\\n528:         for field in fields:\\n529:             res[field.name] = field\\n530:             # Due to the way Django's internals work, get_field() should also\\n531:             # be able to fetch a field by attname. In the case of a concrete\\n532:             # field with relation, includes the *_id name too\\n533:             try:\\n542:         fields = self._get_fields(forward=False, include_hidden=True)\\n543:         for field in fields:\\n544:             res[field.name] = field\\n545:             # Due to the way Django's internals work, get_field() should also\\n546:             # be able to fetch a field by attname. In the case of a concrete\\n547:             # field with relation, includes the *_id name too\\n548:             try:\"}, {\"path\": \"django/db/models/fields/related.py\", \"symbols\": [\"ForeignKey.get_db_prep_save\", \"ForeignKey.get_db_converters\", \"ForeignKey.get_db_prep_value\", \"ForeignObject.get_instance_value_for_fields\"], \"source\": \"853:     def _check_unique(self, **kwargs):\\n854:         return [\\n855:             checks.Warning(\\n856:                 'Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.',\\n857:                 hint='ForeignKey(unique=True) is usually better served by a OneToOneField.',\\n858:                 obj=self,\\n859:                 id='fields.W342',\\n906:         if value is None:\\n907:             return\\n908: \\n909:         using = router.db_for_read(self.remote_field.model, instance=model_instance)\\n910:         qs = self.remote_field.model._default_manager.using(using).filter(\\n911:             **{self.remote_field.field_name: value}\\n912:         )\"}, {\"path\": \"django/core/management/commands/dumpdata.py\", \"symbols\": [\"Command.handle.get_objects\", \"Command.handle\", \"Command\", \"Command.add_arguments\"], \"source\": \"42:                  '(use multiple --exclude to exclude multiple apps/models).',\\n43:         )\\n44:         parser.add_argument(\\n45:             '--natural-foreign', action='store_true', dest='use_natural_foreign_keys',\\n46:             help='Use natural foreign keys if they are available.',\\n47:         )\\n48:         parser.add_argument(\\n144:             Collate the objects to be serialized. If count_only is True, just\\n145:             count the number of objects to be serialized.\\n146:             \\\"\\\"\\\"\\n147:             models = serializers.sort_dependencies(app_list.items())\\n148:             for model in models:\\n149:                 if model in excluded_models:\\n150:                     continue\"}, {\"path\": \"django/db/models/query.py\", \"symbols\": [\"QuerySet._create_object_from_params\", \"QuerySet.get_or_create\", \"BaseIterable\", \"BaseIterable.__init__\"], \"source\": \"766:         query.add_update_values(kwargs)\\n767:         # Clear any annotations so that they won't be present in subqueries.\\n768:         query.annotations = {}\\n769:         with transaction.mark_for_rollback_on_error(using=self.db):\\n770:             rows = query.get_compiler(self.db).execute_sql(CURSOR)\\n771:         self._result_cache = None\\n772:         return rows\\n1886:     to use, how to instantiate the model, and how to populate the links\\n1887:     between the objects.\\n1888: \\n1889:     The actual creation of the objects is done in populate() method. This\\n1890:     method gets row and from_obj as input and populates the select_related()\\n1891:     model instance.\\n1892:     \\\"\\\"\\\"\"}, {\"path\": \"django/db/backends/base/operations.py\", \"symbols\": [\"BaseDatabaseOperations.get_db_converters\", \"BaseDatabaseOperations._get_limit_offset_params\", \"BaseDatabaseOperations.cache_key_culling_sql\", \"BaseDatabaseOperations.datetime_cast_time_sql\"], \"source\": \"233: \\n234:         `sql` is the raw query containing placeholders and `params` is the\\n235:         sequence of parameters. These are used by default, but this method\\n236:         exists for database backends to provide a better implementation\\n237:         according to their own quoting schemes.\\n238:         \\\"\\\"\\\"\\n239:         # Convert params to contain string values.\\n400: \\n401:     def execute_sql_flush(self, using, sql_list):\\n402:         \\\"\\\"\\\"Execute a list of SQL statements to flush the database.\\\"\\\"\\\"\\n403:         with transaction.atomic(using=using, savepoint=self.connection.features.can_rollback_ddl):\\n404:             with self.connection.cursor() as cursor:\\n405:                 for sql in sql_list:\\n406:                     cursor.execute(sql)\"}], \"actions\": [{\"id\": 1, \"from\": \"django/core/management/commands/loaddata.py\", \"path\": \"django/core/management/base.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/loaddata.py\", \"imported\": \"django/core/management/base.py\", \"name\": \"django.core.management.base\", \"line\": 14, \"source\": \"from django.core.management.base import BaseCommand, CommandError\", \"symbols\": [\"AppCommand.handle\", \"AppCommand.handle_app_config\", \"BaseCommand.create_parser\", \"BaseCommand.get_version\"], \"line_hint\": \"372:                 connection = connections[options.get('database', DEFAULT_DB_ALIAS)]\"}, {\"id\": 2, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/core/serializers/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/core/serializers/__init__.py\", \"name\": \"django.core.serializers\", \"line\": 7, \"source\": \"from django.core import serializers\", \"symbols\": [\"sort_dependencies\", \"BUILTIN_SERIALIZERS\", \"_load_serializers\", \"_serializers\"], \"line_hint\": \"8:     objects = list(serializers.deserialize(\\\"json\\\", json))\"}, {\"id\": 3, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/utils.py\", \"name\": \"django.db.utils\", \"line\": 18, \"source\": \"from django.db.utils import DatabaseErrorWrapper\", \"symbols\": [\"ConnectionRouter.get_migratable_models\", \"ConnectionHandler.prepare_test_settings\", \"ConnectionRouter._router_func._route_db\", \"ConnectionRouter\"], \"line_hint\": \"93:         # Note that we are intentionally not using @wraps here for performance\"}, {\"id\": 4, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/oracle/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 15, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper._connect_string\", \"DatabaseWrapper.check_constraints\"], \"line_hint\": \"301:         Check constraints by setting them to immediate. Return them to deferred\"}, {\"id\": 5, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/__init__.py\", \"name\": \"django.db.models.fields\", \"line\": 19, \"source\": \"from . import Field\", \"symbols\": [\"DateTimeField.get_db_prep_value\", \"DecimalField.get_db_prep_save\", \"Field.get_db_prep_save\", \"TimeField.get_db_prep_value\"], \"line_hint\": \"588:         This method provides a way to delay their creation until required.\"}, {\"id\": 6, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/mysql/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 9, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.data_type_check_constraints\", \"DatabaseWrapper.display_name\", \"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\"], \"line_hint\": \"258:             BaseDatabaseWrapper._rollback(self)\"}, {\"id\": 7, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/sqlite3/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 21, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper._savepoint_allowed\", \"DatabaseWrapper._start_transaction_under_autocommit\"], \"line_hint\": \"320:                 for table_name, rowid, referenced_table_name, foreign_key_index in violations:\"}, {\"id\": 8, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/migrations/state.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/state.py\", \"imported\": \"django/db/models/options.py\", \"name\": \"django.db.models.options\", \"line\": 9, \"source\": \"from django.db.models.options import DEFAULT_NAMES, normalize_together\", \"symbols\": [\"ModelState.get_index_by_name\", \"_get_app_label_and_model_name\", \"AppConfigStub.import_models\", \"ModelState.get_constraint_by_name\"], \"line_hint\": \"559:         meta_contents = {'app_label': self.app_label, 'apps': apps, **self.options}\"}, {\"id\": 9, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/oracle/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 5, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._get_test_db_name\", \"DatabaseCreation._create_test_db\", \"DatabaseCreation._get_test_db_params\", \"DatabaseCreation._handle_objects_preventing_db_destruction\"], \"line_hint\": \"35:                     self._execute_test_db_creation(cursor, parameters, verbosity, keepdb)\"}, {\"id\": 10, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/related_descriptors.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/related_descriptors.py\", \"name\": \"django.db.models.fields.related_descriptors\", \"line\": 21, \"source\": \"from .related_descriptors import (\", \"symbols\": [\"ForeignKeyDeferredAttribute\", \"ForeignKeyDeferredAttribute.__set__\", \"ForwardManyToOneDescriptor.get_object\", \"ForwardOneToOneDescriptor.get_object\"], \"line_hint\": \"660:                             \\\"%r instance isn't saved. Use bulk=False or save \\\"\"}, {\"id\": 11, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/migrations/operations/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/operations/base.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 2, \"source\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"symbols\": [\"Operation._get_model_tuple\", \"Operation.database_backwards\", \"Operation.database_forwards\", \"Operation.describe\"], \"line_hint\": \"17:     Due to the way this class deals with deconstruction, it should be\"}, {\"id\": 12, \"from\": \"django/db/models/base.py\", \"path\": \"django/contrib/contenttypes/fields.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/contenttypes/fields.py\", \"imported\": \"django/db/models/base.py\", \"name\": \"django.db.models.base\", \"line\": 11, \"source\": \"from django.db.models.base import ModelBase, make_foreign_order_accessors\", \"symbols\": [\"GenericForeignKey.get_cache_name\", \"GenericForeignKey.get_filter_kwargs_for_object\", \"GenericForeignKey.__get__\", \"GenericForeignKey.__str__\"], \"line_hint\": \"9: from django.db import DEFAULT_DB_ALIAS, models, router, transaction\"}, {\"id\": 13, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/core/management/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/core/management/__init__.py\", \"name\": \"django.core.management\", \"line\": 35, \"source\": \"        from django.core.management import call_command\", \"symbols\": [\"call_command.get_actions\", \"get_commands\", \"ManagementUtility\", \"ManagementUtility.__init__\"], \"line_hint\": \"354:             # flag on the command class because we haven't located it yet.\"}, {\"id\": 14, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/deletion.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/deletion.py\", \"name\": \"django.db.models.deletion\", \"line\": 23, \"source\": \"from django.db.models.deletion import CASCADE, Collector\", \"symbols\": [\"Collector.add_restricted_objects\", \"Collector.clear_restricted_objects_from_queryset\", \"Collector.clear_restricted_objects_from_set\", \"Collector.get_del_batches\"], \"line_hint\": \"304:                 'referenced through protected foreign keys: %s.' % (\"}, {\"id\": 15, \"from\": \"django/db/backends/base/features.py\", \"path\": \"django/db/backends/mysql/features.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/features.py\", \"imported\": \"django/db/backends/base/features.py\", \"name\": \"django.db.backends.base.features\", \"line\": 3, \"source\": \"from django.db.backends.base.features import BaseDatabaseFeatures\", \"symbols\": [\"DatabaseFeatures.can_introspect_foreign_keys\", \"DatabaseFeatures.ignores_table_name_case\", \"DatabaseFeatures.can_introspect_check_constraints\", \"DatabaseFeatures.supports_column_check_constraints\"], \"line_hint\": \"36:     create_test_procedure_without_params_sql = \\\"\\\"\\\"\"}, {\"id\": 16, \"from\": \"django/db/models/base.py\", \"path\": \"django/contrib/admin/sites.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/admin/sites.py\", \"imported\": \"django/db/models/base.py\", \"name\": \"django.db.models.base\", \"line\": 9, \"source\": \"from django.db.models.base import ModelBase\", \"symbols\": [\"AdminSite._build_app_dict\", \"AdminSite.app_index\", \"AdminSite.get_app_list\", \"AdminSite.each_context\"], \"line_hint\": \"517:         app_dict['models'].sort(key=lambda x: x['name'])\"}, {\"id\": 17, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/models/query_utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/db/models/query_utils.py\", \"name\": \"django.db.models.query_utils\", \"line\": 11, \"source\": \"from django.db.models.query_utils import PathInfo\", \"symbols\": [\"DeferredAttribute.__get__\", \"RegisterLookupMixin._get_lookup\", \"RegisterLookupMixin.get_lookup\", \"RegisterLookupMixin.get_lookups\"], \"line_hint\": \"238:     (sql.query.fill_related_selections()) and the model instance creation code\"}, {\"id\": 18, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/transaction.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/transaction.py\", \"name\": \"django.db.transaction\", \"line\": 14, \"source\": \"from django.db import (\", \"symbols\": [\"get_connection\", \"get_rollback\", \"Atomic\", \"Atomic.__enter__\"], \"line_hint\": \"289:         return Atomic(DEFAULT_DB_ALIAS, savepoint)(using)\"}, {\"id\": 19, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/postgresql/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 15, \"source\": \"from django.db.backends.base.base import BaseDatabaseWrapper\", \"symbols\": [\"DatabaseWrapper.get_connection_params\", \"DatabaseWrapper.get_new_connection\", \"DatabaseWrapper.check_constraints\", \"DatabaseWrapper.create_cursor\"], \"line_hint\": \"277:         Check constraints by setting them to immediate. Return them to deferred\"}, {\"id\": 20, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/migrations/loader.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/db/migrations/loader.py\", \"name\": \"django.db.migrations.loader\", \"line\": 100, \"source\": \"        from django.db.migrations.loader import MigrationLoader\", \"symbols\": [\"MIGRATIONS_MODULE_NAME\", \"MigrationLoader.add_external_dependencies\", \"MigrationLoader.add_internal_dependencies\", \"MigrationLoader.check_key\"], \"line_hint\": \"157:             # This app isn't migrated, but something depends on it.\"}, {\"id\": 21, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/manager.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/manager.py\", \"name\": \"django.db.models.manager\", \"line\": 28, \"source\": \"from django.db.models.manager import Manager\", \"symbols\": [\"BaseManager._get_queryset_methods.create_method\", \"BaseManager._get_queryset_methods.create_method.manager_method\", \"BaseManager.__str__\", \"BaseManager._get_queryset_methods\"], \"line_hint\": \"10:     # To retain order, track each time a Manager instance is created.\"}, {\"id\": 22, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/reverse_related.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/reverse_related.py\", \"name\": \"django.db.models.fields.reverse_related\", \"line\": 30, \"source\": \"from .reverse_related import (\", \"symbols\": [\"ForeignObjectRel.get_accessor_name\", \"ForeignObjectRel.get_cache_name\", \"ForeignObjectRel.db_type\", \"ForeignObjectRel.get_choices\"], \"line_hint\": \"191:     Note: Because we somewhat abuse the Rel objects by using them as reverse\"}, {\"id\": 23, \"from\": \"django/db/models/options.py\", \"path\": \"django/db/migrations/operations/models.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/operations/models.py\", \"imported\": \"django/db/models/options.py\", \"name\": \"django.db.models.options\", \"line\": 4, \"source\": \"from django.db.models.options import normalize_together\", \"symbols\": [\"AddIndex.database_backwards\", \"AddIndex.database_forwards\", \"AddIndex.describe\", \"AlterModelOptions.database_backwards\"], \"line_hint\": \"457:         state.models[app_label, self.name_lower].options[\\\"db_table\\\"] = self.table\"}, {\"id\": 24, \"from\": \"django/core/management/commands/loaddata.py\", \"path\": \"django/utils/functional.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/loaddata.py\", \"imported\": \"django/utils/functional.py\", \"name\": \"django.utils.functional\", \"line\": 21, \"source\": \"from django.utils.functional import cached_property\", \"symbols\": [\"LazyObject._setup\", \"SimpleLazyObject._setup\", \"LazyObject\", \"LazyObject.__copy__\"], \"line_hint\": \"280:         raise NotImplementedError('subclasses of LazyObject must provide a _setup() method')\"}, {\"id\": 25, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/dummy/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/dummy/base.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 13, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation\", \"DatabaseClient\", \"DatabaseIntrospection\", \"DatabaseOperations\"], \"line_hint\": \"13: from django.db.backends.base.creation import BaseDatabaseCreation\"}, {\"id\": 26, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/conf/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/conf/__init__.py\", \"name\": \"django.conf\", \"line\": 6, \"source\": \"from django.conf import settings\", \"symbols\": [\"LazySettings._setup\", \"LazySettings\", \"LazySettings.MEDIA_URL\", \"LazySettings.PASSWORD_RESET_TIMEOUT_DAYS\"], \"line_hint\": \"34:     the value in memory but serializes to a settings.NAME attribute reference.\"}, {\"id\": 27, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/expressions.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/expressions.py\", \"name\": \"django.db.models.expressions\", \"line\": 21, \"source\": \"from django.db.models.expressions import Case, Expression, F, Value, When\", \"symbols\": [\"BaseExpression.get_db_converters\", \"BaseExpression.contains_column_references\", \"BaseExpression.get_group_by_cols\", \"BaseExpression.get_lookup\"], \"line_hint\": \"210:           Where `sql` is a string containing ordered sql parameters to be\"}, {\"id\": 28, \"from\": \"django/db/backends/base/operations.py\", \"path\": \"django/db/backends/oracle/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/operations.py\", \"imported\": \"django/db/backends/base/operations.py\", \"name\": \"django.db.backends.base.operations\", \"line\": 7, \"source\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"symbols\": [\"DatabaseOperations.__foreign_key_constraints\", \"DatabaseOperations._foreign_key_constraints\", \"DatabaseOperations._get_no_autofield_sequence_name\", \"DatabaseOperations._get_sequence_name\"], \"line_hint\": \"366:     def __foreign_key_constraints(self, table_name, recursive):\"}, {\"id\": 29, \"from\": \"django/db/backends/base/operations.py\", \"path\": \"django/db/backends/mysql/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/operations.py\", \"imported\": \"django/db/backends/base/operations.py\", \"name\": \"django.db.backends.base.operations\", \"line\": 4, \"source\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"symbols\": [\"DatabaseOperations.get_db_converters\", \"DatabaseOperations.datetime_cast_time_sql\", \"DatabaseOperations.force_no_ordering\", \"DatabaseOperations.max_name_length\"], \"line_hint\": \"153:         implicit sorting going on.\"}, {\"id\": 30, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/postgresql/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 5, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._execute_create_test_db\", \"DatabaseCreation._clone_test_db\", \"DatabaseCreation._get_database_create_suffix\", \"DatabaseCreation._quote_name\"], \"line_hint\": \"71:                             self._get_database_display_str(verbosity, target_database_name),\"}, {\"id\": 31, \"from\": \"django/db/models/options.py\", \"path\": \"django/utils/datastructures.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/options.py\", \"imported\": \"django/utils/datastructures.py\", \"name\": \"django.utils.datastructures\", \"line\": 12, \"source\": \"from django.utils.datastructures import ImmutableList, OrderedSet\", \"symbols\": [\"MultiValueDict.get\", \"MultiValueDictKeyError\", \"CaseInsensitiveMapping\", \"CaseInsensitiveMapping.__eq__\"], \"line_hint\": \"298:     Mapping allowing case-insensitive key lookups. Original case of keys is\"}, {\"id\": 32, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/mysql/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/mysql/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 4, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._execute_create_test_db\", \"DatabaseCreation._clone_test_db\", \"DatabaseCreation._clone_db\", \"DatabaseCreation\"], \"line_hint\": \"48:                             self._get_database_display_str(verbosity, target_database_name),\"}, {\"id\": 33, \"from\": \"django/db/backends/base/operations.py\", \"path\": \"django/db/backends/sqlite3/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/operations.py\", \"imported\": \"django/db/backends/base/operations.py\", \"name\": \"django.db.backends.base.operations\", \"line\": 10, \"source\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"symbols\": [\"DatabaseOperations.get_db_converters\", \"DatabaseOperations.__references_graph\", \"DatabaseOperations._references_graph\", \"DatabaseOperations.datetime_cast_time_sql\"], \"line_hint\": \"330:             return 'django_time_diff(%s, %s)' % (lhs_sql, rhs_sql), params\"}, {\"id\": 34, \"from\": \"django/core/management/commands/loaddata.py\", \"path\": \"django/core/management/utils.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/loaddata.py\", \"imported\": \"django/core/management/utils.py\", \"name\": \"django.core.management.utils\", \"line\": 16, \"source\": \"from django.core.management.utils import parse_apps_and_model_labels\", \"symbols\": [\"get_random_secret_key\", \"parse_apps_and_model_labels\", \"get_command_line_option\", \"handle_extensions\"], \"line_hint\": \"85: def parse_apps_and_model_labels(labels):\"}, {\"id\": 35, \"from\": \"django/db/models/base.py\", \"path\": \"django/core/exceptions.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/core/exceptions.py\", \"name\": \"django.core.exceptions\", \"line\": 10, \"source\": \"from django.core.exceptions import (\", \"symbols\": [\"AppRegistryNotReady\", \"EmptyResultSet\", \"MultipleObjectsReturned\", \"NON_FIELD_ERRORS\"], \"line_hint\": \"107:         list or dictionary can be an actual `list` or `dict` or an instance\"}, {\"id\": 36, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/backends/sqlite3/creation.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/creation.py\", \"imported\": \"django/db/backends/base/creation.py\", \"name\": \"django.db.backends.base.creation\", \"line\": 6, \"source\": \"from django.db.backends.base.creation import BaseDatabaseCreation\", \"symbols\": [\"DatabaseCreation._get_test_db_name\", \"DatabaseCreation.get_test_db_clone_settings\", \"DatabaseCreation._create_test_db\", \"DatabaseCreation._clone_test_db\"], \"line_hint\": \"32:                     self._get_database_display_str(verbosity, test_database_name),\"}, {\"id\": 37, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/encoding.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/encoding.py\", \"name\": \"django.utils.encoding\", \"line\": 35, \"source\": \"from django.utils.encoding import force_str\", \"symbols\": [\"DjangoUnicodeDecodeError.__str__\", \"DjangoUnicodeDecodeError\", \"DjangoUnicodeDecodeError.__init__\", \"force_str\"], \"line_hint\": \"176:     a string containing the encoded result (e.g. '/I%20♥%20Django/').\"}, {\"id\": 38, \"from\": \"django/db/backends/base/features.py\", \"path\": \"django/db/backends/sqlite3/features.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/sqlite3/features.py\", \"imported\": \"django/db/backends/base/features.py\", \"name\": \"django.db.backends.base.features\", \"line\": 1, \"source\": \"from django.db.backends.base.features import BaseDatabaseFeatures\", \"symbols\": [\"DatabaseFeatures\"], \"line_hint\": \"26:     supports_atomic_references_rename = Database.sqlite_version_info >= (3, 26, 0)\"}, {\"id\": 39, \"from\": \"django/db/backends/base/features.py\", \"path\": \"django/db/backends/postgresql/features.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/features.py\", \"imported\": \"django/db/backends/base/features.py\", \"name\": \"django.db.backends.base.features\", \"line\": 4, \"source\": \"from django.db.backends.base.features import BaseDatabaseFeatures\", \"symbols\": [\"DatabaseFeatures\", \"DatabaseFeatures.is_postgresql_10\", \"DatabaseFeatures.is_postgresql_11\", \"DatabaseFeatures.is_postgresql_12\"], \"line_hint\": \"37:     create_test_procedure_without_params_sql = \\\"\\\"\\\"\"}, {\"id\": 40, \"from\": \"django/db/backends/base/features.py\", \"path\": \"django/db/backends/oracle/features.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/oracle/features.py\", \"imported\": \"django/db/backends/base/features.py\", \"name\": \"django.db.backends.base.features\", \"line\": 2, \"source\": \"from django.db.backends.base.features import BaseDatabaseFeatures\", \"symbols\": [\"DatabaseFeatures\"], \"line_hint\": \"39:     create_test_procedure_without_params_sql = \\\"\\\"\\\"\"}, {\"id\": 41, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/db/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/db/__init__.py\", \"name\": \"django.db\", \"line\": 8, \"source\": \"from django.db import router\", \"symbols\": [\"DefaultConnectionProxy\", \"DefaultConnectionProxy.__delattr__\", \"DefaultConnectionProxy.__eq__\", \"DefaultConnectionProxy.__getattr__\"], \"line_hint\": \"4:     ConnectionRouter, DatabaseError, DataError, Error, IntegrityError,\"}, {\"id\": 42, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/text.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/text.py\", \"name\": \"django.utils.text\", \"line\": 37, \"source\": \"from django.utils.text import capfirst, get_text_list\", \"symbols\": [\"camel_case_to_spaces\", \"compress_string\", \"get_text_list\", \"get_valid_filename\"], \"line_hint\": \"267:     \\\"\\\"\\\"Convert a phone number with letters into its numeric equivalent.\\\"\\\"\\\"\"}, {\"id\": 43, \"from\": \"django/db/backends/base/operations.py\", \"path\": \"django/db/backends/postgresql/operations.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/postgresql/operations.py\", \"imported\": \"django/db/backends/base/operations.py\", \"name\": \"django.db.backends.base.operations\", \"line\": 4, \"source\": \"from django.db.backends.base.operations import BaseDatabaseOperations\", \"symbols\": [\"DatabaseOperations.datetime_cast_time_sql\", \"DatabaseOperations.max_name_length\", \"DatabaseOperations.quote_name\", \"DatabaseOperations.sequence_reset_by_name_sql\"], \"line_hint\": \"123:             # us to truncate tables referenced by a foreign key in any other\"}, {\"id\": 44, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/__init__.py\", \"name\": \"django.db.models\", \"line\": 18, \"source\": \"from django.db.models import (\", \"symbols\": [\"__all__\"], \"line_hint\": \"5: from django.db.models.constraints import *  # NOQA\"}, {\"id\": 45, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/backends/utils.py\", \"name\": \"django.db.backends.utils\", \"line\": 14, \"source\": \"from django.db.backends import utils\", \"symbols\": [\"truncate_name\", \"typecast_time\", \"CursorDebugWrapper\", \"CursorDebugWrapper.debug_sql\"], \"line_hint\": \"37:         # (#17671). Catch errors liberally because errors in cleanup code\"}, {\"id\": 46, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/signals.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/signals.py\", \"name\": \"django.db.models.signals\", \"line\": 31, \"source\": \"from django.db.models.signals import (\", \"symbols\": [\"ModelSignal._lazy_method\", \"post_save\", \"pre_save\", \"ModelSignal\"], \"line_hint\": \"52: pre_migrate = Signal(providing_args=[\\\"app_config\\\", \\\"verbosity\\\", \\\"interactive\\\", \\\"using\\\", \\\"apps\\\", \\\"plan\\\"])\"}, {\"id\": 47, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/related_lookups.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/related_lookups.py\", \"name\": \"django.db.models.fields.related_lookups\", \"line\": 26, \"source\": \"from .related_lookups import (\", \"symbols\": [\"MultiColSource.get_lookup\", \"RelatedIn.get_prep_lookup\", \"RelatedLessThan\", \"RelatedLessThanOrEqual\"], \"line_hint\": \"37:                 # A case like Restaurant.objects.filter(place=restaurant_instance),\"}, {\"id\": 48, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/translation/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/translation/__init__.py\", \"name\": \"django.utils.translation\", \"line\": 38, \"source\": \"from django.utils.translation import gettext_lazy as _\", \"symbols\": [\"LANGUAGE_SESSION_KEY\", \"get_language\", \"get_language_bidi\", \"get_language_from_path\"], \"line_hint\": \"44:     The purpose of this class is to store the actual translation function upon\"}, {\"id\": 49, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/contrib/postgres/signals.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/postgres/signals.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 8, \"source\": \"from django.db.backends.base.base import NO_DB_ALIAS\", \"symbols\": [\"get_citext_oids\", \"get_hstore_oids\", \"register_type_handlers\"], \"line_hint\": \"8: from django.db.backends.base.base import NO_DB_ALIAS\"}, {\"id\": 50, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/migrations/operations/utils.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/migrations/operations/utils.py\", \"imported\": \"django/db/models/fields/related.py\", \"name\": \"django.db.models.fields.related\", \"line\": 3, \"source\": \"from django.db.models.fields.related import RECURSIVE_RELATIONSHIP_CONSTANT\", \"symbols\": [\"is_referenced_by_foreign_key\", \"field_references_model\", \"ModelTuple\", \"ModelTuple.__eq__\"], \"line_hint\": \"6: def is_referenced_by_foreign_key(state, model_name_lower, field, field_name):\"}, {\"id\": 51, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/__init__.py\", \"name\": \"django\", \"line\": 5, \"source\": \"from django import forms\", \"symbols\": [\"setup\", \"VERSION\", \"__version__\"], \"line_hint\": \"11:     first setting), configure logging and populate the app registry.\"}, {\"id\": 52, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/version.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/version.py\", \"name\": \"django.utils.version\", \"line\": 39, \"source\": \"from django.utils.version import get_version\", \"symbols\": [\"get_git_changeset\", \"PY36\", \"PY37\", \"PY38\"], \"line_hint\": \"31:         git_changeset = get_git_changeset()\"}, {\"id\": 53, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/utils/timezone.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/utils/timezone.py\", \"name\": \"django.utils.timezone\", \"line\": 19, \"source\": \"from django.utils import timezone\", \"symbols\": [\"_get_timezone_name\", \"get_current_timezone_name\", \"get_default_timezone_name\", \"get_current_timezone\"], \"line_hint\": \"38: # In order to avoid accessing settings at compile time,\"}, {\"id\": 54, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/constraints.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/constraints.py\", \"name\": \"django.db.models.constraints\", \"line\": 22, \"source\": \"from django.db.models.constraints import CheckConstraint, UniqueConstraint\", \"symbols\": [\"BaseConstraint.create_sql\", \"BaseConstraint\", \"BaseConstraint.__init__\", \"BaseConstraint.clone\"], \"line_hint\": \"22:         path = path.replace('django.db.models.constraints', 'django.db.models')\"}, {\"id\": 55, \"from\": \"django/db/models/fields/related.py\", \"path\": \"django/db/models/fields/mixins.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/fields/related.py\", \"imported\": \"django/db/models/fields/mixins.py\", \"name\": \"django.db.models.fields.mixins\", \"line\": 20, \"source\": \"from .mixins import FieldCacheMixin\", \"symbols\": [\"FieldCacheMixin.get_cache_name\", \"FieldCacheMixin.get_cached_value\", \"CheckFieldDefaultMixin\", \"CheckFieldDefaultMixin._check_default\"], \"line_hint\": \"22:         return self.get_cache_name() in instance._state.fields_cache\"}, {\"id\": 56, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/db/backends/base/validation.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/base.py\", \"imported\": \"django/db/backends/base/validation.py\", \"name\": \"django.db.backends.base.validation\", \"line\": 15, \"source\": \"from django.db.backends.base.validation import BaseDatabaseValidation\", \"symbols\": [\"BaseDatabaseValidation\", \"BaseDatabaseValidation.__init__\", \"BaseDatabaseValidation.check\", \"BaseDatabaseValidation.check_field\"], \"line_hint\": \"11:         # Backends may implement a check_field_type() method.\"}, {\"id\": 57, \"from\": \"django/db/backends/base/base.py\", \"path\": \"django/contrib/gis/db/backends/postgis/base.py\", \"direction\": \"imported_by\", \"importer\": \"django/contrib/gis/db/backends/postgis/base.py\", \"imported\": \"django/db/backends/base/base.py\", \"name\": \"django.db.backends.base.base\", \"line\": 1, \"source\": \"from django.db.backends.base.base import NO_DB_ALIAS\", \"symbols\": [\"DatabaseWrapper\", \"DatabaseWrapper.__init__\", \"DatabaseWrapper.prepare_database\"], \"line_hint\": \"1: from django.db.backends.base.base import NO_DB_ALIAS\"}, {\"id\": 58, \"from\": \"django/core/management/commands/loaddata.py\", \"path\": \"django/core/management/color.py\", \"direction\": \"imports\", \"importer\": \"django/core/management/commands/loaddata.py\", \"imported\": \"django/core/management/color.py\", \"name\": \"django.core.management.color\", \"line\": 15, \"source\": \"from django.core.management.color import no_style\", \"symbols\": [\"Style\", \"color_style\", \"make_style\", \"no_style\"], \"line_hint\": \"37:     color_settings = termcolors.parse_color_setting(config_string)\"}, {\"id\": 59, \"from\": \"django/db/models/query.py\", \"path\": \"django/db/models/sql/constants.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/query.py\", \"imported\": \"django/db/models/sql/constants.py\", \"name\": \"django.db.models.sql.constants\", \"line\": 24, \"source\": \"from django.db.models.sql.constants import CURSOR, GET_ITERATOR_CHUNK_SIZE\", \"symbols\": [\"GET_ITERATOR_CHUNK_SIZE\", \"ORDER_DIR\", \"ORDER_PATTERN\", \"CURSOR\"], \"line_hint\": \"7: # Size of each \\\"chunk\\\" for get_iterator calls.\"}, {\"id\": 60, \"from\": \"django/db/backends/base/features.py\", \"path\": \"django/db/backends/dummy/features.py\", \"direction\": \"imported_by\", \"importer\": \"django/db/backends/dummy/features.py\", \"imported\": \"django/db/backends/base/features.py\", \"name\": \"django.db.backends.base.features\", \"line\": 1, \"source\": \"from django.db.backends.base.features import BaseDatabaseFeatures\", \"symbols\": [\"DummyDatabaseFeatures\"], \"line_hint\": \"1: from django.db.backends.base.features import BaseDatabaseFeatures\"}, {\"id\": 61, \"from\": \"django/db/models/base.py\", \"path\": \"django/db/models/utils.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/db/models/utils.py\", \"name\": \"django.db.models.utils\", \"line\": 34, \"source\": \"from django.db.models.utils import make_model_tuple\", \"symbols\": [\"make_model_tuple\", \"resolve_callables\"], \"line_hint\": \"19:             \\\"Invalid model reference '%s'. String model references \\\"\"}, {\"id\": 62, \"from\": \"django/db/backends/base/creation.py\", \"path\": \"django/apps/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/backends/base/creation.py\", \"imported\": \"django/apps/__init__.py\", \"name\": \"django.apps\", \"line\": 5, \"source\": \"from django.apps import apps\", \"symbols\": [\"__all__\"], \"line_hint\": \"2: from .registry import apps\"}, {\"id\": 63, \"from\": \"django/db/models/base.py\", \"path\": \"django/core/checks/__init__.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/core/checks/__init__.py\", \"name\": \"django.core.checks\", \"line\": 9, \"source\": \"from django.core import checks\", \"symbols\": [\"__all__\"], \"line_hint\": \"5: from .registry import Tags, register, run_checks, tag_exists\"}, {\"id\": 64, \"from\": \"django/db/models/base.py\", \"path\": \"django/utils/hashable.py\", \"direction\": \"imports\", \"importer\": \"django/db/models/base.py\", \"imported\": \"django/utils/hashable.py\", \"name\": \"django.utils.hashable\", \"line\": 36, \"source\": \"from django.utils.hashable import make_hashable\", \"symbols\": [\"make_hashable\"], \"line_hint\": \"5:     if isinstance(value, dict):\"}]}",
+  "neighbors": 73,
+  "action_estimate": 12136,
+  "query_estimate": 3088
+}

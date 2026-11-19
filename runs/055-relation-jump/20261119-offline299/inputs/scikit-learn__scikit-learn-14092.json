@@ -1,0 +1,2044 @@
+{
+  "online": {
+    "issue": "NCA fails in GridSearch due to too strict parameter checks\nNCA checks its parameters to have a specific type, which can easily fail in a GridSearch due to how param grid is made.\r\n\r\nHere is an example:\r\n```python\r\nimport numpy as np\r\n\r\nfrom sklearn.pipeline import Pipeline\r\nfrom sklearn.model_selection import GridSearchCV\r\nfrom sklearn.neighbors import NeighborhoodComponentsAnalysis\r\nfrom sklearn.neighbors import KNeighborsClassifier\r\n\r\nX = np.random.random_sample((100, 10))\r\ny = np.random.randint(2, size=100)\r\n\r\nnca = NeighborhoodComponentsAnalysis()\r\nknn = KNeighborsClassifier()\r\n\r\npipe = Pipeline([('nca', nca),\r\n                 ('knn', knn)])\r\n                \r\nparams = {'nca__tol': [0.1, 0.5, 1],\r\n          'nca__n_components': np.arange(1, 10)}\r\n          \r\ngs = GridSearchCV(estimator=pipe, param_grid=params, error_score='raise')\r\ngs.fit(X,y)\r\n```\r\n\r\nThe issue is that for `tol`: 1 is not a float, and for  `n_components`: np.int64 is not int\r\n\r\nBefore proposing a fix for this specific situation, I'd like to have your general opinion about parameter checking.  \r\nI like this idea of common parameter checking tool introduced with the NCA PR. What do you think about extending it across the code-base (or at least for new or recent estimators) ?\r\n\r\nCurrently parameter checking is not always done or often partially done, and is quite redundant. For instance, here is the input validation of lda:\r\n```python\r\ndef _check_params(self):\r\n        \"\"\"Check model parameters.\"\"\"\r\n        if self.n_components <= 0:\r\n            raise ValueError(\"Invalid 'n_components' parameter: %r\"\r\n                             % self.n_components)\r\n\r\n        if self.total_samples <= 0:\r\n            raise ValueError(\"Invalid 'total_samples' parameter: %r\"\r\n                             % self.total_samples)\r\n\r\n        if self.learning_offset < 0:\r\n            raise ValueError(\"Invalid 'learning_offset' parameter: %r\"\r\n                             % self.learning_offset)\r\n\r\n        if self.learning_method not in (\"batch\", \"online\"):\r\n            raise ValueError(\"Invalid 'learning_method' parameter: %r\"\r\n                             % self.learning_method)\r\n```\r\nmost params aren't checked and for those who are there's a lot of duplicated code.\r\n\r\nA propose to be upgrade the new tool to be able to check open/closed intervals (currently only closed) and list membership.\r\n\r\nThe api would be something like that:\r\n```\r\ncheck_param(param, name, valid_options)\r\n```\r\nwhere valid_options would be a dict of `type: constraint`. e.g for the `beta_loss` param of `NMF`, it can be either a float or a string in a list, which would give\r\n```\r\nvalid_options = {numbers.Real: None,  # None for no constraint\r\n                 str: ['frobenius', 'kullback-leibler', 'itakura-saito']}\r\n```\r\nSometimes a parameter can only be positive or within a given interval, e.g. `l1_ratio` of `LogisticRegression` must be between 0 and 1, which would give\r\n```\r\nvalid_options = {numbers.Real: Interval(0, 1, closed='both')}\r\n```\r\npositivity of e.g. `max_iter` would be `numbers.Integral: Interval(left=1)`.\n",
+    "seeds": [
+      "sklearn/neighbors/nca.py",
+      "sklearn/linear_model/logistic.py",
+      "sklearn/decomposition/nmf.py",
+      "sklearn/base.py",
+      "sklearn/utils/estimator_checks.py",
+      "sklearn/model_selection/_search.py",
+      "sklearn/utils/validation.py",
+      "sklearn/ensemble/gradient_boosting.py",
+      "sklearn/cluster/k_means_.py",
+      "sklearn/model_selection/_validation.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "sklearn/neighbors/nca.py",
+        "symbols": [
+          "NeighborhoodComponentsAnalysis._loss_grad_lbfgs",
+          "NeighborhoodComponentsAnalysis._validate_params",
+          "NeighborhoodComponentsAnalysis.fit",
+          "NeighborhoodComponentsAnalysis"
+        ],
+        "source": "123: \n124:     Examples\n125:     --------\n126:     >>> from sklearn.neighbors.nca import NeighborhoodComponentsAnalysis\n127:     >>> from sklearn.neighbors import KNeighborsClassifier\n128:     >>> from sklearn.datasets import load_iris\n129:     >>> from sklearn.model_selection import train_test_split\n130:     >>> X, y = load_iris(return_X_y=True)\n131:     >>> X_train, X_test, y_train, y_test = train_test_split(X, y,\n132:     ... stratify=y, test_size=0.7, random_state=42)\n133:     >>> nca = NeighborhoodComponentsAnalysis(random_state=42)\n134:     >>> nca.fit(X_train, y_train)\n135:     NeighborhoodComponentsAnalysis(...)\n136:     >>> knn = KNeighborsClassifier(n_neighbors=3)"
+      },
+      {
+        "path": "sklearn/linear_model/logistic.py",
+        "symbols": [
+          "LogisticRegressionCV.fit",
+          "LogisticRegressionCV.score",
+          "LogisticRegression.fit",
+          "LogisticRegressionCV"
+        ],
+        "source": "1667:         return np.log(self.predict_proba(X))\n1668: \n1669: \n1670: class LogisticRegressionCV(LogisticRegression, BaseEstimator,\n1671:                            LinearClassifierMixin):\n1672:     \"\"\"Logistic Regression CV (aka logit, MaxEnt) classifier.\n1673: \n1965:             if self.l1_ratios is None or len(self.l1_ratios) == 0 or any(\n1966:                     (not isinstance(l1_ratio, numbers.Number) or l1_ratio < 0\n1967:                      or l1_ratio > 1) for l1_ratio in self.l1_ratios):\n1968:                 raise ValueError(\"l1_ratios must be a list of numbers between \"\n1969:                                  \"0 and 1; got (l1_ratios=%r)\" %\n1970:                                  self.l1_ratios)\n1971:             l1_ratios_ = self.l1_ratios"
+      },
+      {
+        "path": "sklearn/decomposition/nmf.py",
+        "symbols": [
+          "_beta_loss_to_float",
+          "_check_string_param",
+          "NMF.fit",
+          "NMF.fit_transform"
+        ],
+        "source": "72: \n73:     H : float or dense array-like, shape (n_components, n_features)\n74: \n75:     beta : float, string in {'frobenius', 'kullback-leibler', 'itakura-saito'}\n76:         Parameter of the beta-divergence.\n77:         If beta == 2, this is half the Frobenius *squared* norm.\n78:         If beta == 1, this is the generalized Kullback-Leibler divergence.\n722:         Initial guess for the solution.\n723: \n724:     beta_loss : float or string, default 'frobenius'\n725:         String must be in {'frobenius', 'kullback-leibler', 'itakura-saito'}.\n726:         Beta divergence to be minimized, measuring the distance between X\n727:         and the dot product WH. Note that values different from 'frobenius'\n728:         (or 2) and 'kullback-leibler' (or 1) lead to significantly slower"
+      },
+      {
+        "path": "sklearn/base.py",
+        "symbols": [
+          "BaseEstimator._get_param_names",
+          "BaseEstimator.get_params",
+          "BaseEstimator.set_params",
+          "BaseEstimator"
+        ],
+        "source": "62:                             % (repr(estimator), type(estimator)))\n63:     klass = estimator.__class__\n64:     new_object_params = estimator.get_params(deep=False)\n65:     for name, param in new_object_params.items():\n66:         new_object_params[name] = clone(param, safe=False)\n67:     new_object = klass(**new_object_params)\n68:     params_set = new_object.get_params(deep=False)\n69: \n70:     # quick sanity check of the parameters of the clone\n71:     for name in new_object_params:\n72:         param1 = new_object_params[name]\n73:         param2 = params_set[name]\n74:         if param1 is not param2:\n75:             raise RuntimeError('Cannot clone object %s, as the constructor '"
+      },
+      {
+        "path": "sklearn/utils/estimator_checks.py",
+        "symbols": [
+          "check_estimators_fit_returns_self",
+          "check_estimators_overwrite_params",
+          "check_estimators_partial_fit_n_features",
+          "check_fit2d_1sample"
+        ],
+        "source": "244:     for check in _yield_checks(name, estimator):\n245:         yield check\n246:     if is_classifier(estimator):\n247:         for check in _yield_classifier_checks(name, estimator):\n248:             yield check\n249:     if is_regressor(estimator):\n250:         for check in _yield_regressor_checks(name, estimator):\n2048:     # Compare the state of the model parameters with the original parameters\n2049:     new_params = estimator.get_params()\n2050:     for param_name, original_value in original_params.items():\n2051:         new_value = new_params[param_name]\n2052: \n2053:         # We should never change or mutate the internal state of input\n2054:         # parameters by default. To check this we use the joblib.hash function"
+      },
+      {
+        "path": "sklearn/model_selection/_search.py",
+        "symbols": [
+          "BaseSearchCV._estimator_type",
+          "BaseSearchCV._check_is_fitted",
+          "BaseSearchCV.fit",
+          "BaseSearchCV.score"
+        ],
+        "source": "231:     >>> import numpy as np\n232:     >>> rng = np.random.RandomState(0)\n233:     >>> param_grid = {'a':[1, 2], 'b': expon()}\n234:     >>> param_list = list(ParameterSampler(param_grid, n_iter=4,\n235:     ...                                    random_state=rng))\n236:     >>> rounded_list = [dict((k, round(v, 6)) for (k, v) in d.items())\n237:     ...                 for d in param_list]\n818: \n819:     Important members are fit, predict.\n820: \n821:     GridSearchCV implements a \"fit\" and a \"score\" method.\n822:     It also implements \"predict\", \"predict_proba\", \"decision_function\",\n823:     \"transform\" and \"inverse_transform\" if they are implemented in the\n824:     estimator used."
+      },
+      {
+        "path": "sklearn/utils/validation.py",
+        "symbols": [
+          "check_random_state",
+          "has_fit_parameter",
+          "FLOAT_DTYPES",
+          "_check_large_sparse"
+        ],
+        "source": "606: \n607:     Checks X and y for consistent length, enforces X to be 2D and y 1D. By\n608:     default, X is checked to be non-empty and containing only finite values.\n609:     Standard input checks are also applied to y, such as checking that y\n610:     does not have np.nan or np.inf targets. For multi-label y, set\n611:     multi_output=True to allow 2D and sparse y. If the dtype of X is\n612:     object, attempt converting to float, raising on failure.\n782: \n783: \n784: def has_fit_parameter(estimator, parameter):\n785:     \"\"\"Checks whether the estimator's fit method supports the given parameter.\n786: \n787:     Parameters\n788:     ----------"
+      },
+      {
+        "path": "sklearn/ensemble/gradient_boosting.py",
+        "symbols": [
+          "BaseGradientBoosting._check_params",
+          "LeastAbsoluteError.init_estimator",
+          "LeastSquaresError.init_estimator",
+          "BaseGradientBoosting._check_initialized"
+        ],
+        "source": "1253:         return raw_predictions\n1254: \n1255:     def _check_params(self):\n1256:         \"\"\"Check validity of parameters and raise ValueError if not valid. \"\"\"\n1257:         if self.n_estimators <= 0:\n1258:             raise ValueError(\"n_estimators must be greater than 0 but \"\n1259:                              \"was %r\" % self.n_estimators)\n1326:         self.max_features_ = max_features\n1327: \n1328:         if not isinstance(self.n_iter_no_change,\n1329:                           (numbers.Integral, type(None))):\n1330:             raise ValueError(\"n_iter_no_change should either be None or an \"\n1331:                              \"integer. %r was passed\"\n1332:                              % self.n_iter_no_change)"
+      },
+      {
+        "path": "sklearn/cluster/k_means_.py",
+        "symbols": [
+          "MiniBatchKMeans.fit",
+          "MiniBatchKMeans.partial_fit",
+          "_check_sample_weight",
+          "KMeans._check_test_data"
+        ],
+        "source": "1179:         random_state = check_random_state(random_state)\n1180:         # Reassign clusters that have very low weight\n1181:         to_reassign = weight_sums < reassignment_ratio * weight_sums.max()\n1182:         # pick at most .5 * batch_size samples as new centers\n1183:         if to_reassign.sum() > .5 * X.shape[0]:\n1184:             indices_dont_reassign = \\\n1185:                     np.argsort(weight_sums)[int(.5 * X.shape[0]):]\n1248:     return inertia, squared_diff\n1249: \n1250: \n1251: def _mini_batch_convergence(model, iteration_idx, n_iter, tol,\n1252:                             n_samples, centers_squared_diff, batch_inertia,\n1253:                             context, verbose=0):\n1254:     \"\"\"Helper function to encapsulate the early stopping logic\"\"\""
+      },
+      {
+        "path": "sklearn/model_selection/_validation.py",
+        "symbols": [
+          "_fit_and_score",
+          "_incremental_fit_estimator",
+          "_index_param_value",
+          "_aggregate_score_dicts"
+        ],
+        "source": "1307:         if (n_min_required_samples <= 0 or\n1308:                 n_max_required_samples > n_max_training_samples):\n1309:             raise ValueError(\"train_sizes has been interpreted as absolute \"\n1310:                              \"numbers of training samples and must be within \"\n1311:                              \"(0, %d], but is within [%d, %d].\"\n1312:                              % (n_max_training_samples,\n1313:                                 n_min_required_samples,\n1447:                         verbose=verbose)\n1448:     out = parallel(delayed(_fit_and_score)(\n1449:         clone(estimator), X, y, scorer, train, test, verbose,\n1450:         parameters={param_name: v}, fit_params=None, return_train_score=True,\n1451:         error_score=error_score)\n1452:         # NOTE do not change order of iteration to allow one time cv splitters\n1453:         for train, test in cv.split(X, y, groups) for v in param_range)"
+      }
+    ],
+    "cards": [
+      {
+        "path": "sklearn/decomposition/dict_learning.py",
+        "symbols": [
+          "MiniBatchDictionaryLearning.fit",
+          "MiniBatchDictionaryLearning.partial_fit",
+          "dict_learning_online",
+          "DictionaryLearning.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "89:         Whether to enforce a positivity constraint on the sparse code."
+      },
+      {
+        "path": "sklearn/linear_model/ridge.py",
+        "symbols": [
+          "RidgeClassifierCV.fit",
+          "_BaseRidgeCV.fit",
+          "RidgeClassifier.fit",
+          "RidgeClassifierCV"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "1546:             gs = GridSearchCV(Ridge(fit_intercept=self.fit_intercept,"
+      },
+      {
+        "path": "sklearn/decomposition/online_lda.py",
+        "symbols": [
+          "LatentDirichletAllocation._check_params",
+          "LatentDirichletAllocation._check_non_neg_array",
+          "LatentDirichletAllocation.fit",
+          "LatentDirichletAllocation.partial_fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "311:             raise ValueError(\"Invalid 'learning_offset' parameter: %r\""
+      },
+      {
+        "path": "sklearn/linear_model/coordinate_descent.py",
+        "symbols": [
+          "LinearModelCV.fit",
+          "LinearModelCV",
+          "LinearModelCV.__init__",
+          "ElasticNet.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "567:         smaller than ``tol``, the optimization code checks the"
+      },
+      {
+        "path": "sklearn/ensemble/_hist_gradient_boosting/gradient_boosting.py",
+        "symbols": [
+          "BaseHistGradientBoosting._check_early_stopping_loss",
+          "BaseHistGradientBoosting._check_early_stopping_scorer",
+          "BaseHistGradientBoosting._get_loss",
+          "BaseHistGradientBoosting._validate_parameters"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "562:         ``scoring='loss'``, early stopping is checked w.r.t the loss value."
+      },
+      {
+        "path": "sklearn/model_selection/_split.py",
+        "symbols": [
+          "BaseCrossValidator._iter_test_indices",
+          "BaseCrossValidator._iter_test_masks",
+          "BaseShuffleSplit._iter_indices",
+          "check_cv"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "2068:         raise TypeError(\"Invalid parameters passed: %s\" % str(options))"
+      },
+      {
+        "path": "sklearn/manifold/t_sne.py",
+        "symbols": [
+          "TSNE._fit",
+          "TSNE.fit",
+          "TSNE.fit_transform",
+          "MACHINE_EPSILON"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "472:     to minimize the Kullback-Leibler divergence between the joint"
+      },
+      {
+        "path": "sklearn/linear_model/stochastic_gradient.py",
+        "symbols": [
+          "BaseSGD._get_learning_rate_type",
+          "BaseSGD._make_validation_score_cb",
+          "BaseSGDClassifier._fit",
+          "BaseSGDClassifier._fit_binary"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "834:             training loss by tol or fail to increase validation score by tol if"
+      },
+      {
+        "path": "benchmarks/bench_plot_nmf.py",
+        "symbols": [
+          "_PGNMF._fit_transform",
+          "_PGNMF.fit",
+          "_PGNMF.fit_transform",
+          "_fit_projected_gradient"
+        ],
+        "distance": 1,
+        "via": "sklearn/decomposition/nmf.py",
+        "line": "254:             _check_init(W, (n_samples, n_components), \"NMF (input W)\")"
+      },
+      {
+        "path": "sklearn/neural_network/multilayer_perceptron.py",
+        "symbols": [
+          "BaseMultilayerPerceptron._compute_loss_grad",
+          "BaseMultilayerPerceptron._fit",
+          "BaseMultilayerPerceptron._fit_lbfgs",
+          "BaseMultilayerPerceptron._fit_stochastic"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "752:           least tol, or fail to increase validation score by at least tol if"
+      },
+      {
+        "path": "sklearn/metrics/scorer.py",
+        "symbols": [
+          "brier_score_loss_scorer",
+          "max_error_scorer",
+          "_BaseScorer",
+          "_BaseScorer.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "450:     >>> grid = GridSearchCV(LinearSVC(), param_grid={'C': [1, 10]},"
+      },
+      {
+        "path": "sklearn/svm/base.py",
+        "symbols": [
+          "BaseLibSVM._dense_fit",
+          "BaseLibSVM._sparse_fit",
+          "BaseLibSVM._warn_from_fit_status",
+          "BaseLibSVM.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/linear_model/logistic.py",
+        "line": "847:     loss : str, {'logistic_regression', 'hinge', 'squared_hinge',"
+      },
+      {
+        "path": "sklearn/pipeline.py",
+        "symbols": [
+          "Pipeline._estimator_type",
+          "Pipeline.score_samples",
+          "Pipeline._final_estimator",
+          "Pipeline._fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "423:         fit_predict method of the final estimator in the pipeline. Valid"
+      },
+      {
+        "path": "sklearn/utils/testing.py",
+        "symbols": [
+          "check_docstring_parameters",
+          "_get_func_name",
+          "all_estimators",
+          "all_estimators.is_abstract"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "448:     By default meta_estimators such as GridSearchCV are also not included."
+      },
+      {
+        "path": "sklearn/tree/tree.py",
+        "symbols": [
+          "BaseDecisionTree.fit",
+          "DecisionTreeClassifier.fit",
+          "BaseDecisionTree",
+          "BaseDecisionTree.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "256:             raise ValueError(\"max_leaf_nodes must be integral number but was \""
+      },
+      {
+        "path": "sklearn/preprocessing/data.py",
+        "symbols": [
+          "MaxAbsScaler.fit",
+          "MaxAbsScaler.partial_fit",
+          "MinMaxScaler.fit",
+          "MinMaxScaler.partial_fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "1065:     the interquartile range often give better results."
+      },
+      {
+        "path": "sklearn/feature_selection/rfe.py",
+        "symbols": [
+          "RFE._estimator_type",
+          "RFE._fit",
+          "RFE.fit",
+          "RFE.score"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "483:         cv = check_cv(self.cv, y, is_classifier(self.estimator))"
+      },
+      {
+        "path": "sklearn/mixture/base.py",
+        "symbols": [
+          "BaseMixture._check_initial_parameters",
+          "BaseMixture._check_parameters",
+          "BaseMixture.score_samples",
+          "BaseMixture._check_is_fitted"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "108:             raise ValueError(\"Invalid value for 'max_iter': %d \""
+      },
+      {
+        "path": "sklearn/ensemble/bagging.py",
+        "symbols": [
+          "BaseBagging.estimators_samples_",
+          "BaggingClassifier._set_oob_score",
+          "BaggingClassifier._validate_estimator",
+          "BaseBagging._fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "363:             random_state.randint(MAX_INT, size=len(self.estimators_))"
+      },
+      {
+        "path": "sklearn/datasets/samples_generator.py",
+        "symbols": [
+          "make_multilabel_classification.sample_example",
+          "make_regression",
+          "_generate_hypercube",
+          "_shuffle"
+        ],
+        "distance": 2,
+        "via": "sklearn/preprocessing/__init__.py",
+        "line": "137:         The integer labels for class membership of each sample."
+      },
+      {
+        "path": "sklearn/feature_extraction/text.py",
+        "symbols": [
+          "TfidfVectorizer._check_params",
+          "_check_stop_list",
+          "CountVectorizer.fit",
+          "CountVectorizer.fit_transform"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "887:             if (not isinstance(max_features, numbers.Integral) or"
+      },
+      {
+        "path": "sklearn/metrics/classification.py",
+        "symbols": [
+          "brier_score_loss",
+          "_check_set_wise_labels",
+          "_check_targets",
+          "accuracy_score"
+        ],
+        "distance": 1,
+        "via": "sklearn/utils/validation.py",
+        "line": "1136:         F-beta score of the positive class in binary classification or weighted"
+      },
+      {
+        "path": "sklearn/linear_model/least_angle.py",
+        "symbols": [
+          "LarsCV.fit",
+          "Lars._fit",
+          "Lars.fit",
+          "LarsCV"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "401:                 \"Positive constraint not supported for 'lar' \""
+      },
+      {
+        "path": "sklearn/multiclass.py",
+        "symbols": [
+          "OutputCodeClassifier.fit",
+          "OneVsOneClassifier.fit",
+          "OneVsOneClassifier.partial_fit",
+          "OneVsRestClassifier._first_estimator"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "222:         \"\"\"Partially fit underlying estimators"
+      },
+      {
+        "path": "sklearn/ensemble/forest.py",
+        "symbols": [
+          "BaseForest._set_oob_score",
+          "BaseForest.fit",
+          "ForestClassifier._set_oob_score",
+          "MAX_INT"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "307:                 random_state.randint(MAX_INT, size=len(self.estimators_))"
+      },
+      {
+        "path": "sklearn/discriminant_analysis.py",
+        "symbols": [
+          "LinearDiscriminantAnalysis.fit",
+          "QuadraticDiscriminantAnalysis.fit",
+          "LinearDiscriminantAnalysis",
+          "LinearDiscriminantAnalysis.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/neighbors/nca.py",
+        "line": "232:     scatter to within class scatter ratio. It can be used for both"
+      },
+      {
+        "path": "sklearn/neighbors/base.py",
+        "symbols": [
+          "NeighborsBase._check_algorithm_metric",
+          "NeighborsBase._fit",
+          "NeighborsBase",
+          "NeighborsBase.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "272:                 if not isinstance(self.n_neighbors, numbers.Integral):"
+      },
+      {
+        "path": "sklearn/feature_selection/from_model.py",
+        "symbols": [
+          "SelectFromModel.fit",
+          "SelectFromModel.partial_fit",
+          "SelectFromModel",
+          "SelectFromModel.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "108:         ``GridSearchCV`` and similar utilities that clone the estimator."
+      },
+      {
+        "path": "examples/applications/plot_topics_extraction_with_nmf_lda.py",
+        "symbols": [
+          "data_samples",
+          "lda",
+          "n_components",
+          "n_samples"
+        ],
+        "distance": 2,
+        "via": "sklearn/decomposition/__init__.py",
+        "line": "100:           beta_loss='kullback-leibler', solver='mu', max_iter=1000, alpha=.1,"
+      },
+      {
+        "path": "doc/tutorial/machine_learning_map/pyparsing.py",
+        "symbols": [
+          "ParseBaseException.__str__",
+          "ParseResults._asStringList",
+          "ParserElement.searchString",
+          "QuotedString.__str__"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "1607:          - explicitly expand the tabs in your input string before calling"
+      },
+      {
+        "path": "sklearn/feature_selection/univariate_selection.py",
+        "symbols": [
+          "_BaseFilter._check_params",
+          "GenericUnivariateSelect._check_params",
+          "SelectKBest._check_params",
+          "SelectPercentile._check_params"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "745:     param : float or int depending on the feature selection mode"
+      },
+      {
+        "path": "sklearn/decomposition/incremental_pca.py",
+        "symbols": [
+          "IncrementalPCA.fit",
+          "IncrementalPCA.partial_fit",
+          "IncrementalPCA",
+          "IncrementalPCA.__init__"
+        ],
+        "distance": 2,
+        "via": "sklearn/decomposition/__init__.py",
+        "line": "112:     >>> # either partially fit on smaller batches of data"
+      },
+      {
+        "path": "sklearn/cluster/dbscan_.py",
+        "symbols": [
+          "DBSCAN.fit",
+          "DBSCAN.fit_predict",
+          "DBSCAN",
+          "DBSCAN.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "360:             # fix for scipy sparse indexing issue"
+      },
+      {
+        "path": "sklearn/multioutput.py",
+        "symbols": [
+          "ClassifierChain.fit",
+          "MultiOutputClassifier.score",
+          "MultiOutputEstimator.fit",
+          "MultiOutputEstimator.partial_fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "208:     simple strategy for extending regressors that do not natively support"
+      },
+      {
+        "path": "sklearn/utils/__init__.py",
+        "symbols": [
+          "check_matplotlib_support",
+          "Bunch",
+          "Bunch.__dir__",
+          "Bunch.__getattr__"
+        ],
+        "distance": 1,
+        "via": "sklearn/linear_model/logistic.py",
+        "line": "336:             indices = random_state.randint(0, n_samples, size=(max_n_samples,))"
+      },
+      {
+        "path": "sklearn/inspection/partial_dependence.py",
+        "symbols": [
+          "_grid_from_X",
+          "__all__",
+          "_partial_dependence_brute",
+          "_partial_dependence_recursion"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "526:         if isinstance(fxs, (numbers.Integral, str)):"
+      },
+      {
+        "path": "sklearn/linear_model/ransac.py",
+        "symbols": [
+          "RANSACRegressor.fit",
+          "RANSACRegressor.score",
+          "_dynamic_max_trials",
+          "RANSACRegressor"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "186:         Number of iterations skipped due to an invalid model defined by"
+      },
+      {
+        "path": "sklearn/decomposition/sparse_pca.py",
+        "symbols": [
+          "MiniBatchSparsePCA.fit",
+          "_check_normalize_components",
+          "MiniBatchSparsePCA",
+          "MiniBatchSparsePCA.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "387:         Vt, _, self.n_iter_ = dict_learning_online("
+      },
+      {
+        "path": "sklearn/ensemble/iforest.py",
+        "symbols": [
+          "IsolationForest._compute_chunked_score_samples",
+          "IsolationForest._compute_score_samples",
+          "IsolationForest.score_samples",
+          "IsolationForest._set_oob_score"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "257:         elif isinstance(self.max_samples, numbers.Integral):"
+      },
+      {
+        "path": "sklearn/linear_model/omp.py",
+        "symbols": [
+          "OrthogonalMatchingPursuitCV.fit",
+          "OrthogonalMatchingPursuit.fit",
+          "OrthogonalMatchingPursuitCV",
+          "OrthogonalMatchingPursuitCV.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "18: from ..model_selection import check_cv"
+      },
+      {
+        "path": "sklearn/linear_model/base.py",
+        "symbols": [
+          "LinearModel.fit",
+          "LinearRegression.fit",
+          "LinearClassifierMixin",
+          "LinearClassifierMixin._predict_proba_lr"
+        ],
+        "distance": 1,
+        "via": "sklearn/linear_model/logistic.py",
+        "line": "328:         msg = \"Estimator, %(name)s, must be fitted before densifying.\""
+      },
+      {
+        "path": "sklearn/decomposition/fastica_.py",
+        "symbols": [
+          "FastICA._fit",
+          "FastICA.fit",
+          "FastICA.fit_transform",
+          "_gs_decorrelation"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "346:         raise ValueError('Invalid algorithm: must be either `parallel` or'"
+      },
+      {
+        "path": "sklearn/feature_extraction/hashing.py",
+        "symbols": [
+          "FeatureHasher._validate_params",
+          "FeatureHasher.fit",
+          "FeatureHasher",
+          "FeatureHasher.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "106:             raise ValueError(\"input_type must be 'dict', 'pair' or 'string',\""
+      },
+      {
+        "path": "sklearn/datasets/svmlight_format.py",
+        "symbols": [
+          "_gen_open",
+          "_open_and_load",
+          "_dump_svmlight",
+          "dump_svmlight_file"
+        ],
+        "distance": 2,
+        "via": "sklearn/utils/__init__.py",
+        "line": "223:         closed by this function. File-like objects must be opened in binary"
+      },
+      {
+        "path": "sklearn/svm/classes.py",
+        "symbols": [
+          "OneClassSVM.score_samples",
+          "LinearSVC.fit",
+          "LinearSVR.fit",
+          "OneClassSVM.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "418:             self.max_iter, self.tol, self.random_state, loss=self.loss,"
+      },
+      {
+        "path": "sklearn/covariance/graph_lasso_.py",
+        "symbols": [
+          "GraphicalLassoCV.fit",
+          "GraphicalLasso.fit",
+          "GraphicalLassoCV",
+          "GraphicalLassoCV.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/utils/validation.py",
+        "line": "24: from ..model_selection import check_cv, cross_val_score"
+      },
+      {
+        "path": "sklearn/utils/multiclass.py",
+        "symbols": [
+          "_check_partial_fit_first_call",
+          "_is_integral_float",
+          "check_classification_targets",
+          "type_of_target"
+        ],
+        "distance": 1,
+        "via": "sklearn/neighbors/nca.py",
+        "line": "175:     Note that this type is the most specific type that can be inferred."
+      },
+      {
+        "path": "examples/neighbors/plot_nca_dim_reduction.py",
+        "symbols": [
+          "knn",
+          "lda",
+          "n_neighbors",
+          "nca"
+        ],
+        "distance": 2,
+        "via": "sklearn/decomposition/__init__.py",
+        "line": "22: Neighborhood Components Analysis (NCA) tries to find a feature space such"
+      },
+      {
+        "path": "sklearn/impute/_iterative.py",
+        "symbols": [
+          "IterativeImputer.fit",
+          "IterativeImputer.fit_transform",
+          "IterativeImputer",
+          "IterativeImputer.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "231:             Input data with the most recent imputations."
+      },
+      {
+        "path": "sklearn/ensemble/voting.py",
+        "symbols": [
+          "VotingClassifier.fit",
+          "_BaseVoting.fit",
+          "_BaseVoting.get_params",
+          "_BaseVoting.named_estimators"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "117:             Specific parameters using e.g. set_params(parameter_name=new_value)"
+      },
+      {
+        "path": "sklearn/calibration.py",
+        "symbols": [
+          "CalibratedClassifierCV.fit",
+          "CalibratedClassifierCV",
+          "CalibratedClassifierCV.__init__",
+          "CalibratedClassifierCV.predict"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "107:     def __init__(self, base_estimator=None, method='sigmoid', cv=None):"
+      },
+      {
+        "path": "sklearn/ensemble/weight_boosting.py",
+        "symbols": [
+          "AdaBoostClassifier._boost_real",
+          "AdaBoostClassifier._validate_estimator",
+          "AdaBoostClassifier.fit",
+          "BaseWeightBoosting.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "1084:         estimator_weight = self.learning_rate * np.log(1. / beta)"
+      },
+      {
+        "path": "sklearn/decomposition/pca.py",
+        "symbols": [
+          "PCA.score_samples",
+          "PCA._fit",
+          "PCA._fit_full",
+          "PCA._fit_truncated"
+        ],
+        "distance": 1,
+        "via": "sklearn/utils/validation.py",
+        "line": "426:                 raise ValueError(\"n_components=%r must be of type int \""
+      },
+      {
+        "path": "sklearn/manifold/locally_linear.py",
+        "symbols": [
+          "LocallyLinearEmbedding._fit_transform",
+          "LocallyLinearEmbedding.fit",
+          "LocallyLinearEmbedding.fit_transform",
+          "LocallyLinearEmbedding"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "311:         raise ValueError(\"n_neighbors must be positive\")"
+      },
+      {
+        "path": "sklearn/mixture/gaussian_mixture.py",
+        "symbols": [
+          "GaussianMixture._check_parameters",
+          "_check_precision_positivity",
+          "GaussianMixture._check_is_fitted",
+          "GaussianMixture._get_parameters"
+        ],
+        "distance": 1,
+        "via": "sklearn/utils/validation.py",
+        "line": "76: def _check_precision_positivity(precision, covariance_type):"
+      },
+      {
+        "path": "sklearn/cluster/optics_.py",
+        "symbols": [
+          "OPTICS.fit",
+          "_validate_size",
+          "OPTICS",
+          "OPTICS.__init__"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "284:         raise ValueError('%s must be a positive integer '"
+      },
+      {
+        "path": "examples/compose/plot_digits_pipe.py",
+        "symbols": [
+          "param_grid",
+          "components_col",
+          "logistic",
+          "pipe"
+        ],
+        "distance": 2,
+        "via": "sklearn/decomposition/__init__.py",
+        "line": "50: search = GridSearchCV(pipe, param_grid, cv=5)"
+      },
+      {
+        "path": "sklearn/datasets/openml.py",
+        "symbols": [
+          "_SEARCH_NAME",
+          "_get_data_info_by_name",
+          "_get_json_content_from_openml_api",
+          "_get_json_content_from_openml_api._load_json"
+        ],
+        "distance": 2,
+        "via": "sklearn/utils/__init__.py",
+        "line": "157:         # 412 is an OpenML specific error code, indicating a generic error"
+      },
+      {
+        "path": "sklearn/cluster/hierarchical.py",
+        "symbols": [
+          "AgglomerativeClustering.fit",
+          "AgglomerativeClustering.fit_predict",
+          "AgglomerativeClustering.n_components_",
+          "FeatureAgglomeration.fit"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "242:     connectivity, n_connected_components = _fix_connectivity("
+      },
+      {
+        "path": "sklearn/preprocessing/_discretization.py",
+        "symbols": [
+          "KBinsDiscretizer.fit",
+          "KBinsDiscretizer",
+          "KBinsDiscretizer.__init__",
+          "KBinsDiscretizer._validate_n_bins"
+        ],
+        "distance": 1,
+        "via": "sklearn/base.py",
+        "line": "140:             raise ValueError(\"Valid options for 'encode' are {}. \""
+      },
+      {
+        "path": "sklearn/metrics/ranking.py",
+        "symbols": [
+          "average_precision_score",
+          "average_precision_score._binary_uninterpolated_average_precision",
+          "coverage_error",
+          "label_ranking_average_precision_score"
+        ],
+        "distance": 2,
+        "via": "sklearn/exceptions.py",
+        "line": "359:         of positive samples assigned a score >= thresholds[i]. The total"
+      },
+      {
+        "path": "sklearn/linear_model/passive_aggressive.py",
+        "symbols": [
+          "PassiveAggressiveClassifier.fit",
+          "PassiveAggressiveClassifier.partial_fit",
+          "PassiveAggressiveClassifier",
+          "PassiveAggressiveClassifier.__init__"
+        ],
+        "distance": 2,
+        "via": "sklearn/linear_model/__init__.py",
+        "line": "41:         training when validation score is not improving by at least tol for"
+      },
+      {
+        "path": "sklearn/feature_extraction/stop_words.py",
+        "symbols": [
+          "ENGLISH_STOP_WORDS"
+        ],
+        "distance": 2,
+        "via": "sklearn/feature_extraction/text.py",
+        "line": "33:     \"something\", \"sometime\", \"sometimes\", \"somewhere\", \"still\", \"such\","
+      },
+      {
+        "path": "sklearn/metrics/pairwise.py",
+        "symbols": [
+          "_check_chunk_size",
+          "KERNEL_PARAMS",
+          "_VALID_METRICS",
+          "_precompute_metric_params"
+        ],
+        "distance": 1,
+        "via": "sklearn/utils/estimator_checks.py",
+        "line": "773:         feature array. If metric is a string, it must be one of the options"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "sklearn/base.py",
+      "path": "sklearn/manifold/t_sne.py",
+      "direction": "imported_by",
+      "importer": "sklearn/manifold/t_sne.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 19,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "TSNE._fit",
+        "TSNE.fit",
+        "TSNE.fit_transform",
+        "MACHINE_EPSILON"
+      ],
+      "line_hint": "472:     to minimize the Kullback-Leibler divergence between the joint"
+    },
+    {
+      "id": 2,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/ridge.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/ridge.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 22,
+      "source": "from ..base import RegressorMixin, MultiOutputMixin",
+      "symbols": [
+        "RidgeClassifierCV.fit",
+        "_BaseRidgeCV.fit",
+        "RidgeClassifier.fit",
+        "RidgeClassifierCV"
+      ],
+      "line_hint": "1546:             gs = GridSearchCV(Ridge(fit_intercept=self.fit_intercept,"
+    },
+    {
+      "id": 3,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/coordinate_descent.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/coordinate_descent.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 16,
+      "source": "from ..base import RegressorMixin, MultiOutputMixin",
+      "symbols": [
+        "LinearModelCV.fit",
+        "LinearModelCV",
+        "LinearModelCV.__init__",
+        "ElasticNet.fit"
+      ],
+      "line_hint": "567:         smaller than ``tol``, the optimization code checks the"
+    },
+    {
+      "id": 4,
+      "from": "sklearn/base.py",
+      "path": "sklearn/feature_extraction/text.py",
+      "direction": "imported_by",
+      "importer": "sklearn/feature_extraction/text.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 27,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "TfidfVectorizer._check_params",
+        "_check_stop_list",
+        "CountVectorizer.fit",
+        "CountVectorizer.fit_transform"
+      ],
+      "line_hint": "887:             if (not isinstance(max_features, numbers.Integral) or"
+    },
+    {
+      "id": 5,
+      "from": "sklearn/base.py",
+      "path": "sklearn/decomposition/dict_learning.py",
+      "direction": "imported_by",
+      "importer": "sklearn/decomposition/dict_learning.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 15,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "MiniBatchDictionaryLearning.fit",
+        "MiniBatchDictionaryLearning.partial_fit",
+        "dict_learning_online",
+        "DictionaryLearning.fit"
+      ],
+      "line_hint": "89:         Whether to enforce a positivity constraint on the sparse code."
+    },
+    {
+      "id": 6,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/_hist_gradient_boosting/gradient_boosting.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/_hist_gradient_boosting/gradient_boosting.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 8,
+      "source": "from sklearn.base import BaseEstimator, RegressorMixin, ClassifierMixin",
+      "symbols": [
+        "BaseHistGradientBoosting._check_early_stopping_loss",
+        "BaseHistGradientBoosting._check_early_stopping_scorer",
+        "BaseHistGradientBoosting._get_loss",
+        "BaseHistGradientBoosting._validate_parameters"
+      ],
+      "line_hint": "562:         ``scoring='loss'``, early stopping is checked w.r.t the loss value."
+    },
+    {
+      "id": 7,
+      "from": "sklearn/base.py",
+      "path": "sklearn/neural_network/multilayer_perceptron.py",
+      "direction": "imported_by",
+      "importer": "sklearn/neural_network/multilayer_perceptron.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 15,
+      "source": "from ..base import BaseEstimator, ClassifierMixin, RegressorMixin",
+      "symbols": [
+        "BaseMultilayerPerceptron._compute_loss_grad",
+        "BaseMultilayerPerceptron._fit",
+        "BaseMultilayerPerceptron._fit_lbfgs",
+        "BaseMultilayerPerceptron._fit_stochastic"
+      ],
+      "line_hint": "752:           least tol, or fail to increase validation score by at least tol if"
+    },
+    {
+      "id": 8,
+      "from": "sklearn/base.py",
+      "path": "sklearn/decomposition/online_lda.py",
+      "direction": "imported_by",
+      "importer": "sklearn/decomposition/online_lda.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 18,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "LatentDirichletAllocation._check_params",
+        "LatentDirichletAllocation._check_non_neg_array",
+        "LatentDirichletAllocation.fit",
+        "LatentDirichletAllocation.partial_fit"
+      ],
+      "line_hint": "311:             raise ValueError(\"Invalid 'learning_offset' parameter: %r\""
+    },
+    {
+      "id": 9,
+      "from": "sklearn/base.py",
+      "path": "sklearn/utils/testing.py",
+      "direction": "imported_by",
+      "importer": "sklearn/utils/testing.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 48,
+      "source": "from sklearn.base import (BaseEstimator, ClassifierMixin, ClusterMixin,",
+      "symbols": [
+        "check_docstring_parameters",
+        "_get_func_name",
+        "all_estimators",
+        "all_estimators.is_abstract"
+      ],
+      "line_hint": "448:     By default meta_estimators such as GridSearchCV are also not included."
+    },
+    {
+      "id": 10,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/stochastic_gradient.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/stochastic_gradient.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 14,
+      "source": "from ..base import clone, is_classifier",
+      "symbols": [
+        "BaseSGD._get_learning_rate_type",
+        "BaseSGD._make_validation_score_cb",
+        "BaseSGDClassifier._fit",
+        "BaseSGDClassifier._fit_binary"
+      ],
+      "line_hint": "834:             training loss by tol or fail to increase validation score by tol if"
+    },
+    {
+      "id": 11,
+      "from": "sklearn/base.py",
+      "path": "sklearn/model_selection/_split.py",
+      "direction": "imported_by",
+      "importer": "sklearn/model_selection/_split.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 28,
+      "source": "from ..base import _pprint",
+      "symbols": [
+        "BaseCrossValidator._iter_test_indices",
+        "BaseCrossValidator._iter_test_masks",
+        "BaseShuffleSplit._iter_indices",
+        "check_cv"
+      ],
+      "line_hint": "2068:         raise TypeError(\"Invalid parameters passed: %s\" % str(options))"
+    },
+    {
+      "id": 12,
+      "from": "sklearn/decomposition/nmf.py",
+      "path": "benchmarks/bench_plot_nmf.py",
+      "direction": "imported_by",
+      "importer": "benchmarks/bench_plot_nmf.py",
+      "imported": "sklearn/decomposition/nmf.py",
+      "name": "sklearn.decomposition.nmf",
+      "line": 21,
+      "source": "from sklearn.decomposition.nmf import NMF",
+      "symbols": [
+        "_PGNMF._fit_transform",
+        "_PGNMF.fit",
+        "_PGNMF.fit_transform",
+        "_fit_projected_gradient"
+      ],
+      "line_hint": "254:             _check_init(W, (n_samples, n_components), \"NMF (input W)\")"
+    },
+    {
+      "id": 13,
+      "from": "sklearn/base.py",
+      "path": "sklearn/preprocessing/data.py",
+      "direction": "imported_by",
+      "importer": "sklearn/preprocessing/data.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 22,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "MaxAbsScaler.fit",
+        "MaxAbsScaler.partial_fit",
+        "MinMaxScaler.fit",
+        "MinMaxScaler.partial_fit"
+      ],
+      "line_hint": "1065:     the interquartile range often give better results."
+    },
+    {
+      "id": 14,
+      "from": "sklearn/base.py",
+      "path": "sklearn/tree/tree.py",
+      "direction": "imported_by",
+      "importer": "sklearn/tree/tree.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 26,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "BaseDecisionTree.fit",
+        "DecisionTreeClassifier.fit",
+        "BaseDecisionTree",
+        "BaseDecisionTree.__init__"
+      ],
+      "line_hint": "256:             raise ValueError(\"max_leaf_nodes must be integral number but was \""
+    },
+    {
+      "id": 15,
+      "from": "sklearn/base.py",
+      "path": "sklearn/metrics/scorer.py",
+      "direction": "imported_by",
+      "importer": "sklearn/metrics/scorer.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 43,
+      "source": "from ..base import is_regressor",
+      "symbols": [
+        "brier_score_loss_scorer",
+        "max_error_scorer",
+        "_BaseScorer",
+        "_BaseScorer.__init__"
+      ],
+      "line_hint": "450:     >>> grid = GridSearchCV(LinearSVC(), param_grid={'C': [1, 10]},"
+    },
+    {
+      "id": 16,
+      "from": "sklearn/linear_model/logistic.py",
+      "path": "sklearn/utils/__init__.py",
+      "direction": "imports",
+      "importer": "sklearn/linear_model/logistic.py",
+      "imported": "sklearn/utils/__init__.py",
+      "name": "sklearn.utils",
+      "line": 24,
+      "source": "from ..utils import check_array, check_consistent_length, compute_class_weight",
+      "symbols": [
+        "check_matplotlib_support",
+        "Bunch",
+        "Bunch.__dir__",
+        "Bunch.__getattr__"
+      ],
+      "line_hint": "336:             indices = random_state.randint(0, n_samples, size=(max_n_samples,))"
+    },
+    {
+      "id": 17,
+      "from": "sklearn/base.py",
+      "path": "sklearn/pipeline.py",
+      "direction": "imported_by",
+      "importer": "sklearn/pipeline.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 18,
+      "source": "from .base import clone, TransformerMixin",
+      "symbols": [
+        "Pipeline._estimator_type",
+        "Pipeline.score_samples",
+        "Pipeline._final_estimator",
+        "Pipeline._fit"
+      ],
+      "line_hint": "423:         fit_predict method of the final estimator in the pipeline. Valid"
+    },
+    {
+      "id": 18,
+      "from": "sklearn/linear_model/logistic.py",
+      "path": "sklearn/svm/base.py",
+      "direction": "imports",
+      "importer": "sklearn/linear_model/logistic.py",
+      "imported": "sklearn/svm/base.py",
+      "name": "sklearn.svm.base",
+      "line": 23,
+      "source": "from ..svm.base import _fit_liblinear",
+      "symbols": [
+        "BaseLibSVM._dense_fit",
+        "BaseLibSVM._sparse_fit",
+        "BaseLibSVM._warn_from_fit_status",
+        "BaseLibSVM.fit"
+      ],
+      "line_hint": "847:     loss : str, {'logistic_regression', 'hinge', 'squared_hinge',"
+    },
+    {
+      "id": 19,
+      "from": "sklearn/base.py",
+      "path": "sklearn/feature_selection/rfe.py",
+      "direction": "imported_by",
+      "importer": "sklearn/feature_selection/rfe.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 14,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "RFE._estimator_type",
+        "RFE._fit",
+        "RFE.fit",
+        "RFE.score"
+      ],
+      "line_hint": "483:         cv = check_cv(self.cv, y, is_classifier(self.estimator))"
+    },
+    {
+      "id": 20,
+      "from": "sklearn/base.py",
+      "path": "sklearn/mixture/base.py",
+      "direction": "imported_by",
+      "importer": "sklearn/mixture/base.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 14,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "BaseMixture._check_initial_parameters",
+        "BaseMixture._check_parameters",
+        "BaseMixture.score_samples",
+        "BaseMixture._check_is_fitted"
+      ],
+      "line_hint": "108:             raise ValueError(\"Invalid value for 'max_iter': %d \""
+    },
+    {
+      "id": 21,
+      "from": "sklearn/base.py",
+      "path": "sklearn/cluster/dbscan_.py",
+      "direction": "imported_by",
+      "importer": "sklearn/cluster/dbscan_.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 16,
+      "source": "from ..base import BaseEstimator, ClusterMixin",
+      "symbols": [
+        "DBSCAN.fit",
+        "DBSCAN.fit_predict",
+        "DBSCAN",
+        "DBSCAN.__init__"
+      ],
+      "line_hint": "360:             # fix for scipy sparse indexing issue"
+    },
+    {
+      "id": 22,
+      "from": "sklearn/base.py",
+      "path": "sklearn/inspection/partial_dependence.py",
+      "direction": "imported_by",
+      "importer": "sklearn/inspection/partial_dependence.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 17,
+      "source": "from ..base import is_classifier, is_regressor",
+      "symbols": [
+        "_grid_from_X",
+        "__all__",
+        "_partial_dependence_brute",
+        "_partial_dependence_recursion"
+      ],
+      "line_hint": "526:         if isinstance(fxs, (numbers.Integral, str)):"
+    },
+    {
+      "id": 23,
+      "from": "sklearn/utils/validation.py",
+      "path": "sklearn/metrics/classification.py",
+      "direction": "imported_by",
+      "importer": "sklearn/metrics/classification.py",
+      "imported": "sklearn/utils/validation.py",
+      "name": "sklearn.utils.validation",
+      "line": 39,
+      "source": "from ..utils.validation import _num_samples",
+      "symbols": [
+        "brier_score_loss",
+        "_check_set_wise_labels",
+        "_check_targets",
+        "accuracy_score"
+      ],
+      "line_hint": "1136:         F-beta score of the positive class in binary classification or weighted"
+    },
+    {
+      "id": 24,
+      "from": "sklearn/base.py",
+      "path": "sklearn/svm/classes.py",
+      "direction": "imported_by",
+      "importer": "sklearn/svm/classes.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 5,
+      "source": "from ..base import BaseEstimator, RegressorMixin, OutlierMixin",
+      "symbols": [
+        "OneClassSVM.score_samples",
+        "LinearSVC.fit",
+        "LinearSVR.fit",
+        "OneClassSVM.fit"
+      ],
+      "line_hint": "418:             self.max_iter, self.tol, self.random_state, loss=self.loss,"
+    },
+    {
+      "id": 25,
+      "from": "sklearn/base.py",
+      "path": "sklearn/kernel_approximation.py",
+      "direction": "imported_by",
+      "importer": "sklearn/kernel_approximation.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 16,
+      "source": "from .base import BaseEstimator",
+      "symbols": [
+        "AdditiveChi2Sampler.fit",
+        "Nystroem._get_kernel_params",
+        "Nystroem.fit",
+        "RBFSampler.fit"
+      ],
+      "line_hint": "264:         Sampling interval. Must be specified when sample_steps not in {1,2,3}."
+    },
+    {
+      "id": 26,
+      "from": "sklearn/base.py",
+      "path": "sklearn/impute/_iterative.py",
+      "direction": "imported_by",
+      "importer": "sklearn/impute/_iterative.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 11,
+      "source": "from ..base import clone, BaseEstimator, TransformerMixin",
+      "symbols": [
+        "IterativeImputer.fit",
+        "IterativeImputer.fit_transform",
+        "IterativeImputer",
+        "IterativeImputer.__init__"
+      ],
+      "line_hint": "231:             Input data with the most recent imputations."
+    },
+    {
+      "id": 27,
+      "from": "sklearn/base.py",
+      "path": "sklearn/multiclass.py",
+      "direction": "imported_by",
+      "importer": "sklearn/multiclass.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 42,
+      "source": "from .base import BaseEstimator, ClassifierMixin, clone, is_classifier",
+      "symbols": [
+        "OutputCodeClassifier.fit",
+        "OneVsOneClassifier.fit",
+        "OneVsOneClassifier.partial_fit",
+        "OneVsRestClassifier._first_estimator"
+      ],
+      "line_hint": "222:         \"\"\"Partially fit underlying estimators"
+    },
+    {
+      "id": 28,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/omp.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/omp.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 16,
+      "source": "from ..base import RegressorMixin, MultiOutputMixin",
+      "symbols": [
+        "OrthogonalMatchingPursuitCV.fit",
+        "OrthogonalMatchingPursuit.fit",
+        "OrthogonalMatchingPursuitCV",
+        "OrthogonalMatchingPursuitCV.__init__"
+      ],
+      "line_hint": "18: from ..model_selection import check_cv"
+    },
+    {
+      "id": 29,
+      "from": "sklearn/utils/validation.py",
+      "path": "sklearn/covariance/graph_lasso_.py",
+      "direction": "imported_by",
+      "importer": "sklearn/covariance/graph_lasso_.py",
+      "imported": "sklearn/utils/validation.py",
+      "name": "sklearn.utils.validation",
+      "line": 21,
+      "source": "from ..utils.validation import check_random_state, check_array",
+      "symbols": [
+        "GraphicalLassoCV.fit",
+        "GraphicalLasso.fit",
+        "GraphicalLassoCV",
+        "GraphicalLassoCV.__init__"
+      ],
+      "line_hint": "24: from ..model_selection import check_cv, cross_val_score"
+    },
+    {
+      "id": 30,
+      "from": "sklearn/neighbors/nca.py",
+      "path": "sklearn/discriminant_analysis.py",
+      "direction": "imports",
+      "importer": "sklearn/neighbors/nca.py",
+      "imported": "sklearn/discriminant_analysis.py",
+      "name": "sklearn.discriminant_analysis",
+      "line": 423,
+      "source": "                    from ..discriminant_analysis import (",
+      "symbols": [
+        "LinearDiscriminantAnalysis.fit",
+        "QuadraticDiscriminantAnalysis.fit",
+        "LinearDiscriminantAnalysis",
+        "LinearDiscriminantAnalysis.__init__"
+      ],
+      "line_hint": "232:     scatter to within class scatter ratio. It can be used for both"
+    },
+    {
+      "id": 31,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/forest.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/forest.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 51,
+      "source": "from ..base import ClassifierMixin, RegressorMixin, MultiOutputMixin",
+      "symbols": [
+        "BaseForest._set_oob_score",
+        "BaseForest.fit",
+        "ForestClassifier._set_oob_score",
+        "MAX_INT"
+      ],
+      "line_hint": "307:                 random_state.randint(MAX_INT, size=len(self.estimators_))"
+    },
+    {
+      "id": 32,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/bagging.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/bagging.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 14,
+      "source": "from ..base import ClassifierMixin, RegressorMixin",
+      "symbols": [
+        "BaseBagging.estimators_samples_",
+        "BaggingClassifier._set_oob_score",
+        "BaggingClassifier._validate_estimator",
+        "BaseBagging._fit"
+      ],
+      "line_hint": "363:             random_state.randint(MAX_INT, size=len(self.estimators_))"
+    },
+    {
+      "id": 33,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/ransac.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/ransac.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 10,
+      "source": "from ..base import BaseEstimator, MetaEstimatorMixin, RegressorMixin, clone",
+      "symbols": [
+        "RANSACRegressor.fit",
+        "RANSACRegressor.score",
+        "_dynamic_max_trials",
+        "RANSACRegressor"
+      ],
+      "line_hint": "186:         Number of iterations skipped due to an invalid model defined by"
+    },
+    {
+      "id": 34,
+      "from": "sklearn/base.py",
+      "path": "sklearn/cluster/optics_.py",
+      "direction": "imported_by",
+      "importer": "sklearn/cluster/optics_.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 20,
+      "source": "from ..base import BaseEstimator, ClusterMixin",
+      "symbols": [
+        "OPTICS.fit",
+        "_validate_size",
+        "OPTICS",
+        "OPTICS.__init__"
+      ],
+      "line_hint": "284:         raise ValueError('%s must be a positive integer '"
+    },
+    {
+      "id": 35,
+      "from": "sklearn/linear_model/logistic.py",
+      "path": "sklearn/linear_model/base.py",
+      "direction": "imports",
+      "importer": "sklearn/linear_model/logistic.py",
+      "imported": "sklearn/linear_model/base.py",
+      "name": "sklearn.linear_model.base",
+      "line": 20,
+      "source": "from .base import LinearClassifierMixin, SparseCoefMixin, BaseEstimator",
+      "symbols": [
+        "LinearModel.fit",
+        "LinearRegression.fit",
+        "LinearClassifierMixin",
+        "LinearClassifierMixin._predict_proba_lr"
+      ],
+      "line_hint": "328:         msg = \"Estimator, %(name)s, must be fitted before densifying.\""
+    },
+    {
+      "id": 36,
+      "from": "sklearn/base.py",
+      "path": "sklearn/linear_model/least_angle.py",
+      "direction": "imported_by",
+      "importer": "sklearn/linear_model/least_angle.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 20,
+      "source": "from ..base import RegressorMixin, MultiOutputMixin",
+      "symbols": [
+        "LarsCV.fit",
+        "Lars._fit",
+        "Lars.fit",
+        "LarsCV"
+      ],
+      "line_hint": "401:                 \"Positive constraint not supported for 'lar' \""
+    },
+    {
+      "id": 37,
+      "from": "sklearn/neighbors/nca.py",
+      "path": "sklearn/exceptions.py",
+      "direction": "imports",
+      "importer": "sklearn/neighbors/nca.py",
+      "imported": "sklearn/exceptions.py",
+      "name": "sklearn.exceptions",
+      "line": 26,
+      "source": "from ..exceptions import ConvergenceWarning",
+      "symbols": [
+        "FitFailedWarning",
+        "NotFittedError",
+        "ChangedBehaviorWarning",
+        "ConvergenceWarning"
+      ],
+      "line_hint": "113:     >>> gs = GridSearchCV(LinearSVC(), {'C': [-1, -2]}, error_score=0, cv=2)"
+    },
+    {
+      "id": 38,
+      "from": "sklearn/base.py",
+      "path": "sklearn/decomposition/fastica_.py",
+      "direction": "imported_by",
+      "importer": "sklearn/decomposition/fastica_.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 17,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "FastICA._fit",
+        "FastICA.fit",
+        "FastICA.fit_transform",
+        "_gs_decorrelation"
+      ],
+      "line_hint": "346:         raise ValueError('Invalid algorithm: must be either `parallel` or'"
+    },
+    {
+      "id": 39,
+      "from": "sklearn/base.py",
+      "path": "sklearn/decomposition/sparse_pca.py",
+      "direction": "imported_by",
+      "importer": "sklearn/decomposition/sparse_pca.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 12,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "MiniBatchSparsePCA.fit",
+        "_check_normalize_components",
+        "MiniBatchSparsePCA",
+        "MiniBatchSparsePCA.__init__"
+      ],
+      "line_hint": "387:         Vt, _, self.n_iter_ = dict_learning_online("
+    },
+    {
+      "id": 40,
+      "from": "sklearn/base.py",
+      "path": "sklearn/manifold/locally_linear.py",
+      "direction": "imported_by",
+      "importer": "sklearn/manifold/locally_linear.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 12,
+      "source": "from ..base import BaseEstimator, TransformerMixin, _UnstableArchMixin",
+      "symbols": [
+        "LocallyLinearEmbedding._fit_transform",
+        "LocallyLinearEmbedding.fit",
+        "LocallyLinearEmbedding.fit_transform",
+        "LocallyLinearEmbedding"
+      ],
+      "line_hint": "311:         raise ValueError(\"n_neighbors must be positive\")"
+    },
+    {
+      "id": 41,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/iforest.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/iforest.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 20,
+      "source": "from ..base import OutlierMixin",
+      "symbols": [
+        "IsolationForest._compute_chunked_score_samples",
+        "IsolationForest._compute_score_samples",
+        "IsolationForest.score_samples",
+        "IsolationForest._set_oob_score"
+      ],
+      "line_hint": "257:         elif isinstance(self.max_samples, numbers.Integral):"
+    },
+    {
+      "id": 42,
+      "from": "sklearn/neighbors/nca.py",
+      "path": "sklearn/utils/multiclass.py",
+      "direction": "imports",
+      "importer": "sklearn/neighbors/nca.py",
+      "imported": "sklearn/utils/multiclass.py",
+      "name": "sklearn.utils.multiclass",
+      "line": 22,
+      "source": "from ..utils.multiclass import check_classification_targets",
+      "symbols": [
+        "_check_partial_fit_first_call",
+        "_is_integral_float",
+        "check_classification_targets",
+        "type_of_target"
+      ],
+      "line_hint": "175:     Note that this type is the most specific type that can be inferred."
+    },
+    {
+      "id": 43,
+      "from": "sklearn/base.py",
+      "path": "sklearn/feature_extraction/hashing.py",
+      "direction": "imported_by",
+      "importer": "sklearn/feature_extraction/hashing.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 10,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "FeatureHasher._validate_params",
+        "FeatureHasher.fit",
+        "FeatureHasher",
+        "FeatureHasher.__init__"
+      ],
+      "line_hint": "106:             raise ValueError(\"input_type must be 'dict', 'pair' or 'string',\""
+    },
+    {
+      "id": 44,
+      "from": "sklearn/neighbors/nca.py",
+      "path": "sklearn/utils/extmath.py",
+      "direction": "imports",
+      "importer": "sklearn/neighbors/nca.py",
+      "imported": "sklearn/utils/extmath.py",
+      "name": "sklearn.utils.extmath",
+      "line": 17,
+      "source": "from ..utils.extmath import softmax",
+      "symbols": [
+        "log_logistic",
+        "_deterministic_vector_sign_flip",
+        "_incremental_mean_and_var",
+        "_safe_accumulator_op"
+      ],
+      "line_hint": "660: # Use at least float64 for the accumulating functions to avoid precision issue"
+    },
+    {
+      "id": 45,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/weight_boosting.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/weight_boosting.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 33,
+      "source": "from ..base import ClassifierMixin, RegressorMixin, is_classifier, is_regressor",
+      "symbols": [
+        "AdaBoostClassifier._boost_real",
+        "AdaBoostClassifier._validate_estimator",
+        "AdaBoostClassifier.fit",
+        "BaseWeightBoosting.fit"
+      ],
+      "line_hint": "1084:         estimator_weight = self.learning_rate * np.log(1. / beta)"
+    },
+    {
+      "id": 46,
+      "from": "sklearn/base.py",
+      "path": "sklearn/neighbors/lof.py",
+      "direction": "imported_by",
+      "importer": "sklearn/neighbors/lof.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 11,
+      "source": "from ..base import OutlierMixin",
+      "symbols": [
+        "LocalOutlierFactor._score_samples",
+        "LocalOutlierFactor.score_samples",
+        "LocalOutlierFactor._fit_predict",
+        "LocalOutlierFactor.fit"
+      ],
+      "line_hint": "245:                           \"total number of samples (%s). n_neighbors \""
+    },
+    {
+      "id": 47,
+      "from": "sklearn/utils/validation.py",
+      "path": "sklearn/decomposition/pca.py",
+      "direction": "imported_by",
+      "importer": "sklearn/decomposition/pca.py",
+      "imported": "sklearn/utils/validation.py",
+      "name": "sklearn.utils.validation",
+      "line": 27,
+      "source": "from ..utils.validation import check_is_fitted",
+      "symbols": [
+        "PCA.score_samples",
+        "PCA._fit",
+        "PCA._fit_full",
+        "PCA._fit_truncated"
+      ],
+      "line_hint": "426:                 raise ValueError(\"n_components=%r must be of type int \""
+    },
+    {
+      "id": 48,
+      "from": "sklearn/base.py",
+      "path": "sklearn/neighbors/base.py",
+      "direction": "imported_by",
+      "importer": "sklearn/neighbors/base.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 21,
+      "source": "from ..base import BaseEstimator, MultiOutputMixin",
+      "symbols": [
+        "NeighborsBase._check_algorithm_metric",
+        "NeighborsBase._fit",
+        "NeighborsBase",
+        "NeighborsBase.__init__"
+      ],
+      "line_hint": "272:                 if not isinstance(self.n_neighbors, numbers.Integral):"
+    },
+    {
+      "id": 49,
+      "from": "sklearn/base.py",
+      "path": "sklearn/feature_selection/from_model.py",
+      "direction": "imported_by",
+      "importer": "sklearn/feature_selection/from_model.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 8,
+      "source": "from ..base import BaseEstimator, clone, MetaEstimatorMixin",
+      "symbols": [
+        "SelectFromModel.fit",
+        "SelectFromModel.partial_fit",
+        "SelectFromModel",
+        "SelectFromModel.__init__"
+      ],
+      "line_hint": "108:         ``GridSearchCV`` and similar utilities that clone the estimator."
+    },
+    {
+      "id": 50,
+      "from": "sklearn/base.py",
+      "path": "sklearn/calibration.py",
+      "direction": "imported_by",
+      "importer": "sklearn/calibration.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 21,
+      "source": "from .base import BaseEstimator, ClassifierMixin, RegressorMixin, clone",
+      "symbols": [
+        "CalibratedClassifierCV.fit",
+        "CalibratedClassifierCV",
+        "CalibratedClassifierCV.__init__",
+        "CalibratedClassifierCV.predict"
+      ],
+      "line_hint": "107:     def __init__(self, base_estimator=None, method='sigmoid', cv=None):"
+    },
+    {
+      "id": 51,
+      "from": "sklearn/base.py",
+      "path": "sklearn/preprocessing/_discretization.py",
+      "direction": "imported_by",
+      "importer": "sklearn/preprocessing/_discretization.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 15,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "KBinsDiscretizer.fit",
+        "KBinsDiscretizer",
+        "KBinsDiscretizer.__init__",
+        "KBinsDiscretizer._validate_n_bins"
+      ],
+      "line_hint": "140:             raise ValueError(\"Valid options for 'encode' are {}. \""
+    },
+    {
+      "id": 52,
+      "from": "sklearn/base.py",
+      "path": "sklearn/ensemble/voting.py",
+      "direction": "imported_by",
+      "importer": "sklearn/ensemble/voting.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 19,
+      "source": "from ..base import ClassifierMixin",
+      "symbols": [
+        "VotingClassifier.fit",
+        "_BaseVoting.fit",
+        "_BaseVoting.get_params",
+        "_BaseVoting.named_estimators"
+      ],
+      "line_hint": "117:             Specific parameters using e.g. set_params(parameter_name=new_value)"
+    },
+    {
+      "id": 53,
+      "from": "sklearn/base.py",
+      "path": "sklearn/impute/_base.py",
+      "direction": "imported_by",
+      "importer": "sklearn/impute/_base.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 15,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "MissingIndicator._validate_input",
+        "MissingIndicator.fit",
+        "MissingIndicator.fit_transform",
+        "SimpleImputer._dense_fit"
+      ],
+      "line_hint": "122:         a new copy will always be made, even if `copy=False`:"
+    },
+    {
+      "id": 54,
+      "from": "sklearn/base.py",
+      "path": "sklearn/semi_supervised/label_propagation.py",
+      "direction": "imported_by",
+      "importer": "sklearn/semi_supervised/label_propagation.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 65,
+      "source": "from ..base import BaseEstimator, ClassifierMixin",
+      "symbols": [
+        "BaseLabelPropagation.fit",
+        "BaseLabelPropagation",
+        "BaseLabelPropagation.__init__",
+        "BaseLabelPropagation._build_graph"
+      ],
+      "line_hint": "146:             raise ValueError(\"%s is not a valid kernel. Only rbf and knn\""
+    },
+    {
+      "id": 55,
+      "from": "sklearn/base.py",
+      "path": "sklearn/multioutput.py",
+      "direction": "imported_by",
+      "importer": "sklearn/multioutput.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 20,
+      "source": "from .base import BaseEstimator, clone, MetaEstimatorMixin",
+      "symbols": [
+        "ClassifierChain.fit",
+        "MultiOutputClassifier.score",
+        "MultiOutputEstimator.fit",
+        "MultiOutputEstimator.partial_fit"
+      ],
+      "line_hint": "208:     simple strategy for extending regressors that do not natively support"
+    },
+    {
+      "id": 56,
+      "from": "sklearn/base.py",
+      "path": "sklearn/feature_selection/univariate_selection.py",
+      "direction": "imported_by",
+      "importer": "sklearn/feature_selection/univariate_selection.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 14,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "_BaseFilter._check_params",
+        "GenericUnivariateSelect._check_params",
+        "SelectKBest._check_params",
+        "SelectPercentile._check_params"
+      ],
+      "line_hint": "745:     param : float or int depending on the feature selection mode"
+    },
+    {
+      "id": 57,
+      "from": "sklearn/utils/estimator_checks.py",
+      "path": "sklearn/metrics/pairwise.py",
+      "direction": "imports",
+      "importer": "sklearn/utils/estimator_checks.py",
+      "imported": "sklearn/metrics/pairwise.py",
+      "name": "sklearn.metrics.pairwise",
+      "line": 53,
+      "source": "from ..metrics.pairwise import (rbf_kernel, linear_kernel, pairwise_distances)",
+      "symbols": [
+        "_check_chunk_size",
+        "KERNEL_PARAMS",
+        "_VALID_METRICS",
+        "_precompute_metric_params"
+      ],
+      "line_hint": "773:         feature array. If metric is a string, it must be one of the options"
+    },
+    {
+      "id": 58,
+      "from": "sklearn/utils/validation.py",
+      "path": "sklearn/mixture/bayesian_mixture.py",
+      "direction": "imported_by",
+      "importer": "sklearn/mixture/bayesian_mixture.py",
+      "imported": "sklearn/utils/validation.py",
+      "name": "sklearn.utils.validation",
+      "line": 18,
+      "source": "from ..utils.validation import check_is_fitted",
+      "symbols": [
+        "BayesianGaussianMixture._check_means_parameters",
+        "BayesianGaussianMixture._check_parameters",
+        "BayesianGaussianMixture._check_precision_parameters",
+        "BayesianGaussianMixture._check_weights_parameters"
+      ],
+      "line_hint": "12: from .gaussian_mixture import _check_precision_positivity"
+    },
+    {
+      "id": 59,
+      "from": "sklearn/base.py",
+      "path": "sklearn/compose/_column_transformer.py",
+      "direction": "imported_by",
+      "importer": "sklearn/compose/_column_transformer.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 15,
+      "source": "from ..base import clone, TransformerMixin",
+      "symbols": [
+        "_check_key_type",
+        "ColumnTransformer._fit_transform",
+        "ColumnTransformer._iter",
+        "ColumnTransformer.fit"
+      ],
+      "line_hint": "17: from ..pipeline import _fit_transform_one, _transform_one, _name_estimators"
+    },
+    {
+      "id": 60,
+      "from": "sklearn/utils/validation.py",
+      "path": "sklearn/mixture/gaussian_mixture.py",
+      "direction": "imported_by",
+      "importer": "sklearn/mixture/gaussian_mixture.py",
+      "imported": "sklearn/utils/validation.py",
+      "name": "sklearn.utils.validation",
+      "line": 13,
+      "source": "from ..utils.validation import check_is_fitted",
+      "symbols": [
+        "GaussianMixture._check_parameters",
+        "_check_precision_positivity",
+        "GaussianMixture._check_is_fitted",
+        "GaussianMixture._get_parameters"
+      ],
+      "line_hint": "76: def _check_precision_positivity(precision, covariance_type):"
+    },
+    {
+      "id": 61,
+      "from": "sklearn/base.py",
+      "path": "sklearn/dummy.py",
+      "direction": "imported_by",
+      "importer": "sklearn/dummy.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 10,
+      "source": "from .base import BaseEstimator, ClassifierMixin, RegressorMixin",
+      "symbols": [
+        "DummyClassifier.fit",
+        "DummyClassifier.score",
+        "DummyClassifier",
+        "DummyClassifier.__init__"
+      ],
+      "line_hint": "176:         # numpy random_state expects Python int and not long as size argument"
+    },
+    {
+      "id": 62,
+      "from": "sklearn/base.py",
+      "path": "sklearn/preprocessing/label.py",
+      "direction": "imported_by",
+      "importer": "sklearn/preprocessing/label.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 17,
+      "source": "from ..base import BaseEstimator, TransformerMixin",
+      "symbols": [
+        "LabelBinarizer.fit",
+        "LabelBinarizer.fit_transform",
+        "LabelEncoder.fit",
+        "LabelEncoder.fit_transform"
+      ],
+      "line_hint": "114:             raise TypeError(\"argument must be a string or number\")"
+    },
+    {
+      "id": 63,
+      "from": "sklearn/base.py",
+      "path": "sklearn/manifold/spectral_embedding_.py",
+      "direction": "imported_by",
+      "importer": "sklearn/manifold/spectral_embedding_.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 17,
+      "source": "from ..base import BaseEstimator",
+      "symbols": [
+        "SpectralEmbedding.fit",
+        "SpectralEmbedding.fit_transform",
+        "SpectralEmbedding",
+        "SpectralEmbedding.__init__"
+      ],
+      "line_hint": "357:          - 'nearest_neighbors' : construct affinity matrix by knn graph"
+    },
+    {
+      "id": 64,
+      "from": "sklearn/base.py",
+      "path": "sklearn/cluster/hierarchical.py",
+      "direction": "imported_by",
+      "importer": "sklearn/cluster/hierarchical.py",
+      "imported": "sklearn/base.py",
+      "name": "sklearn.base",
+      "line": 17,
+      "source": "from ..base import BaseEstimator, ClusterMixin",
+      "symbols": [
+        "AgglomerativeClustering.fit",
+        "AgglomerativeClustering.fit_predict",
+        "AgglomerativeClustering.n_components_",
+        "FeatureAgglomeration.fit"
+      ],
+      "line_hint": "242:     connectivity, n_connected_components = _fix_connectivity("
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"NCA fails in GridSearch due to too strict parameter checks\\nNCA checks its parameters to have a specific type, which can easily fail in a GridSearch due to how param grid is made.\\r\\n\\r\\nHere is an example:\\r\\n```python\\r\\nimport numpy as np\\r\\n\\r\\nfrom sklearn.pipeline import Pipeline\\r\\nfrom sklearn.model_selection import GridSearchCV\\r\\nfrom sklearn.neighbors import NeighborhoodComponentsAnalysis\\r\\nfrom sklearn.neighbors import KNeighborsClassifier\\r\\n\\r\\nX = np.random.random_sample((100, 10))\\r\\ny = np.random.randint(2, size=100)\\r\\n\\r\\nnca = NeighborhoodComponentsAnalysis()\\r\\nknn = KNeighborsClassifier()\\r\\n\\r\\npipe = Pipeline([('nca', nca),\\r\\n                 ('knn', knn)])\\r\\n                \\r\\nparams = {'nca__tol': [0.1, 0.5, 1],\\r\\n          'nca__n_components': np.arange(1, 10)}\\r\\n          \\r\\ngs = GridSearchCV(estimator=pipe, param_grid=params, error_score='raise')\\r\\ngs.fit(X,y)\\r\\n```\\r\\n\\r\\nThe issue is that for `tol`: 1 is not a float, and for  `n_components`: np.int64 is not int\\r\\n\\r\\nBefore proposing a fix for this specific situation, I'd like to have your general opinion about parameter checking.  \\r\\nI like this idea of common parameter checking tool introduced with the NCA PR. What do you think about extending it across the code-base (or at least for new or recent estimators) ?\\r\\n\\r\\nCurrently parameter checking is not always done or often partially done, and is quite redundant. For instance, here is the input validation of lda:\\r\\n```python\\r\\ndef _check_params(self):\\r\\n        \\\"\\\"\\\"Check model parameters.\\\"\\\"\\\"\\r\\n        if self.n_components <= 0:\\r\\n            raise ValueError(\\\"Invalid 'n_components' parameter: %r\\\"\\r\\n                             % self.n_components)\\r\\n\\r\\n        if self.total_samples <= 0:\\r\\n            raise ValueError(\\\"Invalid 'total_samples' parameter: %r\\\"\\r\\n                             % self.total_samples)\\r\\n\\r\\n        if self.learning_offset < 0:\\r\\n            raise ValueError(\\\"Invalid 'learning_offset' parameter: %r\\\"\\r\\n                             % self.learning_offset)\\r\\n\\r\\n        if self.learning_method not in (\\\"batch\\\", \\\"online\\\"):\\r\\n            raise ValueError(\\\"Invalid 'learning_method' parameter: %r\\\"\\r\\n                             % self.learning_method)\\r\\n```\\r\\nmost params aren't checked and for those who are there's a lot of duplicated code.\\r\\n\\r\\nA propose to be upgrade the new tool to be able to check open/closed intervals (currently only closed) and list membership.\\r\\n\\r\\nThe api would be something like that:\\r\\n```\\r\\ncheck_param(param, name, valid_options)\\r\\n```\\r\\nwhere valid_options would be a dict of `type: constraint`. e.g for the `beta_loss` param of `NMF`, it can be either a float or a string in a list, which would give\\r\\n```\\r\\nvalid_options = {numbers.Real: None,  # None for no constraint\\r\\n                 str: ['frobenius', 'kullback-leibler', 'itakura-saito']}\\r\\n```\\r\\nSometimes a parameter can only be positive or within a given interval, e.g. `l1_ratio` of `LogisticRegression` must be between 0 and 1, which would give\\r\\n```\\r\\nvalid_options = {numbers.Real: Interval(0, 1, closed='both')}\\r\\n```\\r\\npositivity of e.g. `max_iter` would be `numbers.Integral: Interval(left=1)`.\\n\", \"initial_code\": [{\"path\": \"sklearn/neighbors/nca.py\", \"symbols\": [\"NeighborhoodComponentsAnalysis._loss_grad_lbfgs\", \"NeighborhoodComponentsAnalysis._validate_params\", \"NeighborhoodComponentsAnalysis.fit\", \"NeighborhoodComponentsAnalysis\"], \"source\": \"123: \\n124:     Examples\\n125:     --------\\n126:     >>> from sklearn.neighbors.nca import NeighborhoodComponentsAnalysis\\n127:     >>> from sklearn.neighbors import KNeighborsClassifier\\n128:     >>> from sklearn.datasets import load_iris\\n129:     >>> from sklearn.model_selection import train_test_split\\n130:     >>> X, y = load_iris(return_X_y=True)\\n131:     >>> X_train, X_test, y_train, y_test = train_test_split(X, y,\\n132:     ... stratify=y, test_size=0.7, random_state=42)\\n133:     >>> nca = NeighborhoodComponentsAnalysis(random_state=42)\\n134:     >>> nca.fit(X_train, y_train)\\n135:     NeighborhoodComponentsAnalysis(...)\\n136:     >>> knn = KNeighborsClassifier(n_neighbors=3)\"}, {\"path\": \"sklearn/linear_model/logistic.py\", \"symbols\": [\"LogisticRegressionCV.fit\", \"LogisticRegressionCV.score\", \"LogisticRegression.fit\", \"LogisticRegressionCV\"], \"source\": \"1667:         return np.log(self.predict_proba(X))\\n1668: \\n1669: \\n1670: class LogisticRegressionCV(LogisticRegression, BaseEstimator,\\n1671:                            LinearClassifierMixin):\\n1672:     \\\"\\\"\\\"Logistic Regression CV (aka logit, MaxEnt) classifier.\\n1673: \\n1965:             if self.l1_ratios is None or len(self.l1_ratios) == 0 or any(\\n1966:                     (not isinstance(l1_ratio, numbers.Number) or l1_ratio < 0\\n1967:                      or l1_ratio > 1) for l1_ratio in self.l1_ratios):\\n1968:                 raise ValueError(\\\"l1_ratios must be a list of numbers between \\\"\\n1969:                                  \\\"0 and 1; got (l1_ratios=%r)\\\" %\\n1970:                                  self.l1_ratios)\\n1971:             l1_ratios_ = self.l1_ratios\"}, {\"path\": \"sklearn/decomposition/nmf.py\", \"symbols\": [\"_beta_loss_to_float\", \"_check_string_param\", \"NMF.fit\", \"NMF.fit_transform\"], \"source\": \"72: \\n73:     H : float or dense array-like, shape (n_components, n_features)\\n74: \\n75:     beta : float, string in {'frobenius', 'kullback-leibler', 'itakura-saito'}\\n76:         Parameter of the beta-divergence.\\n77:         If beta == 2, this is half the Frobenius *squared* norm.\\n78:         If beta == 1, this is the generalized Kullback-Leibler divergence.\\n722:         Initial guess for the solution.\\n723: \\n724:     beta_loss : float or string, default 'frobenius'\\n725:         String must be in {'frobenius', 'kullback-leibler', 'itakura-saito'}.\\n726:         Beta divergence to be minimized, measuring the distance between X\\n727:         and the dot product WH. Note that values different from 'frobenius'\\n728:         (or 2) and 'kullback-leibler' (or 1) lead to significantly slower\"}, {\"path\": \"sklearn/base.py\", \"symbols\": [\"BaseEstimator._get_param_names\", \"BaseEstimator.get_params\", \"BaseEstimator.set_params\", \"BaseEstimator\"], \"source\": \"62:                             % (repr(estimator), type(estimator)))\\n63:     klass = estimator.__class__\\n64:     new_object_params = estimator.get_params(deep=False)\\n65:     for name, param in new_object_params.items():\\n66:         new_object_params[name] = clone(param, safe=False)\\n67:     new_object = klass(**new_object_params)\\n68:     params_set = new_object.get_params(deep=False)\\n69: \\n70:     # quick sanity check of the parameters of the clone\\n71:     for name in new_object_params:\\n72:         param1 = new_object_params[name]\\n73:         param2 = params_set[name]\\n74:         if param1 is not param2:\\n75:             raise RuntimeError('Cannot clone object %s, as the constructor '\"}, {\"path\": \"sklearn/utils/estimator_checks.py\", \"symbols\": [\"check_estimators_fit_returns_self\", \"check_estimators_overwrite_params\", \"check_estimators_partial_fit_n_features\", \"check_fit2d_1sample\"], \"source\": \"244:     for check in _yield_checks(name, estimator):\\n245:         yield check\\n246:     if is_classifier(estimator):\\n247:         for check in _yield_classifier_checks(name, estimator):\\n248:             yield check\\n249:     if is_regressor(estimator):\\n250:         for check in _yield_regressor_checks(name, estimator):\\n2048:     # Compare the state of the model parameters with the original parameters\\n2049:     new_params = estimator.get_params()\\n2050:     for param_name, original_value in original_params.items():\\n2051:         new_value = new_params[param_name]\\n2052: \\n2053:         # We should never change or mutate the internal state of input\\n2054:         # parameters by default. To check this we use the joblib.hash function\"}, {\"path\": \"sklearn/model_selection/_search.py\", \"symbols\": [\"BaseSearchCV._estimator_type\", \"BaseSearchCV._check_is_fitted\", \"BaseSearchCV.fit\", \"BaseSearchCV.score\"], \"source\": \"231:     >>> import numpy as np\\n232:     >>> rng = np.random.RandomState(0)\\n233:     >>> param_grid = {'a':[1, 2], 'b': expon()}\\n234:     >>> param_list = list(ParameterSampler(param_grid, n_iter=4,\\n235:     ...                                    random_state=rng))\\n236:     >>> rounded_list = [dict((k, round(v, 6)) for (k, v) in d.items())\\n237:     ...                 for d in param_list]\\n818: \\n819:     Important members are fit, predict.\\n820: \\n821:     GridSearchCV implements a \\\"fit\\\" and a \\\"score\\\" method.\\n822:     It also implements \\\"predict\\\", \\\"predict_proba\\\", \\\"decision_function\\\",\\n823:     \\\"transform\\\" and \\\"inverse_transform\\\" if they are implemented in the\\n824:     estimator used.\"}, {\"path\": \"sklearn/utils/validation.py\", \"symbols\": [\"check_random_state\", \"has_fit_parameter\", \"FLOAT_DTYPES\", \"_check_large_sparse\"], \"source\": \"606: \\n607:     Checks X and y for consistent length, enforces X to be 2D and y 1D. By\\n608:     default, X is checked to be non-empty and containing only finite values.\\n609:     Standard input checks are also applied to y, such as checking that y\\n610:     does not have np.nan or np.inf targets. For multi-label y, set\\n611:     multi_output=True to allow 2D and sparse y. If the dtype of X is\\n612:     object, attempt converting to float, raising on failure.\\n782: \\n783: \\n784: def has_fit_parameter(estimator, parameter):\\n785:     \\\"\\\"\\\"Checks whether the estimator's fit method supports the given parameter.\\n786: \\n787:     Parameters\\n788:     ----------\"}, {\"path\": \"sklearn/ensemble/gradient_boosting.py\", \"symbols\": [\"BaseGradientBoosting._check_params\", \"LeastAbsoluteError.init_estimator\", \"LeastSquaresError.init_estimator\", \"BaseGradientBoosting._check_initialized\"], \"source\": \"1253:         return raw_predictions\\n1254: \\n1255:     def _check_params(self):\\n1256:         \\\"\\\"\\\"Check validity of parameters and raise ValueError if not valid. \\\"\\\"\\\"\\n1257:         if self.n_estimators <= 0:\\n1258:             raise ValueError(\\\"n_estimators must be greater than 0 but \\\"\\n1259:                              \\\"was %r\\\" % self.n_estimators)\\n1326:         self.max_features_ = max_features\\n1327: \\n1328:         if not isinstance(self.n_iter_no_change,\\n1329:                           (numbers.Integral, type(None))):\\n1330:             raise ValueError(\\\"n_iter_no_change should either be None or an \\\"\\n1331:                              \\\"integer. %r was passed\\\"\\n1332:                              % self.n_iter_no_change)\"}, {\"path\": \"sklearn/cluster/k_means_.py\", \"symbols\": [\"MiniBatchKMeans.fit\", \"MiniBatchKMeans.partial_fit\", \"_check_sample_weight\", \"KMeans._check_test_data\"], \"source\": \"1179:         random_state = check_random_state(random_state)\\n1180:         # Reassign clusters that have very low weight\\n1181:         to_reassign = weight_sums < reassignment_ratio * weight_sums.max()\\n1182:         # pick at most .5 * batch_size samples as new centers\\n1183:         if to_reassign.sum() > .5 * X.shape[0]:\\n1184:             indices_dont_reassign = \\\\\\n1185:                     np.argsort(weight_sums)[int(.5 * X.shape[0]):]\\n1248:     return inertia, squared_diff\\n1249: \\n1250: \\n1251: def _mini_batch_convergence(model, iteration_idx, n_iter, tol,\\n1252:                             n_samples, centers_squared_diff, batch_inertia,\\n1253:                             context, verbose=0):\\n1254:     \\\"\\\"\\\"Helper function to encapsulate the early stopping logic\\\"\\\"\\\"\"}, {\"path\": \"sklearn/model_selection/_validation.py\", \"symbols\": [\"_fit_and_score\", \"_incremental_fit_estimator\", \"_index_param_value\", \"_aggregate_score_dicts\"], \"source\": \"1307:         if (n_min_required_samples <= 0 or\\n1308:                 n_max_required_samples > n_max_training_samples):\\n1309:             raise ValueError(\\\"train_sizes has been interpreted as absolute \\\"\\n1310:                              \\\"numbers of training samples and must be within \\\"\\n1311:                              \\\"(0, %d], but is within [%d, %d].\\\"\\n1312:                              % (n_max_training_samples,\\n1313:                                 n_min_required_samples,\\n1447:                         verbose=verbose)\\n1448:     out = parallel(delayed(_fit_and_score)(\\n1449:         clone(estimator), X, y, scorer, train, test, verbose,\\n1450:         parameters={param_name: v}, fit_params=None, return_train_score=True,\\n1451:         error_score=error_score)\\n1452:         # NOTE do not change order of iteration to allow one time cv splitters\\n1453:         for train, test in cv.split(X, y, groups) for v in param_range)\"}], \"actions\": [{\"id\": 1, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/manifold/t_sne.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/manifold/t_sne.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 19, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"TSNE._fit\", \"TSNE.fit\", \"TSNE.fit_transform\", \"MACHINE_EPSILON\"], \"line_hint\": \"472:     to minimize the Kullback-Leibler divergence between the joint\"}, {\"id\": 2, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/ridge.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/ridge.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 22, \"source\": \"from ..base import RegressorMixin, MultiOutputMixin\", \"symbols\": [\"RidgeClassifierCV.fit\", \"_BaseRidgeCV.fit\", \"RidgeClassifier.fit\", \"RidgeClassifierCV\"], \"line_hint\": \"1546:             gs = GridSearchCV(Ridge(fit_intercept=self.fit_intercept,\"}, {\"id\": 3, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/coordinate_descent.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/coordinate_descent.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 16, \"source\": \"from ..base import RegressorMixin, MultiOutputMixin\", \"symbols\": [\"LinearModelCV.fit\", \"LinearModelCV\", \"LinearModelCV.__init__\", \"ElasticNet.fit\"], \"line_hint\": \"567:         smaller than ``tol``, the optimization code checks the\"}, {\"id\": 4, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/feature_extraction/text.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/feature_extraction/text.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 27, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"TfidfVectorizer._check_params\", \"_check_stop_list\", \"CountVectorizer.fit\", \"CountVectorizer.fit_transform\"], \"line_hint\": \"887:             if (not isinstance(max_features, numbers.Integral) or\"}, {\"id\": 5, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/decomposition/dict_learning.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/decomposition/dict_learning.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 15, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"MiniBatchDictionaryLearning.fit\", \"MiniBatchDictionaryLearning.partial_fit\", \"dict_learning_online\", \"DictionaryLearning.fit\"], \"line_hint\": \"89:         Whether to enforce a positivity constraint on the sparse code.\"}, {\"id\": 6, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/_hist_gradient_boosting/gradient_boosting.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/_hist_gradient_boosting/gradient_boosting.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 8, \"source\": \"from sklearn.base import BaseEstimator, RegressorMixin, ClassifierMixin\", \"symbols\": [\"BaseHistGradientBoosting._check_early_stopping_loss\", \"BaseHistGradientBoosting._check_early_stopping_scorer\", \"BaseHistGradientBoosting._get_loss\", \"BaseHistGradientBoosting._validate_parameters\"], \"line_hint\": \"562:         ``scoring='loss'``, early stopping is checked w.r.t the loss value.\"}, {\"id\": 7, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/neural_network/multilayer_perceptron.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/neural_network/multilayer_perceptron.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 15, \"source\": \"from ..base import BaseEstimator, ClassifierMixin, RegressorMixin\", \"symbols\": [\"BaseMultilayerPerceptron._compute_loss_grad\", \"BaseMultilayerPerceptron._fit\", \"BaseMultilayerPerceptron._fit_lbfgs\", \"BaseMultilayerPerceptron._fit_stochastic\"], \"line_hint\": \"752:           least tol, or fail to increase validation score by at least tol if\"}, {\"id\": 8, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/decomposition/online_lda.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/decomposition/online_lda.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 18, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"LatentDirichletAllocation._check_params\", \"LatentDirichletAllocation._check_non_neg_array\", \"LatentDirichletAllocation.fit\", \"LatentDirichletAllocation.partial_fit\"], \"line_hint\": \"311:             raise ValueError(\\\"Invalid 'learning_offset' parameter: %r\\\"\"}, {\"id\": 9, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/utils/testing.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/utils/testing.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 48, \"source\": \"from sklearn.base import (BaseEstimator, ClassifierMixin, ClusterMixin,\", \"symbols\": [\"check_docstring_parameters\", \"_get_func_name\", \"all_estimators\", \"all_estimators.is_abstract\"], \"line_hint\": \"448:     By default meta_estimators such as GridSearchCV are also not included.\"}, {\"id\": 10, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/stochastic_gradient.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/stochastic_gradient.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 14, \"source\": \"from ..base import clone, is_classifier\", \"symbols\": [\"BaseSGD._get_learning_rate_type\", \"BaseSGD._make_validation_score_cb\", \"BaseSGDClassifier._fit\", \"BaseSGDClassifier._fit_binary\"], \"line_hint\": \"834:             training loss by tol or fail to increase validation score by tol if\"}, {\"id\": 11, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/model_selection/_split.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/model_selection/_split.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 28, \"source\": \"from ..base import _pprint\", \"symbols\": [\"BaseCrossValidator._iter_test_indices\", \"BaseCrossValidator._iter_test_masks\", \"BaseShuffleSplit._iter_indices\", \"check_cv\"], \"line_hint\": \"2068:         raise TypeError(\\\"Invalid parameters passed: %s\\\" % str(options))\"}, {\"id\": 12, \"from\": \"sklearn/decomposition/nmf.py\", \"path\": \"benchmarks/bench_plot_nmf.py\", \"direction\": \"imported_by\", \"importer\": \"benchmarks/bench_plot_nmf.py\", \"imported\": \"sklearn/decomposition/nmf.py\", \"name\": \"sklearn.decomposition.nmf\", \"line\": 21, \"source\": \"from sklearn.decomposition.nmf import NMF\", \"symbols\": [\"_PGNMF._fit_transform\", \"_PGNMF.fit\", \"_PGNMF.fit_transform\", \"_fit_projected_gradient\"], \"line_hint\": \"254:             _check_init(W, (n_samples, n_components), \\\"NMF (input W)\\\")\"}, {\"id\": 13, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/preprocessing/data.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/preprocessing/data.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 22, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"MaxAbsScaler.fit\", \"MaxAbsScaler.partial_fit\", \"MinMaxScaler.fit\", \"MinMaxScaler.partial_fit\"], \"line_hint\": \"1065:     the interquartile range often give better results.\"}, {\"id\": 14, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/tree/tree.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/tree/tree.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 26, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"BaseDecisionTree.fit\", \"DecisionTreeClassifier.fit\", \"BaseDecisionTree\", \"BaseDecisionTree.__init__\"], \"line_hint\": \"256:             raise ValueError(\\\"max_leaf_nodes must be integral number but was \\\"\"}, {\"id\": 15, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/metrics/scorer.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/metrics/scorer.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 43, \"source\": \"from ..base import is_regressor\", \"symbols\": [\"brier_score_loss_scorer\", \"max_error_scorer\", \"_BaseScorer\", \"_BaseScorer.__init__\"], \"line_hint\": \"450:     >>> grid = GridSearchCV(LinearSVC(), param_grid={'C': [1, 10]},\"}, {\"id\": 16, \"from\": \"sklearn/linear_model/logistic.py\", \"path\": \"sklearn/utils/__init__.py\", \"direction\": \"imports\", \"importer\": \"sklearn/linear_model/logistic.py\", \"imported\": \"sklearn/utils/__init__.py\", \"name\": \"sklearn.utils\", \"line\": 24, \"source\": \"from ..utils import check_array, check_consistent_length, compute_class_weight\", \"symbols\": [\"check_matplotlib_support\", \"Bunch\", \"Bunch.__dir__\", \"Bunch.__getattr__\"], \"line_hint\": \"336:             indices = random_state.randint(0, n_samples, size=(max_n_samples,))\"}, {\"id\": 17, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/pipeline.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/pipeline.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 18, \"source\": \"from .base import clone, TransformerMixin\", \"symbols\": [\"Pipeline._estimator_type\", \"Pipeline.score_samples\", \"Pipeline._final_estimator\", \"Pipeline._fit\"], \"line_hint\": \"423:         fit_predict method of the final estimator in the pipeline. Valid\"}, {\"id\": 18, \"from\": \"sklearn/linear_model/logistic.py\", \"path\": \"sklearn/svm/base.py\", \"direction\": \"imports\", \"importer\": \"sklearn/linear_model/logistic.py\", \"imported\": \"sklearn/svm/base.py\", \"name\": \"sklearn.svm.base\", \"line\": 23, \"source\": \"from ..svm.base import _fit_liblinear\", \"symbols\": [\"BaseLibSVM._dense_fit\", \"BaseLibSVM._sparse_fit\", \"BaseLibSVM._warn_from_fit_status\", \"BaseLibSVM.fit\"], \"line_hint\": \"847:     loss : str, {'logistic_regression', 'hinge', 'squared_hinge',\"}, {\"id\": 19, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/feature_selection/rfe.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/feature_selection/rfe.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 14, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"RFE._estimator_type\", \"RFE._fit\", \"RFE.fit\", \"RFE.score\"], \"line_hint\": \"483:         cv = check_cv(self.cv, y, is_classifier(self.estimator))\"}, {\"id\": 20, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/mixture/base.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/mixture/base.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 14, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"BaseMixture._check_initial_parameters\", \"BaseMixture._check_parameters\", \"BaseMixture.score_samples\", \"BaseMixture._check_is_fitted\"], \"line_hint\": \"108:             raise ValueError(\\\"Invalid value for 'max_iter': %d \\\"\"}, {\"id\": 21, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/cluster/dbscan_.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/cluster/dbscan_.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 16, \"source\": \"from ..base import BaseEstimator, ClusterMixin\", \"symbols\": [\"DBSCAN.fit\", \"DBSCAN.fit_predict\", \"DBSCAN\", \"DBSCAN.__init__\"], \"line_hint\": \"360:             # fix for scipy sparse indexing issue\"}, {\"id\": 22, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/inspection/partial_dependence.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/inspection/partial_dependence.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 17, \"source\": \"from ..base import is_classifier, is_regressor\", \"symbols\": [\"_grid_from_X\", \"__all__\", \"_partial_dependence_brute\", \"_partial_dependence_recursion\"], \"line_hint\": \"526:         if isinstance(fxs, (numbers.Integral, str)):\"}, {\"id\": 23, \"from\": \"sklearn/utils/validation.py\", \"path\": \"sklearn/metrics/classification.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/metrics/classification.py\", \"imported\": \"sklearn/utils/validation.py\", \"name\": \"sklearn.utils.validation\", \"line\": 39, \"source\": \"from ..utils.validation import _num_samples\", \"symbols\": [\"brier_score_loss\", \"_check_set_wise_labels\", \"_check_targets\", \"accuracy_score\"], \"line_hint\": \"1136:         F-beta score of the positive class in binary classification or weighted\"}, {\"id\": 24, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/svm/classes.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/svm/classes.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 5, \"source\": \"from ..base import BaseEstimator, RegressorMixin, OutlierMixin\", \"symbols\": [\"OneClassSVM.score_samples\", \"LinearSVC.fit\", \"LinearSVR.fit\", \"OneClassSVM.fit\"], \"line_hint\": \"418:             self.max_iter, self.tol, self.random_state, loss=self.loss,\"}, {\"id\": 25, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/kernel_approximation.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/kernel_approximation.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 16, \"source\": \"from .base import BaseEstimator\", \"symbols\": [\"AdditiveChi2Sampler.fit\", \"Nystroem._get_kernel_params\", \"Nystroem.fit\", \"RBFSampler.fit\"], \"line_hint\": \"264:         Sampling interval. Must be specified when sample_steps not in {1,2,3}.\"}, {\"id\": 26, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/impute/_iterative.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/impute/_iterative.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 11, \"source\": \"from ..base import clone, BaseEstimator, TransformerMixin\", \"symbols\": [\"IterativeImputer.fit\", \"IterativeImputer.fit_transform\", \"IterativeImputer\", \"IterativeImputer.__init__\"], \"line_hint\": \"231:             Input data with the most recent imputations.\"}, {\"id\": 27, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/multiclass.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/multiclass.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 42, \"source\": \"from .base import BaseEstimator, ClassifierMixin, clone, is_classifier\", \"symbols\": [\"OutputCodeClassifier.fit\", \"OneVsOneClassifier.fit\", \"OneVsOneClassifier.partial_fit\", \"OneVsRestClassifier._first_estimator\"], \"line_hint\": \"222:         \\\"\\\"\\\"Partially fit underlying estimators\"}, {\"id\": 28, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/omp.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/omp.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 16, \"source\": \"from ..base import RegressorMixin, MultiOutputMixin\", \"symbols\": [\"OrthogonalMatchingPursuitCV.fit\", \"OrthogonalMatchingPursuit.fit\", \"OrthogonalMatchingPursuitCV\", \"OrthogonalMatchingPursuitCV.__init__\"], \"line_hint\": \"18: from ..model_selection import check_cv\"}, {\"id\": 29, \"from\": \"sklearn/utils/validation.py\", \"path\": \"sklearn/covariance/graph_lasso_.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/covariance/graph_lasso_.py\", \"imported\": \"sklearn/utils/validation.py\", \"name\": \"sklearn.utils.validation\", \"line\": 21, \"source\": \"from ..utils.validation import check_random_state, check_array\", \"symbols\": [\"GraphicalLassoCV.fit\", \"GraphicalLasso.fit\", \"GraphicalLassoCV\", \"GraphicalLassoCV.__init__\"], \"line_hint\": \"24: from ..model_selection import check_cv, cross_val_score\"}, {\"id\": 30, \"from\": \"sklearn/neighbors/nca.py\", \"path\": \"sklearn/discriminant_analysis.py\", \"direction\": \"imports\", \"importer\": \"sklearn/neighbors/nca.py\", \"imported\": \"sklearn/discriminant_analysis.py\", \"name\": \"sklearn.discriminant_analysis\", \"line\": 423, \"source\": \"                    from ..discriminant_analysis import (\", \"symbols\": [\"LinearDiscriminantAnalysis.fit\", \"QuadraticDiscriminantAnalysis.fit\", \"LinearDiscriminantAnalysis\", \"LinearDiscriminantAnalysis.__init__\"], \"line_hint\": \"232:     scatter to within class scatter ratio. It can be used for both\"}, {\"id\": 31, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/forest.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/forest.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 51, \"source\": \"from ..base import ClassifierMixin, RegressorMixin, MultiOutputMixin\", \"symbols\": [\"BaseForest._set_oob_score\", \"BaseForest.fit\", \"ForestClassifier._set_oob_score\", \"MAX_INT\"], \"line_hint\": \"307:                 random_state.randint(MAX_INT, size=len(self.estimators_))\"}, {\"id\": 32, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/bagging.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/bagging.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 14, \"source\": \"from ..base import ClassifierMixin, RegressorMixin\", \"symbols\": [\"BaseBagging.estimators_samples_\", \"BaggingClassifier._set_oob_score\", \"BaggingClassifier._validate_estimator\", \"BaseBagging._fit\"], \"line_hint\": \"363:             random_state.randint(MAX_INT, size=len(self.estimators_))\"}, {\"id\": 33, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/ransac.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/ransac.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 10, \"source\": \"from ..base import BaseEstimator, MetaEstimatorMixin, RegressorMixin, clone\", \"symbols\": [\"RANSACRegressor.fit\", \"RANSACRegressor.score\", \"_dynamic_max_trials\", \"RANSACRegressor\"], \"line_hint\": \"186:         Number of iterations skipped due to an invalid model defined by\"}, {\"id\": 34, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/cluster/optics_.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/cluster/optics_.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 20, \"source\": \"from ..base import BaseEstimator, ClusterMixin\", \"symbols\": [\"OPTICS.fit\", \"_validate_size\", \"OPTICS\", \"OPTICS.__init__\"], \"line_hint\": \"284:         raise ValueError('%s must be a positive integer '\"}, {\"id\": 35, \"from\": \"sklearn/linear_model/logistic.py\", \"path\": \"sklearn/linear_model/base.py\", \"direction\": \"imports\", \"importer\": \"sklearn/linear_model/logistic.py\", \"imported\": \"sklearn/linear_model/base.py\", \"name\": \"sklearn.linear_model.base\", \"line\": 20, \"source\": \"from .base import LinearClassifierMixin, SparseCoefMixin, BaseEstimator\", \"symbols\": [\"LinearModel.fit\", \"LinearRegression.fit\", \"LinearClassifierMixin\", \"LinearClassifierMixin._predict_proba_lr\"], \"line_hint\": \"328:         msg = \\\"Estimator, %(name)s, must be fitted before densifying.\\\"\"}, {\"id\": 36, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/linear_model/least_angle.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/linear_model/least_angle.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 20, \"source\": \"from ..base import RegressorMixin, MultiOutputMixin\", \"symbols\": [\"LarsCV.fit\", \"Lars._fit\", \"Lars.fit\", \"LarsCV\"], \"line_hint\": \"401:                 \\\"Positive constraint not supported for 'lar' \\\"\"}, {\"id\": 37, \"from\": \"sklearn/neighbors/nca.py\", \"path\": \"sklearn/exceptions.py\", \"direction\": \"imports\", \"importer\": \"sklearn/neighbors/nca.py\", \"imported\": \"sklearn/exceptions.py\", \"name\": \"sklearn.exceptions\", \"line\": 26, \"source\": \"from ..exceptions import ConvergenceWarning\", \"symbols\": [\"FitFailedWarning\", \"NotFittedError\", \"ChangedBehaviorWarning\", \"ConvergenceWarning\"], \"line_hint\": \"113:     >>> gs = GridSearchCV(LinearSVC(), {'C': [-1, -2]}, error_score=0, cv=2)\"}, {\"id\": 38, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/decomposition/fastica_.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/decomposition/fastica_.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 17, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"FastICA._fit\", \"FastICA.fit\", \"FastICA.fit_transform\", \"_gs_decorrelation\"], \"line_hint\": \"346:         raise ValueError('Invalid algorithm: must be either `parallel` or'\"}, {\"id\": 39, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/decomposition/sparse_pca.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/decomposition/sparse_pca.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 12, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"MiniBatchSparsePCA.fit\", \"_check_normalize_components\", \"MiniBatchSparsePCA\", \"MiniBatchSparsePCA.__init__\"], \"line_hint\": \"387:         Vt, _, self.n_iter_ = dict_learning_online(\"}, {\"id\": 40, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/manifold/locally_linear.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/manifold/locally_linear.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 12, \"source\": \"from ..base import BaseEstimator, TransformerMixin, _UnstableArchMixin\", \"symbols\": [\"LocallyLinearEmbedding._fit_transform\", \"LocallyLinearEmbedding.fit\", \"LocallyLinearEmbedding.fit_transform\", \"LocallyLinearEmbedding\"], \"line_hint\": \"311:         raise ValueError(\\\"n_neighbors must be positive\\\")\"}, {\"id\": 41, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/iforest.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/iforest.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 20, \"source\": \"from ..base import OutlierMixin\", \"symbols\": [\"IsolationForest._compute_chunked_score_samples\", \"IsolationForest._compute_score_samples\", \"IsolationForest.score_samples\", \"IsolationForest._set_oob_score\"], \"line_hint\": \"257:         elif isinstance(self.max_samples, numbers.Integral):\"}, {\"id\": 42, \"from\": \"sklearn/neighbors/nca.py\", \"path\": \"sklearn/utils/multiclass.py\", \"direction\": \"imports\", \"importer\": \"sklearn/neighbors/nca.py\", \"imported\": \"sklearn/utils/multiclass.py\", \"name\": \"sklearn.utils.multiclass\", \"line\": 22, \"source\": \"from ..utils.multiclass import check_classification_targets\", \"symbols\": [\"_check_partial_fit_first_call\", \"_is_integral_float\", \"check_classification_targets\", \"type_of_target\"], \"line_hint\": \"175:     Note that this type is the most specific type that can be inferred.\"}, {\"id\": 43, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/feature_extraction/hashing.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/feature_extraction/hashing.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 10, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"FeatureHasher._validate_params\", \"FeatureHasher.fit\", \"FeatureHasher\", \"FeatureHasher.__init__\"], \"line_hint\": \"106:             raise ValueError(\\\"input_type must be 'dict', 'pair' or 'string',\\\"\"}, {\"id\": 44, \"from\": \"sklearn/neighbors/nca.py\", \"path\": \"sklearn/utils/extmath.py\", \"direction\": \"imports\", \"importer\": \"sklearn/neighbors/nca.py\", \"imported\": \"sklearn/utils/extmath.py\", \"name\": \"sklearn.utils.extmath\", \"line\": 17, \"source\": \"from ..utils.extmath import softmax\", \"symbols\": [\"log_logistic\", \"_deterministic_vector_sign_flip\", \"_incremental_mean_and_var\", \"_safe_accumulator_op\"], \"line_hint\": \"660: # Use at least float64 for the accumulating functions to avoid precision issue\"}, {\"id\": 45, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/weight_boosting.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/weight_boosting.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 33, \"source\": \"from ..base import ClassifierMixin, RegressorMixin, is_classifier, is_regressor\", \"symbols\": [\"AdaBoostClassifier._boost_real\", \"AdaBoostClassifier._validate_estimator\", \"AdaBoostClassifier.fit\", \"BaseWeightBoosting.fit\"], \"line_hint\": \"1084:         estimator_weight = self.learning_rate * np.log(1. / beta)\"}, {\"id\": 46, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/neighbors/lof.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/neighbors/lof.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 11, \"source\": \"from ..base import OutlierMixin\", \"symbols\": [\"LocalOutlierFactor._score_samples\", \"LocalOutlierFactor.score_samples\", \"LocalOutlierFactor._fit_predict\", \"LocalOutlierFactor.fit\"], \"line_hint\": \"245:                           \\\"total number of samples (%s). n_neighbors \\\"\"}, {\"id\": 47, \"from\": \"sklearn/utils/validation.py\", \"path\": \"sklearn/decomposition/pca.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/decomposition/pca.py\", \"imported\": \"sklearn/utils/validation.py\", \"name\": \"sklearn.utils.validation\", \"line\": 27, \"source\": \"from ..utils.validation import check_is_fitted\", \"symbols\": [\"PCA.score_samples\", \"PCA._fit\", \"PCA._fit_full\", \"PCA._fit_truncated\"], \"line_hint\": \"426:                 raise ValueError(\\\"n_components=%r must be of type int \\\"\"}, {\"id\": 48, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/neighbors/base.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/neighbors/base.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 21, \"source\": \"from ..base import BaseEstimator, MultiOutputMixin\", \"symbols\": [\"NeighborsBase._check_algorithm_metric\", \"NeighborsBase._fit\", \"NeighborsBase\", \"NeighborsBase.__init__\"], \"line_hint\": \"272:                 if not isinstance(self.n_neighbors, numbers.Integral):\"}, {\"id\": 49, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/feature_selection/from_model.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/feature_selection/from_model.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 8, \"source\": \"from ..base import BaseEstimator, clone, MetaEstimatorMixin\", \"symbols\": [\"SelectFromModel.fit\", \"SelectFromModel.partial_fit\", \"SelectFromModel\", \"SelectFromModel.__init__\"], \"line_hint\": \"108:         ``GridSearchCV`` and similar utilities that clone the estimator.\"}, {\"id\": 50, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/calibration.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/calibration.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 21, \"source\": \"from .base import BaseEstimator, ClassifierMixin, RegressorMixin, clone\", \"symbols\": [\"CalibratedClassifierCV.fit\", \"CalibratedClassifierCV\", \"CalibratedClassifierCV.__init__\", \"CalibratedClassifierCV.predict\"], \"line_hint\": \"107:     def __init__(self, base_estimator=None, method='sigmoid', cv=None):\"}, {\"id\": 51, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/preprocessing/_discretization.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/preprocessing/_discretization.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 15, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"KBinsDiscretizer.fit\", \"KBinsDiscretizer\", \"KBinsDiscretizer.__init__\", \"KBinsDiscretizer._validate_n_bins\"], \"line_hint\": \"140:             raise ValueError(\\\"Valid options for 'encode' are {}. \\\"\"}, {\"id\": 52, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/ensemble/voting.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/ensemble/voting.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 19, \"source\": \"from ..base import ClassifierMixin\", \"symbols\": [\"VotingClassifier.fit\", \"_BaseVoting.fit\", \"_BaseVoting.get_params\", \"_BaseVoting.named_estimators\"], \"line_hint\": \"117:             Specific parameters using e.g. set_params(parameter_name=new_value)\"}, {\"id\": 53, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/impute/_base.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/impute/_base.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 15, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"MissingIndicator._validate_input\", \"MissingIndicator.fit\", \"MissingIndicator.fit_transform\", \"SimpleImputer._dense_fit\"], \"line_hint\": \"122:         a new copy will always be made, even if `copy=False`:\"}, {\"id\": 54, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/semi_supervised/label_propagation.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/semi_supervised/label_propagation.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 65, \"source\": \"from ..base import BaseEstimator, ClassifierMixin\", \"symbols\": [\"BaseLabelPropagation.fit\", \"BaseLabelPropagation\", \"BaseLabelPropagation.__init__\", \"BaseLabelPropagation._build_graph\"], \"line_hint\": \"146:             raise ValueError(\\\"%s is not a valid kernel. Only rbf and knn\\\"\"}, {\"id\": 55, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/multioutput.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/multioutput.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 20, \"source\": \"from .base import BaseEstimator, clone, MetaEstimatorMixin\", \"symbols\": [\"ClassifierChain.fit\", \"MultiOutputClassifier.score\", \"MultiOutputEstimator.fit\", \"MultiOutputEstimator.partial_fit\"], \"line_hint\": \"208:     simple strategy for extending regressors that do not natively support\"}, {\"id\": 56, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/feature_selection/univariate_selection.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/feature_selection/univariate_selection.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 14, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"_BaseFilter._check_params\", \"GenericUnivariateSelect._check_params\", \"SelectKBest._check_params\", \"SelectPercentile._check_params\"], \"line_hint\": \"745:     param : float or int depending on the feature selection mode\"}, {\"id\": 57, \"from\": \"sklearn/utils/estimator_checks.py\", \"path\": \"sklearn/metrics/pairwise.py\", \"direction\": \"imports\", \"importer\": \"sklearn/utils/estimator_checks.py\", \"imported\": \"sklearn/metrics/pairwise.py\", \"name\": \"sklearn.metrics.pairwise\", \"line\": 53, \"source\": \"from ..metrics.pairwise import (rbf_kernel, linear_kernel, pairwise_distances)\", \"symbols\": [\"_check_chunk_size\", \"KERNEL_PARAMS\", \"_VALID_METRICS\", \"_precompute_metric_params\"], \"line_hint\": \"773:         feature array. If metric is a string, it must be one of the options\"}, {\"id\": 58, \"from\": \"sklearn/utils/validation.py\", \"path\": \"sklearn/mixture/bayesian_mixture.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/mixture/bayesian_mixture.py\", \"imported\": \"sklearn/utils/validation.py\", \"name\": \"sklearn.utils.validation\", \"line\": 18, \"source\": \"from ..utils.validation import check_is_fitted\", \"symbols\": [\"BayesianGaussianMixture._check_means_parameters\", \"BayesianGaussianMixture._check_parameters\", \"BayesianGaussianMixture._check_precision_parameters\", \"BayesianGaussianMixture._check_weights_parameters\"], \"line_hint\": \"12: from .gaussian_mixture import _check_precision_positivity\"}, {\"id\": 59, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/compose/_column_transformer.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/compose/_column_transformer.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 15, \"source\": \"from ..base import clone, TransformerMixin\", \"symbols\": [\"_check_key_type\", \"ColumnTransformer._fit_transform\", \"ColumnTransformer._iter\", \"ColumnTransformer.fit\"], \"line_hint\": \"17: from ..pipeline import _fit_transform_one, _transform_one, _name_estimators\"}, {\"id\": 60, \"from\": \"sklearn/utils/validation.py\", \"path\": \"sklearn/mixture/gaussian_mixture.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/mixture/gaussian_mixture.py\", \"imported\": \"sklearn/utils/validation.py\", \"name\": \"sklearn.utils.validation\", \"line\": 13, \"source\": \"from ..utils.validation import check_is_fitted\", \"symbols\": [\"GaussianMixture._check_parameters\", \"_check_precision_positivity\", \"GaussianMixture._check_is_fitted\", \"GaussianMixture._get_parameters\"], \"line_hint\": \"76: def _check_precision_positivity(precision, covariance_type):\"}, {\"id\": 61, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/dummy.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/dummy.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 10, \"source\": \"from .base import BaseEstimator, ClassifierMixin, RegressorMixin\", \"symbols\": [\"DummyClassifier.fit\", \"DummyClassifier.score\", \"DummyClassifier\", \"DummyClassifier.__init__\"], \"line_hint\": \"176:         # numpy random_state expects Python int and not long as size argument\"}, {\"id\": 62, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/preprocessing/label.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/preprocessing/label.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 17, \"source\": \"from ..base import BaseEstimator, TransformerMixin\", \"symbols\": [\"LabelBinarizer.fit\", \"LabelBinarizer.fit_transform\", \"LabelEncoder.fit\", \"LabelEncoder.fit_transform\"], \"line_hint\": \"114:             raise TypeError(\\\"argument must be a string or number\\\")\"}, {\"id\": 63, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/manifold/spectral_embedding_.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/manifold/spectral_embedding_.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 17, \"source\": \"from ..base import BaseEstimator\", \"symbols\": [\"SpectralEmbedding.fit\", \"SpectralEmbedding.fit_transform\", \"SpectralEmbedding\", \"SpectralEmbedding.__init__\"], \"line_hint\": \"357:          - 'nearest_neighbors' : construct affinity matrix by knn graph\"}, {\"id\": 64, \"from\": \"sklearn/base.py\", \"path\": \"sklearn/cluster/hierarchical.py\", \"direction\": \"imported_by\", \"importer\": \"sklearn/cluster/hierarchical.py\", \"imported\": \"sklearn/base.py\", \"name\": \"sklearn.base\", \"line\": 17, \"source\": \"from ..base import BaseEstimator, ClusterMixin\", \"symbols\": [\"AgglomerativeClustering.fit\", \"AgglomerativeClustering.fit_predict\", \"AgglomerativeClustering.n_components_\", \"FeatureAgglomeration.fit\"], \"line_hint\": \"242:     connectivity, n_connected_components = _fix_connectivity(\"}]}",
+  "neighbors": 143,
+  "action_estimate": 12922,
+  "query_estimate": 3601
+}

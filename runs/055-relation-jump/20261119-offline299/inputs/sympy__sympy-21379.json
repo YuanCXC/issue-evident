@@ -1,0 +1,2042 @@
+{
+  "online": {
+    "issue": "Unexpected `PolynomialError` when using simple `subs()` for particular expressions\nI am seeing weird behavior with `subs` for particular expressions with hyperbolic sinusoids with piecewise arguments. When applying `subs`, I obtain an unexpected `PolynomialError`. For context, I was umbrella-applying a casting from int to float of all int atoms for a bunch of random expressions before using a tensorflow lambdify to avoid potential tensorflow type errors. You can pretend the expression below has a `+ 1` at the end, but below is the MWE that I could produce.\r\n\r\nSee the expression below, and the conditions in which the exception arises.\r\n\r\nSympy version: 1.8.dev\r\n\r\n```python\r\nfrom sympy import *\r\nfrom sympy.core.cache import clear_cache\r\n\r\nx, y, z = symbols('x y z')\r\n\r\nclear_cache()\r\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\r\n# This works fine\r\nexpr.subs({1: 1.0})\r\n\r\nclear_cache()\r\nx, y, z = symbols('x y z', real=True)\r\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\r\n# This fails with \"PolynomialError: Piecewise generators do not make sense\"\r\nexpr.subs({1: 1.0})  # error\r\n# Now run it again (isympy...) w/o clearing cache and everything works as expected without error\r\nexpr.subs({1: 1.0})\r\n```\r\n\r\nI am not really sure where the issue is, but I think it has something to do with the order of assumptions in this specific type of expression. Here is what I found-\r\n\r\n- The error only (AFAIK) happens with `cosh` or `tanh` in place of `sinh`, otherwise it succeeds\r\n- The error goes away if removing the division by `z`\r\n- The error goes away if removing `exp` (but stays for most unary functions, `sin`, `log`, etc.)\r\n- The error only happens with real symbols for `x` and `y` (`z` does not have to be real)\r\n\r\nNot too sure how to debug this one.\n",
+    "seeds": [
+      "sympy/core/expr.py",
+      "sympy/utilities/lambdify.py",
+      "sympy/core/function.py",
+      "sympy/functions/elementary/hyperbolic.py",
+      "sympy/core/relational.py",
+      "sympy/functions/elementary/piecewise.py",
+      "sympy/core/numbers.py",
+      "sympy/plotting/experimental_lambdify.py",
+      "sympy/solvers/ode/ode.py",
+      "sympy/integrals/meijerint.py"
+    ],
+    "seed_evidence": [
+      {
+        "path": "sympy/core/expr.py",
+        "symbols": [
+          "AtomicExpr._eval_is_polynomial",
+          "AtomicExpr.expr_free_symbols",
+          "Expr.__float__",
+          "Expr.__int__"
+        ],
+        "source": "756:         if not diff.is_number:\n757:             if constant is None:\n758:                 # e.g. unless the right simplification is done, a symbolic\n759:                 # zero is possible (see expression of issue 6829: without\n760:                 # simplification constant will be None).\n761:                 return\n762: \n3580:         # Additionally, because hints are only applied once, the expression\n3581:         # may not be expanded all the way.   For example, if mul is applied\n3582:         # before multinomial, x*(x + 1)**2 won't be expanded all the way.  For\n3583:         # now, we just use a special case to make multinomial run before mul,\n3584:         # so that at least polynomials will be expanded all the way.  In the\n3585:         # future, smarter heuristics should be applied.\n3586:         # TODO: Smarter heuristics"
+      },
+      {
+        "path": "sympy/utilities/lambdify.py",
+        "symbols": [
+          "SYMPY",
+          "SYMPY_DEFAULT",
+          "TENSORFLOW",
+          "TENSORFLOW_DEFAULT"
+        ],
+        "source": "289:         Note that the argument order here (variables then expression) is used\n290:         to emulate the Python ``lambda`` keyword. ``lambdify(x, expr)`` works\n291:         (roughly) like ``lambda x: expr``\n292:         (see :ref:`lambdify-how-it-works` below).\n293: \n294:     modules : str, optional\n295:         Specifies the numeric library to use.\n668:     Finally, step 3 is augmented with certain convenience operations, such as\n669:     the addition of a docstring.\n670: \n671:     Understanding how ``lambdify`` works can make it easier to avoid certain\n672:     gotchas when using it. For instance, a common mistake is to create a\n673:     lambdified function for one module (say, NumPy), and pass it objects from\n674:     another (say, a SymPy expression)."
+      },
+      {
+        "path": "sympy/core/function.py",
+        "symbols": [
+          "Subs.expr_free_symbols",
+          "BadArgumentsError",
+          "Subs.expr",
+          "Subs.free_symbols"
+        ],
+        "source": "2627:     >>> (x + y).expand(complex=True)\n2628:     re(x) + re(y) + I*im(x) + I*im(y)\n2629:     >>> cos(x).expand(complex=True)\n2630:     -I*sin(re(x))*sinh(im(x)) + cos(re(x))*cosh(im(x))\n2631: \n2632:     Note that this is just a wrapper around ``as_real_imag()``.  Most objects\n2633:     that wish to redefine ``_eval_expand_complex()`` should consider\n2765: \n2766:     You should only call ``_eval_expand_hint()`` methods directly if you are\n2767:     100% sure that the object has the method, as otherwise you are liable to\n2768:     get unexpected ``AttributeError``s.  Note, again, that you do not need to\n2769:     recursively apply the hint to args of your object: this is handled\n2770:     automatically by ``expand()``.  ``_eval_expand_hint()`` should\n2771:     generally not be used at all outside of an ``_eval_expand_hint()`` method."
+      },
+      {
+        "path": "sympy/functions/elementary/hyperbolic.py",
+        "symbols": [
+          "ReciprocalHyperbolicFunction._eval_is_extended_real",
+          "ReciprocalHyperbolicFunction._eval_rewrite_as_exp",
+          "ReciprocalHyperbolicFunction._eval_rewrite_as_tanh",
+          "ReciprocalHyperbolicFunction.as_real_imag"
+        ],
+        "source": "506:     r\"\"\"\n507:     tanh(x) is the hyperbolic tangent of x.\n508: \n509:     The hyperbolic tangent function is $\\frac{\\sinh(x)}{\\cosh(x)}$.\n510: \n511:     Examples\n512:     ========\n700:     r\"\"\"\n701:     coth(x) is the hyperbolic cotangent of x.\n702: \n703:     The hyperbolic cotangent function is $\\frac{\\cosh(x)}{\\sinh(x)}$.\n704: \n705:     Examples\n706:     ========"
+      },
+      {
+        "path": "sympy/core/relational.py",
+        "symbols": [
+          "Equality.binary_symbols",
+          "Relational.binary_symbols",
+          "Unequality.binary_symbols",
+          "Eq"
+        ],
+        "source": "450:     >>> _.doit()\n451:     False\n452:     >>> Eq(exp(x), exp(x).rewrite(cos))\n453:     Eq(exp(x), sinh(x) + cosh(x))\n454:     >>> simplify(_)\n455:     True\n456: \n984:        raise TypeError.  Thus, creating a chained inequality is not possible.\n985: \n986:            In Python, there is no way to override the ``and`` operator, or to\n987:            control how it short circuits, so it is impossible to make something\n988:            like ``x > y > z`` work.  There was a PEP to change this,\n989:            :pep:`335`, but it was officially closed in March, 2012.\n990: "
+      },
+      {
+        "path": "sympy/functions/elementary/piecewise.py",
+        "symbols": [
+          "Piecewise._eval_subs",
+          "Piecewise.as_expr_set_pairs",
+          "piecewise_simplify_arguments",
+          "ExprCondPair"
+        ],
+        "source": "68:         - The conds are evaluated in turn returning the first that is True.\n69:           If any of the evaluated conds are not determined explicitly False,\n70:           e.g. x < 1, the function is returned in symbolic form.\n71:         - If the function is evaluated at a place where all conditions are False,\n72:           nan will be returned.\n73:         - Pairs where the cond is explicitly False, will be removed.\n74: \n1233:                     other = [ei.subs(*e.args) for ei in other]\n1234:             cond = And(*(eqs + other))\n1235:             args[i] = args[i].func(expr, cond)\n1236:     # See if expressions valid for an Equal expression happens to evaluate\n1237:     # to the same function as in the next piecewise segment, see:\n1238:     # https://github.com/sympy/sympy/issues/8458\n1239:     prevexpr = None"
+      },
+      {
+        "path": "sympy/core/numbers.py",
+        "symbols": [
+          "Exp1.__int__",
+          "Exp1._eval_rewrite_as_sin",
+          "Float.__int__",
+          "One._eval_order"
+        ],
+        "source": "315:     if a < b:\n316:         a, b = b, a\n317: \n318:     # The algorithm works by using one or two digit division\n319:     # whenever possible. The outer loop will replace the\n320:     # pair (a, b) with a pair of shorter consecutive elements\n321:     # of the Euclidean gcd sequence until a and b\n2626:         if expt.is_extended_real is False:\n2627:             return S.NaN\n2628:         # infinities are already handled with pos and neg\n2629:         # tests above; now throw away leading numbers on Mul\n2630:         # exponent\n2631:         coeff, terms = expt.as_coeff_Mul()\n2632:         if coeff.is_negative:"
+      },
+      {
+        "path": "sympy/plotting/experimental_lambdify.py",
+        "symbols": [
+          "Lambdifier.sympy_atoms_namespace",
+          "Lambdifier.sympy_expression_namespace",
+          "experimental_lambdify",
+          "lambdify"
+        ],
+        "source": "297: \n298:     # Functions that are the same in numpy\n299:     numpy_functions_same = [\n300:         'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh', 'exp', 'log',\n301:         'sqrt', 'floor', 'conjugate',\n302:     ]\n303: \n334:     # Functions that are the same in math\n335:     math_functions_same = [\n336:         'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',\n337:         'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',\n338:         'exp', 'log', 'erf', 'sqrt', 'floor', 'factorial', 'gamma',\n339:     ]\n340: "
+      },
+      {
+        "path": "sympy/solvers/ode/ode.py",
+        "symbols": [
+          "_linear_2eq_order1_type6",
+          "_linear_2eq_order1_type7",
+          "_nonlinear_2eq_order1_type1",
+          "_nonlinear_2eq_order1_type2"
+        ],
+        "source": "249: \n250: from sympy.logic.boolalg import (BooleanAtom, BooleanTrue,\n251:                                 BooleanFalse)\n252: from sympy.functions import cos, cosh, exp, im, log, re, sin, sinh, sqrt, \\\n253:     atan2, conjugate, cbrt, besselj, bessely, airyai, airybi\n254: from sympy.functions.combinatorial.factorials import factorial\n255: from sympy.integrals.integrals import Integral, integrate\n781:             S = sols\n782:         elif isinstance(funcarg, (Subs, Derivative)):\n783:             if isinstance(funcarg, Subs):\n784:                 # Make sure it stays a subs. Otherwise subs below will produce\n785:                 # a different looking term.\n786:                 funcarg = funcarg.doit()\n787:             if isinstance(funcarg, Subs):"
+      },
+      {
+        "path": "sympy/integrals/meijerint.py",
+        "symbols": [
+          "_CoeffExpValueError",
+          "_create_lookup_table.make_log1",
+          "_create_lookup_table.make_log2",
+          "_create_lookup_table.make_log3"
+        ],
+        "source": "97:                 return arg <= 0\n98: \n99:     # Section 8.4.2\n100:     from sympy import (gamma, pi, cos, exp, re, sin, sinc, sqrt, sinh, cosh,\n101:                        factorial, log, erf, erfc, erfi, polar_lift)\n102:     # TODO this needs more polar_lift (c/f entry for exp)\n103:     add(Heaviside(t - b)*(t - b)**(a - 1), [a], [], [], [0], t/b,\n1706:         #   (or a similar expression with 1 and 0 exchanged ... pick the one\n1707:         #    which yields a well-defined function)\n1708:         # [R, section 5]\n1709:         # (Note that this dummy will immediately go away again, so we\n1710:         #  can safely pass S.One for ``expr``.)\n1711:         t = _dummy('t', 'meijerint-indefinite', S.One)\n1712: "
+      }
+    ],
+    "cards": [
+      {
+        "path": "sympy/simplify/trigsimp.py",
+        "symbols": [
+          "_is_Expr",
+          "_one",
+          "exptrigsimp.exp_trig",
+          "__trigsimp"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "10: from sympy.functions import sin, cos, exp, cosh, tanh, sinh, tan, cot, coth"
+      },
+      {
+        "path": "sympy/solvers/solveset.py",
+        "symbols": [
+          "NonlinearError",
+          "_SolveTrig1Error",
+          "_invert_real",
+          "_is_finite_with_finite_vars.assumptions"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "542:     >>> _is_function_class_equation(HyperbolicFunction, tanh(x) + sinh(x), x)"
+      },
+      {
+        "path": "sympy/simplify/simplify.py",
+        "symbols": [
+          "_real_to_rational",
+          "clear_coefficients",
+          "dotprodsimp.nonalg_subs_dummies",
+          "nsimplify.nsimplify_real"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "548:     expression. You can avoid this behavior by passing ``doit=False`` as"
+      },
+      {
+        "path": "sympy/core/basic.py",
+        "symbols": [
+          "Basic.expr_free_symbols",
+          "Basic._eval_subs",
+          "Basic._subs",
+          "Basic._subs.fallback"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "332:         from http://docs.python.org/dev/reference/datamodel.html#object.__hash__"
+      },
+      {
+        "path": "sympy/solvers/solvers.py",
+        "symbols": [
+          "_simple_dens",
+          "recast_to_symbols",
+          "solve._has_piecewise",
+          "_invert"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1585:                     # order so something like the following will work now without"
+      },
+      {
+        "path": "sympy/series/gruntz.py",
+        "symbols": [
+          "SubsSet",
+          "SubsSet.__getitem__",
+          "SubsSet.__init__",
+          "SubsSet.__repr__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "98: [user@localhost]: SYMPY_DEBUG=True ./bin/isympy"
+      },
+      {
+        "path": "sympy/interactive/session.py",
+        "symbols": [
+          "enable_automatic_int_sympification.my_run_cell",
+          "_make_message",
+          "enable_automatic_int_sympification",
+          "enable_automatic_symbols"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "25: just install the 'ipython' package and start isympy again."
+      },
+      {
+        "path": "sympy/integrals/risch.py",
+        "symbols": [
+          "DifferentialExtension._exp_part",
+          "DifferentialExtension._log_part",
+          "NonElementaryIntegralException",
+          "integrate_hyperexponential_polynomial"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "237:                 (sin, cos, cot, tan, sinh, cosh, coth, tanh): exp,"
+      },
+      {
+        "path": "sympy/core/sympify.py",
+        "symbols": [
+          "SympifyError",
+          "SympifyError.__init__",
+          "SympifyError.__str__",
+          "kernS._clear"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "140:     The sympification happens with access to everything that is loaded"
+      },
+      {
+        "path": "isympy.py",
+        "symbols": [
+          "main"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "149:     in the variable SYMPY_DEBUG within isympy."
+      },
+      {
+        "path": "sympy/core/evalf.py",
+        "symbols": [
+          "evalf_log",
+          "evalf_piecewise",
+          "evalf_subs",
+          "DEFAULT_MAXPREC"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1176:             # make sure that the desired precision has been reached, too."
+      },
+      {
+        "path": "sympy/integrals/integrals.py",
+        "symbols": [
+          "Integral.free_symbols",
+          "Integral",
+          "Integral.__getnewargs__",
+          "Integral.__new__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "746:         # check for regularity conditions (TODO), see issue 4215"
+      },
+      {
+        "path": "sympy/integrals/manualintegrate.py",
+        "symbols": [
+          "ExpRule",
+          "InverseHyperbolicRule",
+          "PiecewiseRule",
+          "_cache_dummy"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "624:         if isinstance(u, (sympy.sin, sympy.cos, sympy.exp, sympy.sinh, sympy.cosh)):"
+      },
+      {
+        "path": "sympy/core/mul.py",
+        "symbols": [
+          "Mul._eval_subs.base_exp",
+          "Mul._eval_is_algebraic_expr",
+          "Mul._eval_is_extended_real",
+          "Mul._eval_is_polynomial"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "491:         # this should only need to run twice; if it fails because"
+      },
+      {
+        "path": "sympy/concrete/summations.py",
+        "symbols": [
+          "Sum._eval_is_extended_real",
+          "Sum.reverse_order",
+          "Sum",
+          "Sum.__new__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "997:             # Piecewise conditions do not depend on the dummy summation variable,"
+      },
+      {
+        "path": "sympy/codegen/ast.py",
+        "symbols": [
+          "FloatBaseType",
+          "FloatType",
+          "FloatType._check",
+          "FloatType.cast_nocheck"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "210:             raise ValueError(\"Too many arguments (%d), expected at most %d\" % (len(args), len(cls.__slots__)))"
+      },
+      {
+        "path": "sympy/core/compatibility.py",
+        "symbols": [
+          "as_int",
+          "int_info",
+          "NotIterable",
+          "PY3"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "211:     sense. If anything that fails the test below should be included as"
+      },
+      {
+        "path": "sympy/polys/polytools.py",
+        "symbols": [
+          "GroebnerBasis.order",
+          "Poly._eval_subs",
+          "Poly._from_expr",
+          "Poly.as_expr"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "4399:             raise PolynomialError(\"Piecewise generators do not make sense\")"
+      },
+      {
+        "path": "sympy/integrals/transforms.py",
+        "symbols": [
+          "FourierTypeTransform",
+          "FourierTypeTransform._as_integral",
+          "FourierTypeTransform._compute_transform",
+          "FourierTypeTransform.a"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "836:                 exp, gamma, sin, cos, tan, cot, cosh, sinh, tanh,"
+      },
+      {
+        "path": "sympy/stats/rv.py",
+        "symbols": [
+          "RandomDomain.symbols",
+          "RandomIndexedSymbol.free_symbols",
+          "RandomSymbol._eval_is_real",
+          "RandomSymbol.free_symbols"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "625:         raise ValueError(\"Expression containing Random Variable expected, not %s\" % (expr))"
+      },
+      {
+        "path": "sympy/simplify/hyperexpand.py",
+        "symbols": [
+          "ReduceOrder",
+          "ReduceOrder.__new__",
+          "ReduceOrder.__str__",
+          "ReduceOrder._meijer"
+        ],
+        "distance": 1,
+        "via": "sympy/solvers/ode/ode.py",
+        "line": "69:         sinh, cosh, Chi, fresnels, fresnelc, polar_lift, exp_polar, floor, ceiling,"
+      },
+      {
+        "path": "sympy/utilities/codegen.py",
+        "symbols": [
+          "CCodeGen._declare_arguments",
+          "CodeGenArgumentListError",
+          "CodeGenArgumentListError.missing_args",
+          "CodeGenError"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "68:   translated into c. ccode(integrate(sin(x)/x, x)) does not make sense."
+      },
+      {
+        "path": "sympy/logic/boolalg.py",
+        "symbols": [
+          "And._eval_subs",
+          "Boolean.binary_symbols",
+          "ITE._eval_rewrite_as_Piecewise",
+          "Or._eval_subs"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "650:                 # We did change something so try again"
+      },
+      {
+        "path": "sympy/functions/special/hyper.py",
+        "symbols": [
+          "HyperRep_log1._expr_big",
+          "HyperRep_log1._expr_big_minus",
+          "HyperRep_log1._expr_small",
+          "HyperRep_log1._expr_small_minus"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "663:         # G(z**(1/r)). I am not sure what its intended use is, but we hijack it"
+      },
+      {
+        "path": "sympy/polys/rootoftools.py",
+        "symbols": [
+          "ComplexRootOf.clear_cache",
+          "ComplexRootOf._eval_is_real",
+          "ComplexRootOf._eval_subs",
+          "ComplexRootOf._real_roots"
+        ],
+        "distance": 1,
+        "via": "sympy/utilities/lambdify.py",
+        "line": "763:         most current values are shown. `clear_cache` will reset all"
+      },
+      {
+        "path": "sympy/core/add.py",
+        "symbols": [
+          "Add._eval_is_algebraic_expr",
+          "Add._eval_is_polynomial",
+          "Add._eval_subs",
+          "Add._matches_simple"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1112:         # We do need to make sure that term[0] stays in position 0, however."
+      },
+      {
+        "path": "sympy/simplify/radsimp.py",
+        "symbols": [
+          "collect.make_expression",
+          "collect.parse_expression",
+          "_split_gcd",
+          "collect"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1050:        This function will also work fine with assumptions:"
+      },
+      {
+        "path": "sympy/core/power.py",
+        "symbols": [
+          "Pow._eval_expand_power_exp",
+          "Pow._eval_is_algebraic._is_one",
+          "Pow._eval_is_algebraic_expr",
+          "Pow._eval_is_extended_real"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1534:         # make sure the expression to be matched is an Expr"
+      },
+      {
+        "path": "sympy/solvers/ode/subscheck.py",
+        "symbols": [
+          "checkodesol",
+          "checksysodesol",
+          "checksysodesol._sympify",
+          "sub_func_doit"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "198:             # Second pass. If we cannot substitute f, try seeing if the nth"
+      },
+      {
+        "path": "sympy/__init__.py",
+        "symbols": [
+          "SYMPY_DEBUG",
+          "__sympy_debug",
+          "__all__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "117:         LambertW, sinh, cosh, tanh, coth, sech, csch, asinh, acosh, atanh,"
+      },
+      {
+        "path": "sympy/solvers/ode/systems.py",
+        "symbols": [
+          "_first_order_type5_6_subs",
+          "_second_order_subs_type1",
+          "_second_order_subs_type2",
+          "ODEOrderError"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "10: from sympy.functions import (exp, im, cos, sin, re, Piecewise,"
+      },
+      {
+        "path": "sympy/matrices/matrices.py",
+        "symbols": [
+          "MatrixBase.LUdecomposition_Simple",
+          "MatrixBase._eval_matrix_exp_jblock",
+          "MatrixBase._eval_matrix_log_jblock",
+          "MatrixBase.exp"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "540:         # sure all valid combinations work, but everything else fails:"
+      },
+      {
+        "path": "sympy/printing/rust.py",
+        "symbols": [
+          "RustCodePrinter._print_Exp1",
+          "RustCodePrinter._print_Float",
+          "RustCodePrinter._print_Piecewise",
+          "known_functions"
+        ],
+        "distance": 2,
+        "via": "sympy/core/__init__.py",
+        "line": "17: # * generate generic code and use trait to make sure they have specific methods"
+      },
+      {
+        "path": "sympy/printing/codeprinter.py",
+        "symbols": [
+          "AssignmentError",
+          "CodePrinter._get_expression_indices",
+          "CodePrinter._print_Exp1",
+          "CodePrinter"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "313:             # Here we modify Piecewise so each expression is now"
+      },
+      {
+        "path": "sympy/parsing/sympy_parser.py",
+        "symbols": [
+          "_apply_functions",
+          "eval_expr",
+          "parse_expr",
+          "split_symbols"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "375:     For instance, to retain the default behavior but avoid splitting certain"
+      },
+      {
+        "path": "sympy/simplify/fu.py",
+        "symbols": [
+          "trig_split.pow_cos_sin",
+          "CTR1",
+          "CTR2",
+          "CTR3"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "16:     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)"
+      },
+      {
+        "path": "sympy/matrices/eigen.py",
+        "symbols": [
+          "_eigenvects_sympy",
+          "eigenvals_error_message",
+          "_bidiagonal_decmp_hholder",
+          "_bidiagonal_decomposition"
+        ],
+        "distance": 1,
+        "via": "sympy/core/numbers.py",
+        "line": "433:     eigenvectors to avoid calculating them again in functions like"
+      },
+      {
+        "path": "sympy/simplify/gammasimp.py",
+        "symbols": [
+          "_gammasimp",
+          "_gammasimp.rule",
+          "_gammasimp.rule_gamma",
+          "_gammasimp.rule_gamma.explicate"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "23:     The algorithm works by rewriting all gamma functions as expressions"
+      },
+      {
+        "path": "sympy/printing/julia.py",
+        "symbols": [
+          "JuliaCodePrinter._print_Exp1",
+          "JuliaCodePrinter._print_Piecewise",
+          "JuliaCodePrinter",
+          "JuliaCodePrinter.__init__"
+        ],
+        "distance": 1,
+        "via": "sympy/functions/elementary/piecewise.py",
+        "line": "24:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"sech\", \"csch\","
+      },
+      {
+        "path": "sympy/integrals/prde.py",
+        "symbols": [
+          "is_log_deriv_k_t_radical",
+          "is_log_deriv_k_t_radical_in_field",
+          "parametric_log_deriv",
+          "parametric_log_deriv_heu"
+        ],
+        "distance": 2,
+        "via": "sympy/core/__init__.py",
+        "line": "1090:     seeing exactly what elements of k(t) produce u."
+      },
+      {
+        "path": "sympy/core/operations.py",
+        "symbols": [
+          "AssocOp.make_args",
+          "LatticeOp.make_args",
+          "AssocOp",
+          "AssocOp.__new__"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "132:            simply removing one or more args. If, for example, modifications,"
+      },
+      {
+        "path": "sympy/printing/octave.py",
+        "symbols": [
+          "OctaveCodePrinter._one_or_two_reversed_args",
+          "OctaveCodePrinter._print_Exp1",
+          "OctaveCodePrinter._print_Piecewise",
+          "OctaveCodePrinter"
+        ],
+        "distance": 1,
+        "via": "sympy/functions/elementary/piecewise.py",
+        "line": "25:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"csch\", \"sech\","
+      },
+      {
+        "path": "sympy/printing/theanocode.py",
+        "symbols": [
+          "TheanoPrinter._print_Piecewise",
+          "global_cache",
+          "TheanoPrinter",
+          "TheanoPrinter.__init__"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "261:         data type, dimension, and broadcasting behavior of the Theano variables"
+      },
+      {
+        "path": "release/fabfile.py",
+        "symbols": [
+          "get_sympy_short_version",
+          "get_sympy_version",
+          "checkout_cache",
+          "get_previous_version_tag"
+        ],
+        "distance": null,
+        "via": null,
+        "line": "656:     # In particular, it goes back in the tag history and finds the most recent"
+      },
+      {
+        "path": "sympy/printing/rcode.py",
+        "symbols": [
+          "RCodePrinter._print_Exp1",
+          "RCodePrinter._print_Piecewise",
+          "known_functions",
+          "RCodePrinter"
+        ],
+        "distance": 1,
+        "via": "sympy/core/relational.py",
+        "line": "188:         #    # Here we modify Piecewise so each expression is now"
+      },
+      {
+        "path": "sympy/interactive/printing.py",
+        "symbols": [
+          "_init_python_printing",
+          "_init_python_printing._displayhook",
+          "NO_GLOBAL",
+          "_init_ipython_printing"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "131:             except TypeError: #  Old IPython version without color and scale"
+      },
+      {
+        "path": "sympy/functions/special/delta_functions.py",
+        "symbols": [
+          "DiracDelta._eval_rewrite_as_Piecewise",
+          "DiracDelta.is_simple",
+          "Heaviside._eval_rewrite_as_Piecewise",
+          "DiracDelta"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "27:     DiracDelta only makes sense in definite integrals, and in particular,"
+      },
+      {
+        "path": "sympy/printing/fortran.py",
+        "symbols": [
+          "FCodePrinter._print_Float",
+          "FCodePrinter._print_Piecewise",
+          "FCodePrinter._print_Type",
+          "FCodePrinter._print_int"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "254:             raise NotImplementedError(\"Using Piecewise as an expression using \""
+      },
+      {
+        "path": "sympy/assumptions/assume.py",
+        "symbols": [
+          "AssumptionsContext",
+          "AssumptionsContext._sympystr",
+          "AssumptionsContext.add",
+          "AppliedPredicate.arguments"
+        ],
+        "distance": 2,
+        "via": "sympy/core/symbol.py",
+        "line": "42:     AssumptionsContext({Q.real(x)})"
+      },
+      {
+        "path": "sympy/printing/tensorflow.py",
+        "symbols": [
+          "TensorflowPrinter._print_Piecewise",
+          "TensorflowPrinter",
+          "TensorflowPrinter.__init__",
+          "TensorflowPrinter._get_letter_generator_for_einsum"
+        ],
+        "distance": 1,
+        "via": "sympy/utilities/lambdify.py",
+        "line": "144:             tensorflow_piecewise = \"tensorflow.where\""
+      },
+      {
+        "path": "sympy/categories/diagram_drawing.py",
+        "symbols": [
+          "DiagramGrid._sequential_layout.place_objects",
+          "ArrowStringDescription",
+          "ArrowStringDescription.__init__",
+          "ArrowStringDescription.__str__"
+        ],
+        "distance": 2,
+        "via": "sympy/core/__init__.py",
+        "line": "662:         # We now know where to place the other vertex of the"
+      },
+      {
+        "path": "sympy/physics/continuum_mechanics/beam.py",
+        "symbols": [
+          "Beam._handle_end",
+          "Beam.boundary_conditions",
+          "Beam3D.boundary_conditions",
+          "Beam"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "360:         point. There are two simple supports below the beam. One at the end"
+      },
+      {
+        "path": "sympy/printing/jscode.py",
+        "symbols": [
+          "JavascriptCodePrinter._print_Exp1",
+          "JavascriptCodePrinter._print_Piecewise",
+          "known_functions",
+          "JavascriptCodePrinter"
+        ],
+        "distance": 2,
+        "via": "sympy/__init__.py",
+        "line": "150:             raise ValueError(\"All Piecewise expressions must contain an \""
+      },
+      {
+        "path": "sympy/functions/combinatorial/numbers.py",
+        "symbols": [
+          "_AOP_product",
+          "_ITEMS",
+          "_M",
+          "_MultisetHistogram"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "76:     mr functions given in sympy/sympy/ntheory/primetest.py will produce wrong results for each and every"
+      },
+      {
+        "path": "sympy/solvers/bivariate.py",
+        "symbols": [
+          "_solve_lambert._solve_even_degree_expr",
+          "bivariate_type",
+          "bivariate_type.ok",
+          "_filtered_gens"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "203:       be solved before getting here) then log of both sides gives"
+      },
+      {
+        "path": "sympy/matrices/determinant.py",
+        "symbols": [
+          "_adjugate",
+          "_berkowitz_toeplitz_matrix",
+          "_berkowitz_toeplitz_matrix.entry",
+          "_berkowitz_vector"
+        ],
+        "distance": 1,
+        "via": "sympy/core/numbers.py",
+        "line": "258:         without division in the ground domain."
+      },
+      {
+        "path": "sympy/polys/polyroots.py",
+        "symbols": [
+          "_integer_basis",
+          "_inv_totient_estimate",
+          "_quintic_simplify",
+          "_roots_quartic_euler"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "625:             # Again storing away the exact number and using"
+      },
+      {
+        "path": "sympy/utilities/enumerative.py",
+        "symbols": [
+          "MultisetPartitionTraverser",
+          "MultisetPartitionTraverser.__init__",
+          "MultisetPartitionTraverser._initialize_enumeration",
+          "MultisetPartitionTraverser.count_partitions"
+        ],
+        "distance": 2,
+        "via": "sympy/utilities/iterables.py",
+        "line": "1019:         the other hand, the cache built up from one count run can"
+      },
+      {
+        "path": "sympy/utilities/iterables.py",
+        "symbols": [
+          "filter_symbols",
+          "numbered_symbols",
+          "_iproduct2",
+          "_iproduct2.append"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "1281:     obtain lexicographically minimal string/list/tuple, etc."
+      },
+      {
+        "path": "sympy/plotting/plot.py",
+        "symbols": [
+          "check_arguments",
+          "BaseBackend",
+          "BaseBackend.__init__",
+          "BaseBackend.close"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "1600:     #   workaround for `lambdify` in `.experimental_lambdify` fails"
+      },
+      {
+        "path": "sympy/ntheory/factor_.py",
+        "symbols": [
+          "core",
+          "trial_int_msg",
+          "MERSENNES",
+          "MERSENNE_PRIME_EXPONENTS"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "790:     # it looks weird, but it's right: primes run [2, B]"
+      },
+      {
+        "path": "sympy/core/cache.py",
+        "symbols": [
+          "_cache.clear_cache",
+          "clear_cache",
+          "CACHE",
+          "USE_CACHE"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "62:         set environment variable SYMPY_USE_CACHE to 'debug'"
+      },
+      {
+        "path": "sympy/matrices/common.py",
+        "symbols": [
+          "MatrixError",
+          "MatrixOperations._eval_as_real_imag",
+          "MatrixOperations.as_real_imag",
+          "MatrixOperations.subs"
+        ],
+        "distance": 1,
+        "via": "sympy/core/expr.py",
+        "line": "2131:             from applying the product of cycles. The direction how the"
+      },
+      {
+        "path": "sympy/calculus/finite_diff.py",
+        "symbols": [
+          "_as_finite_diff",
+          "apply_finite_diff",
+          "as_finite_diff",
+          "differentiate_finite"
+        ],
+        "distance": 1,
+        "via": "sympy/core/function.py",
+        "line": "254:     Only supply so many points you think makes sense"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": 1,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/solvers/solvers.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/solvers/solvers.py",
+      "name": "sympy.solvers.solvers",
+      "line": 614,
+      "source": "            from sympy.solvers.solvers import denoms",
+      "symbols": [
+        "_simple_dens",
+        "recast_to_symbols",
+        "solve._has_piecewise",
+        "_invert"
+      ],
+      "line_hint": "1585:                     # order so something like the following will work now without"
+    },
+    {
+      "id": 2,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/trigsimp.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/trigsimp.py",
+      "name": "sympy.simplify.trigsimp",
+      "line": 3676,
+      "source": "        from sympy.simplify import trigsimp",
+      "symbols": [
+        "_is_Expr",
+        "_one",
+        "exptrigsimp.exp_trig",
+        "__trigsimp"
+      ],
+      "line_hint": "10: from sympy.functions import sin, cos, exp, cosh, tanh, sinh, tan, cot, coth"
+    },
+    {
+      "id": 3,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/solvers/solveset.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/solvers/solveset.py",
+      "name": "sympy.solvers.solveset",
+      "line": 928,
+      "source": "        from sympy.solvers.solveset import solveset",
+      "symbols": [
+        "NonlinearError",
+        "_SolveTrig1Error",
+        "_invert_real",
+        "_is_finite_with_finite_vars.assumptions"
+      ],
+      "line_hint": "542:     >>> _is_function_class_equation(HyperbolicFunction, tanh(x) + sinh(x), x)"
+    },
+    {
+      "id": 4,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/simplify.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/simplify.py",
+      "name": "sympy.simplify.simplify",
+      "line": 728,
+      "source": "        from sympy.simplify.simplify import nsimplify, simplify",
+      "symbols": [
+        "_real_to_rational",
+        "clear_coefficients",
+        "dotprodsimp.nonalg_subs_dummies",
+        "nsimplify.nsimplify_real"
+      ],
+      "line_hint": "548:     expression. You can avoid this behavior by passing ``doit=False`` as"
+    },
+    {
+      "id": 5,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/series/gruntz.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/series/gruntz.py",
+      "name": "sympy.series.gruntz",
+      "line": 3151,
+      "source": "        from sympy.series.gruntz import mrv, rewrite",
+      "symbols": [
+        "SubsSet",
+        "SubsSet.__getitem__",
+        "SubsSet.__init__",
+        "SubsSet.__repr__"
+      ],
+      "line_hint": "98: [user@localhost]: SYMPY_DEBUG=True ./bin/isympy"
+    },
+    {
+      "id": 6,
+      "from": "sympy/core/function.py",
+      "path": "sympy/integrals/risch.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/risch.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 29,
+      "source": "from sympy.core.function import Lambda",
+      "symbols": [
+        "DifferentialExtension._exp_part",
+        "DifferentialExtension._log_part",
+        "NonElementaryIntegralException",
+        "integrate_hyperexponential_polynomial"
+      ],
+      "line_hint": "237:                 (sin, cos, cot, tan, sinh, cosh, coth, tanh): exp,"
+    },
+    {
+      "id": 7,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/basic.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/basic.py",
+      "name": "sympy.core.basic",
+      "line": 6,
+      "source": "from .basic import Basic, Atom",
+      "symbols": [
+        "Basic.expr_free_symbols",
+        "Basic._eval_subs",
+        "Basic._subs",
+        "Basic._subs.fallback"
+      ],
+      "line_hint": "332:         from http://docs.python.org/dev/reference/datamodel.html#object.__hash__"
+    },
+    {
+      "id": 8,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/integrals/integrals.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/integrals.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 6,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "Integral.free_symbols",
+        "Integral",
+        "Integral.__getnewargs__",
+        "Integral.__new__"
+      ],
+      "line_hint": "746:         # check for regularity conditions (TODO), see issue 4215"
+    },
+    {
+      "id": 9,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/sympify.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/sympify.py",
+      "name": "sympy.core.sympify",
+      "line": 5,
+      "source": "from .sympify import sympify, _sympify, SympifyError",
+      "symbols": [
+        "SympifyError",
+        "SympifyError.__init__",
+        "SympifyError.__str__",
+        "kernS._clear"
+      ],
+      "line_hint": "140:     The sympification happens with access to everything that is loaded"
+    },
+    {
+      "id": 10,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/evalf.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/evalf.py",
+      "name": "sympy.core.evalf",
+      "line": 8,
+      "source": "from .evalf import EvalfMixin, pure_complex",
+      "symbols": [
+        "evalf_log",
+        "evalf_piecewise",
+        "evalf_subs",
+        "DEFAULT_MAXPREC"
+      ],
+      "line_hint": "1176:             # make sure that the desired precision has been reached, too."
+    },
+    {
+      "id": 11,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/mul.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/mul.py",
+      "name": "sympy.core.mul",
+      "line": 1191,
+      "source": "        from .mul import Mul",
+      "symbols": [
+        "Mul._eval_subs.base_exp",
+        "Mul._eval_is_algebraic_expr",
+        "Mul._eval_is_extended_real",
+        "Mul._eval_is_polynomial"
+      ],
+      "line_hint": "491:         # this should only need to run twice; if it fails because"
+    },
+    {
+      "id": 12,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/integrals/manualintegrate.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/manualintegrate.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 29,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "ExpRule",
+        "InverseHyperbolicRule",
+        "PiecewiseRule",
+        "_cache_dummy"
+      ],
+      "line_hint": "624:         if isinstance(u, (sympy.sin, sympy.cos, sympy.exp, sympy.sinh, sympy.cosh)):"
+    },
+    {
+      "id": 13,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/compatibility.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/compatibility.py",
+      "name": "sympy.core.compatibility",
+      "line": 11,
+      "source": "from .compatibility import as_int, default_sort_key",
+      "symbols": [
+        "as_int",
+        "int_info",
+        "NotIterable",
+        "PY3"
+      ],
+      "line_hint": "211:     sense. If anything that fails the test below should be included as"
+    },
+    {
+      "id": 14,
+      "from": "sympy/core/function.py",
+      "path": "sympy/concrete/summations.py",
+      "direction": "imported_by",
+      "importer": "sympy/concrete/summations.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 7,
+      "source": "from sympy.core.function import Derivative",
+      "symbols": [
+        "Sum._eval_is_extended_real",
+        "Sum.reverse_order",
+        "Sum",
+        "Sum.__new__"
+      ],
+      "line_hint": "997:             # Piecewise conditions do not depend on the dummy summation variable,"
+    },
+    {
+      "id": 15,
+      "from": "sympy/utilities/lambdify.py",
+      "path": "sympy/polys/rootoftools.py",
+      "direction": "imported_by",
+      "importer": "sympy/polys/rootoftools.py",
+      "imported": "sympy/utilities/lambdify.py",
+      "name": "sympy.utilities.lambdify",
+      "line": 25,
+      "source": "from sympy.utilities import lambdify, public, sift, numbered_symbols",
+      "symbols": [
+        "ComplexRootOf.clear_cache",
+        "ComplexRootOf._eval_is_real",
+        "ComplexRootOf._eval_subs",
+        "ComplexRootOf._real_roots"
+      ],
+      "line_hint": "763:         most current values are shown. `clear_cache` will reset all"
+    },
+    {
+      "id": 16,
+      "from": "sympy/core/function.py",
+      "path": "sympy/solvers/ode/subscheck.py",
+      "direction": "imported_by",
+      "importer": "sympy/solvers/ode/subscheck.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 3,
+      "source": "from sympy.core.function import (Derivative, AppliedUndef, diff)",
+      "symbols": [
+        "checkodesol",
+        "checksysodesol",
+        "checksysodesol._sympify",
+        "sub_func_doit"
+      ],
+      "line_hint": "198:             # Second pass. If we cannot substitute f, try seeing if the nth"
+    },
+    {
+      "id": 17,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/__init__.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/__init__.py",
+      "name": "sympy",
+      "line": 199,
+      "source": "        from sympy import Abs",
+      "symbols": [
+        "SYMPY_DEBUG",
+        "__sympy_debug",
+        "__all__"
+      ],
+      "line_hint": "117:         LambertW, sinh, cosh, tanh, coth, sech, csch, asinh, acosh, atanh,"
+    },
+    {
+      "id": 18,
+      "from": "sympy/core/function.py",
+      "path": "sympy/logic/boolalg.py",
+      "direction": "imports",
+      "importer": "sympy/core/function.py",
+      "imported": "sympy/logic/boolalg.py",
+      "name": "sympy.logic.boolalg",
+      "line": 3147,
+      "source": "    from sympy.logic.boolalg import BooleanFunction",
+      "symbols": [
+        "And._eval_subs",
+        "Boolean.binary_symbols",
+        "ITE._eval_rewrite_as_Piecewise",
+        "Or._eval_subs"
+      ],
+      "line_hint": "650:                 # We did change something so try again"
+    },
+    {
+      "id": 19,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/radsimp.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/radsimp.py",
+      "name": "sympy.simplify.radsimp",
+      "line": 3555,
+      "source": "        from sympy.simplify.radsimp import fraction",
+      "symbols": [
+        "collect.make_expression",
+        "collect.parse_expression",
+        "_split_gcd",
+        "collect"
+      ],
+      "line_hint": "1050:        This function will also work fine with assumptions:"
+    },
+    {
+      "id": 20,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/codegen/ast.py",
+      "direction": "imported_by",
+      "importer": "sympy/codegen/ast.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 134,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "FloatBaseType",
+        "FloatType",
+        "FloatType._check",
+        "FloatType.cast_nocheck"
+      ],
+      "line_hint": "210:             raise ValueError(\"Too many arguments (%d), expected at most %d\" % (len(args), len(cls.__slots__)))"
+    },
+    {
+      "id": 21,
+      "from": "sympy/solvers/ode/ode.py",
+      "path": "sympy/simplify/hyperexpand.py",
+      "direction": "imports",
+      "importer": "sympy/solvers/ode/ode.py",
+      "imported": "sympy/simplify/hyperexpand.py",
+      "name": "sympy.simplify.hyperexpand",
+      "line": 1563,
+      "source": "    from sympy.simplify.hyperexpand import hyperexpand",
+      "symbols": [
+        "ReduceOrder",
+        "ReduceOrder.__new__",
+        "ReduceOrder.__str__",
+        "ReduceOrder._meijer"
+      ],
+      "line_hint": "69:         sinh, cosh, Chi, fresnels, fresnelc, polar_lift, exp_polar, floor, ceiling,"
+    },
+    {
+      "id": 22,
+      "from": "sympy/core/function.py",
+      "path": "sympy/integrals/transforms.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/transforms.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 6,
+      "source": "from sympy.core.function import Function",
+      "symbols": [
+        "FourierTypeTransform",
+        "FourierTypeTransform._as_integral",
+        "FourierTypeTransform._compute_transform",
+        "FourierTypeTransform.a"
+      ],
+      "line_hint": "836:                 exp, gamma, sin, cos, tan, cot, cosh, sinh, tanh,"
+    },
+    {
+      "id": 23,
+      "from": "sympy/core/numbers.py",
+      "path": "sympy/matrices/determinant.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/determinant.py",
+      "imported": "sympy/core/numbers.py",
+      "name": "sympy.core.numbers",
+      "line": 3,
+      "source": "from sympy.core.numbers import Float, Integer",
+      "symbols": [
+        "_adjugate",
+        "_berkowitz_toeplitz_matrix",
+        "_berkowitz_toeplitz_matrix.entry",
+        "_berkowitz_vector"
+      ],
+      "line_hint": "258:         without division in the ground domain."
+    },
+    {
+      "id": 24,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/stats/rv.py",
+      "direction": "imported_by",
+      "importer": "sympy/stats/rv.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 23,
+      "source": "from sympy.core.relational import Relational",
+      "symbols": [
+        "RandomDomain.symbols",
+        "RandomIndexedSymbol.free_symbols",
+        "RandomSymbol._eval_is_real",
+        "RandomSymbol.free_symbols"
+      ],
+      "line_hint": "625:         raise ValueError(\"Expression containing Random Variable expected, not %s\" % (expr))"
+    },
+    {
+      "id": 25,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/power.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/power.py",
+      "name": "sympy.core.power",
+      "line": 4069,
+      "source": "from .power import Pow",
+      "symbols": [
+        "Pow._eval_expand_power_exp",
+        "Pow._eval_is_algebraic._is_one",
+        "Pow._eval_is_algebraic_expr",
+        "Pow._eval_is_extended_real"
+      ],
+      "line_hint": "1534:         # make sure the expression to be matched is an Expr"
+    },
+    {
+      "id": 26,
+      "from": "sympy/core/numbers.py",
+      "path": "sympy/matrices/eigen.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/eigen.py",
+      "imported": "sympy/core/numbers.py",
+      "name": "sympy.core.numbers",
+      "line": 10,
+      "source": "from sympy.core.numbers import Float",
+      "symbols": [
+        "_eigenvects_sympy",
+        "eigenvals_error_message",
+        "_bidiagonal_decmp_hholder",
+        "_bidiagonal_decomposition"
+      ],
+      "line_hint": "433:     eigenvectors to avoid calculating them again in functions like"
+    },
+    {
+      "id": 27,
+      "from": "sympy/core/function.py",
+      "path": "sympy/polys/polyroots.py",
+      "direction": "imported_by",
+      "importer": "sympy/polys/polyroots.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 10,
+      "source": "from sympy.core.function import _mexpand",
+      "symbols": [
+        "_integer_basis",
+        "_inv_totient_estimate",
+        "_quintic_simplify",
+        "_roots_quartic_euler"
+      ],
+      "line_hint": "625:             # Again storing away the exact number and using"
+    },
+    {
+      "id": 28,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/matrices.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/matrices.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 8,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "MatrixBase.LUdecomposition_Simple",
+        "MatrixBase._eval_matrix_exp_jblock",
+        "MatrixBase._eval_matrix_log_jblock",
+        "MatrixBase.exp"
+      ],
+      "line_hint": "540:         # sure all valid combinations work, but everything else fails:"
+    },
+    {
+      "id": 29,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/polys/polytools.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/polys/polytools.py",
+      "name": "sympy.polys.polytools",
+      "line": 3717,
+      "source": "        from sympy.polys.polytools import invert",
+      "symbols": [
+        "GroebnerBasis.order",
+        "Poly._eval_subs",
+        "Poly._from_expr",
+        "Poly.as_expr"
+      ],
+      "line_hint": "4399:             raise PolynomialError(\"Piecewise generators do not make sense\")"
+    },
+    {
+      "id": 30,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/utilities/iterables.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/utilities/iterables.py",
+      "name": "sympy.utilities.iterables",
+      "line": 1860,
+      "source": "        from sympy.utilities.iterables import sift",
+      "symbols": [
+        "filter_symbols",
+        "numbered_symbols",
+        "_iproduct2",
+        "_iproduct2.append"
+      ],
+      "line_hint": "1281:     obtain lexicographically minimal string/list/tuple, etc."
+    },
+    {
+      "id": 31,
+      "from": "sympy/core/function.py",
+      "path": "sympy/solvers/ode/systems.py",
+      "direction": "imported_by",
+      "importer": "sympy/solvers/ode/systems.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 8,
+      "source": "from sympy.core.function import (expand_mul, expand, Derivative,",
+      "symbols": [
+        "_first_order_type5_6_subs",
+        "_second_order_subs_type1",
+        "_second_order_subs_type2",
+        "ODEOrderError"
+      ],
+      "line_hint": "10: from sympy.functions import (exp, im, cos, sin, re, Piecewise,"
+    },
+    {
+      "id": 32,
+      "from": "sympy/core/function.py",
+      "path": "sympy/plotting/plot.py",
+      "direction": "imported_by",
+      "importer": "sympy/plotting/plot.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 30,
+      "source": "from sympy.core.function import arity",
+      "symbols": [
+        "check_arguments",
+        "BaseBackend",
+        "BaseBackend.__init__",
+        "BaseBackend.close"
+      ],
+      "line_hint": "1600:     #   workaround for `lambdify` in `.experimental_lambdify` fails"
+    },
+    {
+      "id": 33,
+      "from": "sympy/core/function.py",
+      "path": "sympy/functions/special/delta_functions.py",
+      "direction": "imported_by",
+      "importer": "sympy/functions/special/delta_functions.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 3,
+      "source": "from sympy.core.function import Function, ArgumentIndexError",
+      "symbols": [
+        "DiracDelta._eval_rewrite_as_Piecewise",
+        "DiracDelta.is_simple",
+        "Heaviside._eval_rewrite_as_Piecewise",
+        "DiracDelta"
+      ],
+      "line_hint": "27:     DiracDelta only makes sense in definite integrals, and in particular,"
+    },
+    {
+      "id": 34,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/ntheory/factor_.py",
+      "direction": "imported_by",
+      "importer": "sympy/ntheory/factor_.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 13,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "core",
+        "trial_int_msg",
+        "MERSENNES",
+        "MERSENNE_PRIME_EXPONENTS"
+      ],
+      "line_hint": "790:     # it looks weird, but it's right: primes run [2, B]"
+    },
+    {
+      "id": 35,
+      "from": "sympy/core/function.py",
+      "path": "sympy/functions/special/hyper.py",
+      "direction": "imported_by",
+      "importer": "sympy/functions/special/hyper.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 5,
+      "source": "from sympy.core.function import Function, Derivative, ArgumentIndexError",
+      "symbols": [
+        "HyperRep_log1._expr_big",
+        "HyperRep_log1._expr_big_minus",
+        "HyperRep_log1._expr_small",
+        "HyperRep_log1._expr_small_minus"
+      ],
+      "line_hint": "663:         # G(z**(1/r)). I am not sure what its intended use is, but we hijack it"
+    },
+    {
+      "id": 36,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/common.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/matrices/common.py",
+      "name": "sympy.matrices.common",
+      "line": 3898,
+      "source": "        from sympy.matrices.common import MatrixCommon",
+      "symbols": [
+        "MatrixError",
+        "MatrixOperations._eval_as_real_imag",
+        "MatrixOperations.as_real_imag",
+        "MatrixOperations.subs"
+      ],
+      "line_hint": "2131:             from applying the product of cycles. The direction how the"
+    },
+    {
+      "id": 37,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/add.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/add.py",
+      "name": "sympy.core.add",
+      "line": 1190,
+      "source": "        from .add import Add",
+      "symbols": [
+        "Add._eval_is_algebraic_expr",
+        "Add._eval_is_polynomial",
+        "Add._eval_subs",
+        "Add._matches_simple"
+      ],
+      "line_hint": "1112:         # We do need to make sure that term[0] stays in position 0, however."
+    },
+    {
+      "id": 38,
+      "from": "sympy/core/function.py",
+      "path": "sympy/printing/codeprinter.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/codeprinter.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 8,
+      "source": "from sympy.core.function import Lambda",
+      "symbols": [
+        "AssignmentError",
+        "CodePrinter._get_expression_indices",
+        "CodePrinter._print_Exp1",
+        "CodePrinter"
+      ],
+      "line_hint": "313:             # Here we modify Piecewise so each expression is now"
+    },
+    {
+      "id": 39,
+      "from": "sympy/core/function.py",
+      "path": "sympy/calculus/finite_diff.py",
+      "direction": "imports",
+      "importer": "sympy/core/function.py",
+      "imported": "sympy/calculus/finite_diff.py",
+      "name": "sympy.calculus.finite_diff",
+      "line": 1923,
+      "source": "        from ..calculus.finite_diff import _as_finite_diff",
+      "symbols": [
+        "_as_finite_diff",
+        "apply_finite_diff",
+        "as_finite_diff",
+        "differentiate_finite"
+      ],
+      "line_hint": "254:     Only supply so many points you think makes sense"
+    },
+    {
+      "id": 40,
+      "from": "sympy/core/numbers.py",
+      "path": "sympy/polys/ring_series.py",
+      "direction": "imported_by",
+      "importer": "sympy/polys/ring_series.py",
+      "imported": "sympy/core/numbers.py",
+      "name": "sympy.core.numbers",
+      "line": 51,
+      "source": "from sympy.core.numbers import Rational, igcd",
+      "symbols": [
+        "_exp1",
+        "_tanh",
+        "rs_cos_sin",
+        "rs_cosh"
+      ],
+      "line_hint": "53: from sympy.functions import sin, cos, tan, atan, exp, atanh, tanh, log, ceiling"
+    },
+    {
+      "id": 41,
+      "from": "sympy/functions/elementary/hyperbolic.py",
+      "path": "sympy/utilities/matchpy_connector.py",
+      "direction": "imported_by",
+      "importer": "sympy/utilities/matchpy_connector.py",
+      "imported": "sympy/functions/elementary/hyperbolic.py",
+      "name": "sympy.functions.elementary.hyperbolic",
+      "line": 11,
+      "source": "from sympy.functions.elementary.hyperbolic import acosh, asinh, atanh, acoth, acsch, asech, cosh, sinh, tanh, coth, sech, csch",
+      "symbols": [
+        "Replacer",
+        "Replacer.__init__",
+        "Replacer._get_custom_constraint",
+        "Replacer._get_custom_constraint_nonfalse"
+      ],
+      "line_hint": "11: from sympy.functions.elementary.hyperbolic import acosh, asinh, atanh, acoth, acsch, asech, cosh, sinh, tanh, coth, sech, csch"
+    },
+    {
+      "id": 42,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/fu.py",
+      "direction": "imported_by",
+      "importer": "sympy/simplify/fu.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 6,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "trig_split.pow_cos_sin",
+        "CTR1",
+        "CTR2",
+        "CTR3"
+      ],
+      "line_hint": "16:     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)"
+    },
+    {
+      "id": 43,
+      "from": "sympy/core/function.py",
+      "path": "sympy/parsing/sympy_parser.py",
+      "direction": "imported_by",
+      "importer": "sympy/parsing/sympy_parser.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 16,
+      "source": "from sympy.core.function import arity",
+      "symbols": [
+        "_apply_functions",
+        "eval_expr",
+        "parse_expr",
+        "split_symbols"
+      ],
+      "line_hint": "375:     For instance, to retain the default behavior but avoid splitting certain"
+    },
+    {
+      "id": 44,
+      "from": "sympy/functions/elementary/piecewise.py",
+      "path": "sympy/printing/julia.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/julia.py",
+      "imported": "sympy/functions/elementary/piecewise.py",
+      "name": "sympy.functions.elementary.piecewise",
+      "line": 266,
+      "source": "        from sympy.functions.elementary.piecewise import Piecewise",
+      "symbols": [
+        "JuliaCodePrinter._print_Exp1",
+        "JuliaCodePrinter._print_Piecewise",
+        "JuliaCodePrinter",
+        "JuliaCodePrinter.__init__"
+      ],
+      "line_hint": "24:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"sech\", \"csch\","
+    },
+    {
+      "id": 45,
+      "from": "sympy/functions/elementary/piecewise.py",
+      "path": "sympy/printing/octave.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/octave.py",
+      "imported": "sympy/functions/elementary/piecewise.py",
+      "name": "sympy.functions.elementary.piecewise",
+      "line": 267,
+      "source": "        from sympy.functions.elementary.piecewise import Piecewise",
+      "symbols": [
+        "OctaveCodePrinter._one_or_two_reversed_args",
+        "OctaveCodePrinter._print_Exp1",
+        "OctaveCodePrinter._print_Piecewise",
+        "OctaveCodePrinter"
+      ],
+      "line_hint": "25:                    \"sinh\", \"cosh\", \"tanh\", \"coth\", \"csch\", \"sech\","
+    },
+    {
+      "id": 46,
+      "from": "sympy/core/function.py",
+      "path": "sympy/printing/fortran.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/fortran.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 36,
+      "source": "from sympy.core.function import Function",
+      "symbols": [
+        "FCodePrinter._print_Float",
+        "FCodePrinter._print_Piecewise",
+        "FCodePrinter._print_Type",
+        "FCodePrinter._print_int"
+      ],
+      "line_hint": "254:             raise NotImplementedError(\"Using Piecewise as an expression using \""
+    },
+    {
+      "id": 47,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/printing/rcode.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/rcode.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 253,
+      "source": "        from sympy.core.relational import Ne",
+      "symbols": [
+        "RCodePrinter._print_Exp1",
+        "RCodePrinter._print_Piecewise",
+        "known_functions",
+        "RCodePrinter"
+      ],
+      "line_hint": "188:         #    # Here we modify Piecewise so each expression is now"
+    },
+    {
+      "id": 48,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/symbol.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/symbol.py",
+      "name": "sympy.core.symbol",
+      "line": 1857,
+      "source": "        from .symbol import Symbol",
+      "symbols": [
+        "Symbol._eval_subs",
+        "Symbol.as_real_imag",
+        "Symbol.assumptions0",
+        "Symbol.free_symbols"
+      ],
+      "line_hint": "295:         obj._assumptions._generator = tmp_asm_copy  # Issue #8873"
+    },
+    {
+      "id": 49,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/printing/c.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/c.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 399,
+      "source": "        from sympy.core.relational import Ne",
+      "symbols": [
+        "C89CodePrinter._print_Float",
+        "C89CodePrinter._print_Piecewise",
+        "C89CodePrinter._print_Type",
+        "known_functions_C89"
+      ],
+      "line_hint": "726:           ' loggamma sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh '"
+    },
+    {
+      "id": 50,
+      "from": "sympy/core/relational.py",
+      "path": "sympy/integrals/heurisch.py",
+      "direction": "imported_by",
+      "importer": "sympy/integrals/heurisch.py",
+      "imported": "sympy/core/relational.py",
+      "name": "sympy.core.relational",
+      "line": 12,
+      "source": "from sympy.core.relational import Eq, Ne",
+      "symbols": [
+        "_symbols_cache",
+        "DiffCache",
+        "DiffCache.__init__",
+        "DiffCache.get_diff"
+      ],
+      "line_hint": "16: from sympy.functions import log, sinh, cosh, tanh, coth, asinh, acosh"
+    },
+    {
+      "id": 51,
+      "from": "sympy/core/function.py",
+      "path": "sympy/printing/latex.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/latex.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 12,
+      "source": "from sympy.core.function import _coeff_isneg, AppliedUndef, Derivative",
+      "symbols": [
+        "LatexPrinter.__print_mathieu_functions",
+        "LatexPrinter.__print_number_polynomial",
+        "LatexPrinter._hprint_one_arg_func",
+        "LatexPrinter._print_Exp1"
+      ],
+      "line_hint": "36:                             'sinh', 'cosh', 'tanh', 'sqrt', 'ln', 'log', 'sec',"
+    },
+    {
+      "id": 52,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/simplify/gammasimp.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/simplify/gammasimp.py",
+      "name": "sympy.simplify.gammasimp",
+      "line": 3696,
+      "source": "        from sympy.simplify import gammasimp",
+      "symbols": [
+        "_gammasimp",
+        "_gammasimp.rule",
+        "_gammasimp.rule_gamma",
+        "_gammasimp.rule_gamma.explicate"
+      ],
+      "line_hint": "23:     The algorithm works by rewriting all gamma functions as expressions"
+    },
+    {
+      "id": 53,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/sets/sets.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/sets/sets.py",
+      "name": "sympy.sets.sets",
+      "line": 929,
+      "source": "        from sympy.sets.sets import Interval",
+      "symbols": [
+        "Interval.end",
+        "Complement",
+        "Complement.__iter__",
+        "Complement.__new__"
+      ],
+      "line_hint": "1486:             # If we completed the for loop without removing anything we are"
+    },
+    {
+      "id": 54,
+      "from": "sympy/utilities/lambdify.py",
+      "path": "examples/advanced/autowrap_integrators.py",
+      "direction": "imported_by",
+      "importer": "examples/advanced/autowrap_integrators.py",
+      "imported": "sympy/utilities/lambdify.py",
+      "name": "sympy.utilities.lambdify",
+      "line": 36,
+      "source": "from sympy.utilities.lambdify import implemented_function",
+      "symbols": [
+        "basis_dimension",
+        "gridsize",
+        "hydrogen_n",
+        "main"
+      ],
+      "line_hint": "109:     # we will see it is often necessary to take extra steps in order to avoid"
+    },
+    {
+      "id": 55,
+      "from": "sympy/core/function.py",
+      "path": "sympy/concrete/products.py",
+      "direction": "imported_by",
+      "importer": "sympy/concrete/products.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 8,
+      "source": "from sympy.core.function import Derivative",
+      "symbols": [
+        "Product._eval_is_extended_real",
+        "Product.reverse_order",
+        "Product",
+        "Product.__new__"
+      ],
+      "line_hint": "190:         obj = ExprWithIntLimits.__new__(cls, function, *symbols, **assumptions)"
+    },
+    {
+      "id": 56,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/functions/elementary/complexes.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/functions/elementary/complexes.py",
+      "name": "sympy.functions.elementary.complexes",
+      "line": 1008,
+      "source": "        from sympy.functions.elementary.complexes import conjugate as c",
+      "symbols": [
+        "Abs._eval_is_real",
+        "Abs._eval_rewrite_as_Piecewise",
+        "im.as_real_imag",
+        "re.as_real_imag"
+      ],
+      "line_hint": "95:                     # (because this is what we are trying to do now)."
+    },
+    {
+      "id": 57,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/matrices/dense.py",
+      "direction": "imported_by",
+      "importer": "sympy/matrices/dense.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 7,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "DenseMatrix",
+        "DenseMatrix.LDLdecomposition",
+        "DenseMatrix.__eq__",
+        "DenseMatrix.__getitem__"
+      ],
+      "line_hint": "152:         # expected behavior is to produce an n x m matrix of zeros"
+    },
+    {
+      "id": 58,
+      "from": "sympy/core/function.py",
+      "path": "sympy/solvers/bivariate.py",
+      "direction": "imported_by",
+      "importer": "sympy/solvers/bivariate.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 3,
+      "source": "from sympy.core.function import expand_log",
+      "symbols": [
+        "_solve_lambert._solve_even_degree_expr",
+        "bivariate_type",
+        "bivariate_type.ok",
+        "_filtered_gens"
+      ],
+      "line_hint": "203:       be solved before getting here) then log of both sides gives"
+    },
+    {
+      "id": 59,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/operations.py",
+      "direction": "imported_by",
+      "importer": "sympy/core/operations.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 218,
+      "source": "        from .expr import Add, Expr",
+      "symbols": [
+        "AssocOp.make_args",
+        "LatticeOp.make_args",
+        "AssocOp",
+        "AssocOp.__new__"
+      ],
+      "line_hint": "132:            simply removing one or more args. If, for example, modifications,"
+    },
+    {
+      "id": 60,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/combinatorics/permutations.py",
+      "direction": "imported_by",
+      "importer": "sympy/combinatorics/permutations.py",
+      "imported": "sympy/core/expr.py",
+      "name": "sympy.core.expr",
+      "line": 8,
+      "source": "from sympy.core.expr import Expr",
+      "symbols": [
+        "Permutation.atoms",
+        "Permutation.order",
+        "Permutation.random",
+        "AppliedPermutation"
+      ],
+      "line_hint": "751:     same elements, but what that rank is depends on how the permutations are"
+    },
+    {
+      "id": 61,
+      "from": "sympy/core/function.py",
+      "path": "sympy/functions/combinatorial/numbers.py",
+      "direction": "imported_by",
+      "importer": "sympy/functions/combinatorial/numbers.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 15,
+      "source": "from sympy.core.function import Function, expand_mul",
+      "symbols": [
+        "_AOP_product",
+        "_ITEMS",
+        "_M",
+        "_MultisetHistogram"
+      ],
+      "line_hint": "76:     mr functions given in sympy/sympy/ntheory/primetest.py will produce wrong results for each and every"
+    },
+    {
+      "id": 62,
+      "from": "sympy/core/function.py",
+      "path": "sympy/printing/printer.py",
+      "direction": "imported_by",
+      "importer": "sympy/printing/printer.py",
+      "imported": "sympy/core/function.py",
+      "name": "sympy.core.function",
+      "line": 220,
+      "source": "from sympy.core.function import AppliedUndef, UndefinedFunction, Function",
+      "symbols": [
+        "Printer.order",
+        "printer_context",
+        "Printer",
+        "Printer.__init__"
+      ],
+      "line_hint": "31:     is hard to produce a high quality printer, if all the methods are spread"
+    },
+    {
+      "id": 63,
+      "from": "sympy/core/expr.py",
+      "path": "sympy/core/singleton.py",
+      "direction": "imports",
+      "importer": "sympy/core/expr.py",
+      "imported": "sympy/core/singleton.py",
+      "name": "sympy.core.singleton",
+      "line": 7,
+      "source": "from .singleton import S",
+      "symbols": [
+        "S",
+        "Singleton",
+        "Singleton.__init__",
+        "SingletonRegistry"
+      ],
+      "line_hint": "50:     When using ``is`` comparison, make sure the argument is sympified. For"
+    },
+    {
+      "id": 64,
+      "from": "sympy/core/numbers.py",
+      "path": "sympy/concrete/guess.py",
+      "direction": "imported_by",
+      "importer": "sympy/concrete/guess.py",
+      "imported": "sympy/core/numbers.py",
+      "name": "sympy.core.numbers",
+      "line": 6,
+      "source": "from sympy.core.numbers import Zero",
+      "symbols": [
+        "find_simple_recurrence",
+        "find_simple_recurrence_vector",
+        "guess",
+        "guess_generating_function"
+      ],
+      "line_hint": "231:     this (convenient) syntax may lead to unexpected extra results in some cases."
+    }
+  ],
+  "action_prompt": "Select up to THREE distinct action IDs to READ neighboring files and investigate missing edit locations. These are real import edges, not proof that either file is faulty. imports means from imports path; imported_by means path imports from. Use the issue, source clues, symbols and direction to choose the most informative next reads. You will receive their source and neighbors before final selection. Initial S1 files cannot be selected. Stop if no useful action exists. Return {\"actions\":[{\"id\":1,\"reason\":\"at most twelve words\"}]}.\n{\"issue\": \"Unexpected `PolynomialError` when using simple `subs()` for particular expressions\\nI am seeing weird behavior with `subs` for particular expressions with hyperbolic sinusoids with piecewise arguments. When applying `subs`, I obtain an unexpected `PolynomialError`. For context, I was umbrella-applying a casting from int to float of all int atoms for a bunch of random expressions before using a tensorflow lambdify to avoid potential tensorflow type errors. You can pretend the expression below has a `+ 1` at the end, but below is the MWE that I could produce.\\r\\n\\r\\nSee the expression below, and the conditions in which the exception arises.\\r\\n\\r\\nSympy version: 1.8.dev\\r\\n\\r\\n```python\\r\\nfrom sympy import *\\r\\nfrom sympy.core.cache import clear_cache\\r\\n\\r\\nx, y, z = symbols('x y z')\\r\\n\\r\\nclear_cache()\\r\\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\\r\\n# This works fine\\r\\nexpr.subs({1: 1.0})\\r\\n\\r\\nclear_cache()\\r\\nx, y, z = symbols('x y z', real=True)\\r\\nexpr = exp(sinh(Piecewise((x, y > x), (y, True)) / z))\\r\\n# This fails with \\\"PolynomialError: Piecewise generators do not make sense\\\"\\r\\nexpr.subs({1: 1.0})  # error\\r\\n# Now run it again (isympy...) w/o clearing cache and everything works as expected without error\\r\\nexpr.subs({1: 1.0})\\r\\n```\\r\\n\\r\\nI am not really sure where the issue is, but I think it has something to do with the order of assumptions in this specific type of expression. Here is what I found-\\r\\n\\r\\n- The error only (AFAIK) happens with `cosh` or `tanh` in place of `sinh`, otherwise it succeeds\\r\\n- The error goes away if removing the division by `z`\\r\\n- The error goes away if removing `exp` (but stays for most unary functions, `sin`, `log`, etc.)\\r\\n- The error only happens with real symbols for `x` and `y` (`z` does not have to be real)\\r\\n\\r\\nNot too sure how to debug this one.\\n\", \"initial_code\": [{\"path\": \"sympy/core/expr.py\", \"symbols\": [\"AtomicExpr._eval_is_polynomial\", \"AtomicExpr.expr_free_symbols\", \"Expr.__float__\", \"Expr.__int__\"], \"source\": \"756:         if not diff.is_number:\\n757:             if constant is None:\\n758:                 # e.g. unless the right simplification is done, a symbolic\\n759:                 # zero is possible (see expression of issue 6829: without\\n760:                 # simplification constant will be None).\\n761:                 return\\n762: \\n3580:         # Additionally, because hints are only applied once, the expression\\n3581:         # may not be expanded all the way.   For example, if mul is applied\\n3582:         # before multinomial, x*(x + 1)**2 won't be expanded all the way.  For\\n3583:         # now, we just use a special case to make multinomial run before mul,\\n3584:         # so that at least polynomials will be expanded all the way.  In the\\n3585:         # future, smarter heuristics should be applied.\\n3586:         # TODO: Smarter heuristics\"}, {\"path\": \"sympy/utilities/lambdify.py\", \"symbols\": [\"SYMPY\", \"SYMPY_DEFAULT\", \"TENSORFLOW\", \"TENSORFLOW_DEFAULT\"], \"source\": \"289:         Note that the argument order here (variables then expression) is used\\n290:         to emulate the Python ``lambda`` keyword. ``lambdify(x, expr)`` works\\n291:         (roughly) like ``lambda x: expr``\\n292:         (see :ref:`lambdify-how-it-works` below).\\n293: \\n294:     modules : str, optional\\n295:         Specifies the numeric library to use.\\n668:     Finally, step 3 is augmented with certain convenience operations, such as\\n669:     the addition of a docstring.\\n670: \\n671:     Understanding how ``lambdify`` works can make it easier to avoid certain\\n672:     gotchas when using it. For instance, a common mistake is to create a\\n673:     lambdified function for one module (say, NumPy), and pass it objects from\\n674:     another (say, a SymPy expression).\"}, {\"path\": \"sympy/core/function.py\", \"symbols\": [\"Subs.expr_free_symbols\", \"BadArgumentsError\", \"Subs.expr\", \"Subs.free_symbols\"], \"source\": \"2627:     >>> (x + y).expand(complex=True)\\n2628:     re(x) + re(y) + I*im(x) + I*im(y)\\n2629:     >>> cos(x).expand(complex=True)\\n2630:     -I*sin(re(x))*sinh(im(x)) + cos(re(x))*cosh(im(x))\\n2631: \\n2632:     Note that this is just a wrapper around ``as_real_imag()``.  Most objects\\n2633:     that wish to redefine ``_eval_expand_complex()`` should consider\\n2765: \\n2766:     You should only call ``_eval_expand_hint()`` methods directly if you are\\n2767:     100% sure that the object has the method, as otherwise you are liable to\\n2768:     get unexpected ``AttributeError``s.  Note, again, that you do not need to\\n2769:     recursively apply the hint to args of your object: this is handled\\n2770:     automatically by ``expand()``.  ``_eval_expand_hint()`` should\\n2771:     generally not be used at all outside of an ``_eval_expand_hint()`` method.\"}, {\"path\": \"sympy/functions/elementary/hyperbolic.py\", \"symbols\": [\"ReciprocalHyperbolicFunction._eval_is_extended_real\", \"ReciprocalHyperbolicFunction._eval_rewrite_as_exp\", \"ReciprocalHyperbolicFunction._eval_rewrite_as_tanh\", \"ReciprocalHyperbolicFunction.as_real_imag\"], \"source\": \"506:     r\\\"\\\"\\\"\\n507:     tanh(x) is the hyperbolic tangent of x.\\n508: \\n509:     The hyperbolic tangent function is $\\\\frac{\\\\sinh(x)}{\\\\cosh(x)}$.\\n510: \\n511:     Examples\\n512:     ========\\n700:     r\\\"\\\"\\\"\\n701:     coth(x) is the hyperbolic cotangent of x.\\n702: \\n703:     The hyperbolic cotangent function is $\\\\frac{\\\\cosh(x)}{\\\\sinh(x)}$.\\n704: \\n705:     Examples\\n706:     ========\"}, {\"path\": \"sympy/core/relational.py\", \"symbols\": [\"Equality.binary_symbols\", \"Relational.binary_symbols\", \"Unequality.binary_symbols\", \"Eq\"], \"source\": \"450:     >>> _.doit()\\n451:     False\\n452:     >>> Eq(exp(x), exp(x).rewrite(cos))\\n453:     Eq(exp(x), sinh(x) + cosh(x))\\n454:     >>> simplify(_)\\n455:     True\\n456: \\n984:        raise TypeError.  Thus, creating a chained inequality is not possible.\\n985: \\n986:            In Python, there is no way to override the ``and`` operator, or to\\n987:            control how it short circuits, so it is impossible to make something\\n988:            like ``x > y > z`` work.  There was a PEP to change this,\\n989:            :pep:`335`, but it was officially closed in March, 2012.\\n990: \"}, {\"path\": \"sympy/functions/elementary/piecewise.py\", \"symbols\": [\"Piecewise._eval_subs\", \"Piecewise.as_expr_set_pairs\", \"piecewise_simplify_arguments\", \"ExprCondPair\"], \"source\": \"68:         - The conds are evaluated in turn returning the first that is True.\\n69:           If any of the evaluated conds are not determined explicitly False,\\n70:           e.g. x < 1, the function is returned in symbolic form.\\n71:         - If the function is evaluated at a place where all conditions are False,\\n72:           nan will be returned.\\n73:         - Pairs where the cond is explicitly False, will be removed.\\n74: \\n1233:                     other = [ei.subs(*e.args) for ei in other]\\n1234:             cond = And(*(eqs + other))\\n1235:             args[i] = args[i].func(expr, cond)\\n1236:     # See if expressions valid for an Equal expression happens to evaluate\\n1237:     # to the same function as in the next piecewise segment, see:\\n1238:     # https://github.com/sympy/sympy/issues/8458\\n1239:     prevexpr = None\"}, {\"path\": \"sympy/core/numbers.py\", \"symbols\": [\"Exp1.__int__\", \"Exp1._eval_rewrite_as_sin\", \"Float.__int__\", \"One._eval_order\"], \"source\": \"315:     if a < b:\\n316:         a, b = b, a\\n317: \\n318:     # The algorithm works by using one or two digit division\\n319:     # whenever possible. The outer loop will replace the\\n320:     # pair (a, b) with a pair of shorter consecutive elements\\n321:     # of the Euclidean gcd sequence until a and b\\n2626:         if expt.is_extended_real is False:\\n2627:             return S.NaN\\n2628:         # infinities are already handled with pos and neg\\n2629:         # tests above; now throw away leading numbers on Mul\\n2630:         # exponent\\n2631:         coeff, terms = expt.as_coeff_Mul()\\n2632:         if coeff.is_negative:\"}, {\"path\": \"sympy/plotting/experimental_lambdify.py\", \"symbols\": [\"Lambdifier.sympy_atoms_namespace\", \"Lambdifier.sympy_expression_namespace\", \"experimental_lambdify\", \"lambdify\"], \"source\": \"297: \\n298:     # Functions that are the same in numpy\\n299:     numpy_functions_same = [\\n300:         'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh', 'exp', 'log',\\n301:         'sqrt', 'floor', 'conjugate',\\n302:     ]\\n303: \\n334:     # Functions that are the same in math\\n335:     math_functions_same = [\\n336:         'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',\\n337:         'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',\\n338:         'exp', 'log', 'erf', 'sqrt', 'floor', 'factorial', 'gamma',\\n339:     ]\\n340: \"}, {\"path\": \"sympy/solvers/ode/ode.py\", \"symbols\": [\"_linear_2eq_order1_type6\", \"_linear_2eq_order1_type7\", \"_nonlinear_2eq_order1_type1\", \"_nonlinear_2eq_order1_type2\"], \"source\": \"249: \\n250: from sympy.logic.boolalg import (BooleanAtom, BooleanTrue,\\n251:                                 BooleanFalse)\\n252: from sympy.functions import cos, cosh, exp, im, log, re, sin, sinh, sqrt, \\\\\\n253:     atan2, conjugate, cbrt, besselj, bessely, airyai, airybi\\n254: from sympy.functions.combinatorial.factorials import factorial\\n255: from sympy.integrals.integrals import Integral, integrate\\n781:             S = sols\\n782:         elif isinstance(funcarg, (Subs, Derivative)):\\n783:             if isinstance(funcarg, Subs):\\n784:                 # Make sure it stays a subs. Otherwise subs below will produce\\n785:                 # a different looking term.\\n786:                 funcarg = funcarg.doit()\\n787:             if isinstance(funcarg, Subs):\"}, {\"path\": \"sympy/integrals/meijerint.py\", \"symbols\": [\"_CoeffExpValueError\", \"_create_lookup_table.make_log1\", \"_create_lookup_table.make_log2\", \"_create_lookup_table.make_log3\"], \"source\": \"97:                 return arg <= 0\\n98: \\n99:     # Section 8.4.2\\n100:     from sympy import (gamma, pi, cos, exp, re, sin, sinc, sqrt, sinh, cosh,\\n101:                        factorial, log, erf, erfc, erfi, polar_lift)\\n102:     # TODO this needs more polar_lift (c/f entry for exp)\\n103:     add(Heaviside(t - b)*(t - b)**(a - 1), [a], [], [], [0], t/b,\\n1706:         #   (or a similar expression with 1 and 0 exchanged ... pick the one\\n1707:         #    which yields a well-defined function)\\n1708:         # [R, section 5]\\n1709:         # (Note that this dummy will immediately go away again, so we\\n1710:         #  can safely pass S.One for ``expr``.)\\n1711:         t = _dummy('t', 'meijerint-indefinite', S.One)\\n1712: \"}], \"actions\": [{\"id\": 1, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/solvers/solvers.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/solvers/solvers.py\", \"name\": \"sympy.solvers.solvers\", \"line\": 614, \"source\": \"            from sympy.solvers.solvers import denoms\", \"symbols\": [\"_simple_dens\", \"recast_to_symbols\", \"solve._has_piecewise\", \"_invert\"], \"line_hint\": \"1585:                     # order so something like the following will work now without\"}, {\"id\": 2, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/trigsimp.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/trigsimp.py\", \"name\": \"sympy.simplify.trigsimp\", \"line\": 3676, \"source\": \"        from sympy.simplify import trigsimp\", \"symbols\": [\"_is_Expr\", \"_one\", \"exptrigsimp.exp_trig\", \"__trigsimp\"], \"line_hint\": \"10: from sympy.functions import sin, cos, exp, cosh, tanh, sinh, tan, cot, coth\"}, {\"id\": 3, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/solvers/solveset.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/solvers/solveset.py\", \"name\": \"sympy.solvers.solveset\", \"line\": 928, \"source\": \"        from sympy.solvers.solveset import solveset\", \"symbols\": [\"NonlinearError\", \"_SolveTrig1Error\", \"_invert_real\", \"_is_finite_with_finite_vars.assumptions\"], \"line_hint\": \"542:     >>> _is_function_class_equation(HyperbolicFunction, tanh(x) + sinh(x), x)\"}, {\"id\": 4, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/simplify.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/simplify.py\", \"name\": \"sympy.simplify.simplify\", \"line\": 728, \"source\": \"        from sympy.simplify.simplify import nsimplify, simplify\", \"symbols\": [\"_real_to_rational\", \"clear_coefficients\", \"dotprodsimp.nonalg_subs_dummies\", \"nsimplify.nsimplify_real\"], \"line_hint\": \"548:     expression. You can avoid this behavior by passing ``doit=False`` as\"}, {\"id\": 5, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/series/gruntz.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/series/gruntz.py\", \"name\": \"sympy.series.gruntz\", \"line\": 3151, \"source\": \"        from sympy.series.gruntz import mrv, rewrite\", \"symbols\": [\"SubsSet\", \"SubsSet.__getitem__\", \"SubsSet.__init__\", \"SubsSet.__repr__\"], \"line_hint\": \"98: [user@localhost]: SYMPY_DEBUG=True ./bin/isympy\"}, {\"id\": 6, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/integrals/risch.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/risch.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 29, \"source\": \"from sympy.core.function import Lambda\", \"symbols\": [\"DifferentialExtension._exp_part\", \"DifferentialExtension._log_part\", \"NonElementaryIntegralException\", \"integrate_hyperexponential_polynomial\"], \"line_hint\": \"237:                 (sin, cos, cot, tan, sinh, cosh, coth, tanh): exp,\"}, {\"id\": 7, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/basic.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/basic.py\", \"name\": \"sympy.core.basic\", \"line\": 6, \"source\": \"from .basic import Basic, Atom\", \"symbols\": [\"Basic.expr_free_symbols\", \"Basic._eval_subs\", \"Basic._subs\", \"Basic._subs.fallback\"], \"line_hint\": \"332:         from http://docs.python.org/dev/reference/datamodel.html#object.__hash__\"}, {\"id\": 8, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/integrals/integrals.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/integrals.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 6, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"Integral.free_symbols\", \"Integral\", \"Integral.__getnewargs__\", \"Integral.__new__\"], \"line_hint\": \"746:         # check for regularity conditions (TODO), see issue 4215\"}, {\"id\": 9, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/sympify.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/sympify.py\", \"name\": \"sympy.core.sympify\", \"line\": 5, \"source\": \"from .sympify import sympify, _sympify, SympifyError\", \"symbols\": [\"SympifyError\", \"SympifyError.__init__\", \"SympifyError.__str__\", \"kernS._clear\"], \"line_hint\": \"140:     The sympification happens with access to everything that is loaded\"}, {\"id\": 10, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/evalf.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/evalf.py\", \"name\": \"sympy.core.evalf\", \"line\": 8, \"source\": \"from .evalf import EvalfMixin, pure_complex\", \"symbols\": [\"evalf_log\", \"evalf_piecewise\", \"evalf_subs\", \"DEFAULT_MAXPREC\"], \"line_hint\": \"1176:             # make sure that the desired precision has been reached, too.\"}, {\"id\": 11, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/mul.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/mul.py\", \"name\": \"sympy.core.mul\", \"line\": 1191, \"source\": \"        from .mul import Mul\", \"symbols\": [\"Mul._eval_subs.base_exp\", \"Mul._eval_is_algebraic_expr\", \"Mul._eval_is_extended_real\", \"Mul._eval_is_polynomial\"], \"line_hint\": \"491:         # this should only need to run twice; if it fails because\"}, {\"id\": 12, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/integrals/manualintegrate.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/manualintegrate.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 29, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"ExpRule\", \"InverseHyperbolicRule\", \"PiecewiseRule\", \"_cache_dummy\"], \"line_hint\": \"624:         if isinstance(u, (sympy.sin, sympy.cos, sympy.exp, sympy.sinh, sympy.cosh)):\"}, {\"id\": 13, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/compatibility.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/compatibility.py\", \"name\": \"sympy.core.compatibility\", \"line\": 11, \"source\": \"from .compatibility import as_int, default_sort_key\", \"symbols\": [\"as_int\", \"int_info\", \"NotIterable\", \"PY3\"], \"line_hint\": \"211:     sense. If anything that fails the test below should be included as\"}, {\"id\": 14, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/concrete/summations.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/concrete/summations.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 7, \"source\": \"from sympy.core.function import Derivative\", \"symbols\": [\"Sum._eval_is_extended_real\", \"Sum.reverse_order\", \"Sum\", \"Sum.__new__\"], \"line_hint\": \"997:             # Piecewise conditions do not depend on the dummy summation variable,\"}, {\"id\": 15, \"from\": \"sympy/utilities/lambdify.py\", \"path\": \"sympy/polys/rootoftools.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/polys/rootoftools.py\", \"imported\": \"sympy/utilities/lambdify.py\", \"name\": \"sympy.utilities.lambdify\", \"line\": 25, \"source\": \"from sympy.utilities import lambdify, public, sift, numbered_symbols\", \"symbols\": [\"ComplexRootOf.clear_cache\", \"ComplexRootOf._eval_is_real\", \"ComplexRootOf._eval_subs\", \"ComplexRootOf._real_roots\"], \"line_hint\": \"763:         most current values are shown. `clear_cache` will reset all\"}, {\"id\": 16, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/solvers/ode/subscheck.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/solvers/ode/subscheck.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 3, \"source\": \"from sympy.core.function import (Derivative, AppliedUndef, diff)\", \"symbols\": [\"checkodesol\", \"checksysodesol\", \"checksysodesol._sympify\", \"sub_func_doit\"], \"line_hint\": \"198:             # Second pass. If we cannot substitute f, try seeing if the nth\"}, {\"id\": 17, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/__init__.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/__init__.py\", \"name\": \"sympy\", \"line\": 199, \"source\": \"        from sympy import Abs\", \"symbols\": [\"SYMPY_DEBUG\", \"__sympy_debug\", \"__all__\"], \"line_hint\": \"117:         LambertW, sinh, cosh, tanh, coth, sech, csch, asinh, acosh, atanh,\"}, {\"id\": 18, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/logic/boolalg.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/function.py\", \"imported\": \"sympy/logic/boolalg.py\", \"name\": \"sympy.logic.boolalg\", \"line\": 3147, \"source\": \"    from sympy.logic.boolalg import BooleanFunction\", \"symbols\": [\"And._eval_subs\", \"Boolean.binary_symbols\", \"ITE._eval_rewrite_as_Piecewise\", \"Or._eval_subs\"], \"line_hint\": \"650:                 # We did change something so try again\"}, {\"id\": 19, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/radsimp.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/radsimp.py\", \"name\": \"sympy.simplify.radsimp\", \"line\": 3555, \"source\": \"        from sympy.simplify.radsimp import fraction\", \"symbols\": [\"collect.make_expression\", \"collect.parse_expression\", \"_split_gcd\", \"collect\"], \"line_hint\": \"1050:        This function will also work fine with assumptions:\"}, {\"id\": 20, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/codegen/ast.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/codegen/ast.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 134, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"FloatBaseType\", \"FloatType\", \"FloatType._check\", \"FloatType.cast_nocheck\"], \"line_hint\": \"210:             raise ValueError(\\\"Too many arguments (%d), expected at most %d\\\" % (len(args), len(cls.__slots__)))\"}, {\"id\": 21, \"from\": \"sympy/solvers/ode/ode.py\", \"path\": \"sympy/simplify/hyperexpand.py\", \"direction\": \"imports\", \"importer\": \"sympy/solvers/ode/ode.py\", \"imported\": \"sympy/simplify/hyperexpand.py\", \"name\": \"sympy.simplify.hyperexpand\", \"line\": 1563, \"source\": \"    from sympy.simplify.hyperexpand import hyperexpand\", \"symbols\": [\"ReduceOrder\", \"ReduceOrder.__new__\", \"ReduceOrder.__str__\", \"ReduceOrder._meijer\"], \"line_hint\": \"69:         sinh, cosh, Chi, fresnels, fresnelc, polar_lift, exp_polar, floor, ceiling,\"}, {\"id\": 22, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/integrals/transforms.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/transforms.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 6, \"source\": \"from sympy.core.function import Function\", \"symbols\": [\"FourierTypeTransform\", \"FourierTypeTransform._as_integral\", \"FourierTypeTransform._compute_transform\", \"FourierTypeTransform.a\"], \"line_hint\": \"836:                 exp, gamma, sin, cos, tan, cot, cosh, sinh, tanh,\"}, {\"id\": 23, \"from\": \"sympy/core/numbers.py\", \"path\": \"sympy/matrices/determinant.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/determinant.py\", \"imported\": \"sympy/core/numbers.py\", \"name\": \"sympy.core.numbers\", \"line\": 3, \"source\": \"from sympy.core.numbers import Float, Integer\", \"symbols\": [\"_adjugate\", \"_berkowitz_toeplitz_matrix\", \"_berkowitz_toeplitz_matrix.entry\", \"_berkowitz_vector\"], \"line_hint\": \"258:         without division in the ground domain.\"}, {\"id\": 24, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/stats/rv.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/stats/rv.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 23, \"source\": \"from sympy.core.relational import Relational\", \"symbols\": [\"RandomDomain.symbols\", \"RandomIndexedSymbol.free_symbols\", \"RandomSymbol._eval_is_real\", \"RandomSymbol.free_symbols\"], \"line_hint\": \"625:         raise ValueError(\\\"Expression containing Random Variable expected, not %s\\\" % (expr))\"}, {\"id\": 25, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/power.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/power.py\", \"name\": \"sympy.core.power\", \"line\": 4069, \"source\": \"from .power import Pow\", \"symbols\": [\"Pow._eval_expand_power_exp\", \"Pow._eval_is_algebraic._is_one\", \"Pow._eval_is_algebraic_expr\", \"Pow._eval_is_extended_real\"], \"line_hint\": \"1534:         # make sure the expression to be matched is an Expr\"}, {\"id\": 26, \"from\": \"sympy/core/numbers.py\", \"path\": \"sympy/matrices/eigen.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/eigen.py\", \"imported\": \"sympy/core/numbers.py\", \"name\": \"sympy.core.numbers\", \"line\": 10, \"source\": \"from sympy.core.numbers import Float\", \"symbols\": [\"_eigenvects_sympy\", \"eigenvals_error_message\", \"_bidiagonal_decmp_hholder\", \"_bidiagonal_decomposition\"], \"line_hint\": \"433:     eigenvectors to avoid calculating them again in functions like\"}, {\"id\": 27, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/polys/polyroots.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/polys/polyroots.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 10, \"source\": \"from sympy.core.function import _mexpand\", \"symbols\": [\"_integer_basis\", \"_inv_totient_estimate\", \"_quintic_simplify\", \"_roots_quartic_euler\"], \"line_hint\": \"625:             # Again storing away the exact number and using\"}, {\"id\": 28, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/matrices.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/matrices.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 8, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"MatrixBase.LUdecomposition_Simple\", \"MatrixBase._eval_matrix_exp_jblock\", \"MatrixBase._eval_matrix_log_jblock\", \"MatrixBase.exp\"], \"line_hint\": \"540:         # sure all valid combinations work, but everything else fails:\"}, {\"id\": 29, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/polys/polytools.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/polys/polytools.py\", \"name\": \"sympy.polys.polytools\", \"line\": 3717, \"source\": \"        from sympy.polys.polytools import invert\", \"symbols\": [\"GroebnerBasis.order\", \"Poly._eval_subs\", \"Poly._from_expr\", \"Poly.as_expr\"], \"line_hint\": \"4399:             raise PolynomialError(\\\"Piecewise generators do not make sense\\\")\"}, {\"id\": 30, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/utilities/iterables.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/utilities/iterables.py\", \"name\": \"sympy.utilities.iterables\", \"line\": 1860, \"source\": \"        from sympy.utilities.iterables import sift\", \"symbols\": [\"filter_symbols\", \"numbered_symbols\", \"_iproduct2\", \"_iproduct2.append\"], \"line_hint\": \"1281:     obtain lexicographically minimal string/list/tuple, etc.\"}, {\"id\": 31, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/solvers/ode/systems.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/solvers/ode/systems.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 8, \"source\": \"from sympy.core.function import (expand_mul, expand, Derivative,\", \"symbols\": [\"_first_order_type5_6_subs\", \"_second_order_subs_type1\", \"_second_order_subs_type2\", \"ODEOrderError\"], \"line_hint\": \"10: from sympy.functions import (exp, im, cos, sin, re, Piecewise,\"}, {\"id\": 32, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/plotting/plot.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/plotting/plot.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 30, \"source\": \"from sympy.core.function import arity\", \"symbols\": [\"check_arguments\", \"BaseBackend\", \"BaseBackend.__init__\", \"BaseBackend.close\"], \"line_hint\": \"1600:     #   workaround for `lambdify` in `.experimental_lambdify` fails\"}, {\"id\": 33, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/functions/special/delta_functions.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/functions/special/delta_functions.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 3, \"source\": \"from sympy.core.function import Function, ArgumentIndexError\", \"symbols\": [\"DiracDelta._eval_rewrite_as_Piecewise\", \"DiracDelta.is_simple\", \"Heaviside._eval_rewrite_as_Piecewise\", \"DiracDelta\"], \"line_hint\": \"27:     DiracDelta only makes sense in definite integrals, and in particular,\"}, {\"id\": 34, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/ntheory/factor_.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/ntheory/factor_.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 13, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"core\", \"trial_int_msg\", \"MERSENNES\", \"MERSENNE_PRIME_EXPONENTS\"], \"line_hint\": \"790:     # it looks weird, but it's right: primes run [2, B]\"}, {\"id\": 35, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/functions/special/hyper.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/functions/special/hyper.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 5, \"source\": \"from sympy.core.function import Function, Derivative, ArgumentIndexError\", \"symbols\": [\"HyperRep_log1._expr_big\", \"HyperRep_log1._expr_big_minus\", \"HyperRep_log1._expr_small\", \"HyperRep_log1._expr_small_minus\"], \"line_hint\": \"663:         # G(z**(1/r)). I am not sure what its intended use is, but we hijack it\"}, {\"id\": 36, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/common.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/matrices/common.py\", \"name\": \"sympy.matrices.common\", \"line\": 3898, \"source\": \"        from sympy.matrices.common import MatrixCommon\", \"symbols\": [\"MatrixError\", \"MatrixOperations._eval_as_real_imag\", \"MatrixOperations.as_real_imag\", \"MatrixOperations.subs\"], \"line_hint\": \"2131:             from applying the product of cycles. The direction how the\"}, {\"id\": 37, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/add.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/add.py\", \"name\": \"sympy.core.add\", \"line\": 1190, \"source\": \"        from .add import Add\", \"symbols\": [\"Add._eval_is_algebraic_expr\", \"Add._eval_is_polynomial\", \"Add._eval_subs\", \"Add._matches_simple\"], \"line_hint\": \"1112:         # We do need to make sure that term[0] stays in position 0, however.\"}, {\"id\": 38, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/printing/codeprinter.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/codeprinter.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 8, \"source\": \"from sympy.core.function import Lambda\", \"symbols\": [\"AssignmentError\", \"CodePrinter._get_expression_indices\", \"CodePrinter._print_Exp1\", \"CodePrinter\"], \"line_hint\": \"313:             # Here we modify Piecewise so each expression is now\"}, {\"id\": 39, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/calculus/finite_diff.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/function.py\", \"imported\": \"sympy/calculus/finite_diff.py\", \"name\": \"sympy.calculus.finite_diff\", \"line\": 1923, \"source\": \"        from ..calculus.finite_diff import _as_finite_diff\", \"symbols\": [\"_as_finite_diff\", \"apply_finite_diff\", \"as_finite_diff\", \"differentiate_finite\"], \"line_hint\": \"254:     Only supply so many points you think makes sense\"}, {\"id\": 40, \"from\": \"sympy/core/numbers.py\", \"path\": \"sympy/polys/ring_series.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/polys/ring_series.py\", \"imported\": \"sympy/core/numbers.py\", \"name\": \"sympy.core.numbers\", \"line\": 51, \"source\": \"from sympy.core.numbers import Rational, igcd\", \"symbols\": [\"_exp1\", \"_tanh\", \"rs_cos_sin\", \"rs_cosh\"], \"line_hint\": \"53: from sympy.functions import sin, cos, tan, atan, exp, atanh, tanh, log, ceiling\"}, {\"id\": 41, \"from\": \"sympy/functions/elementary/hyperbolic.py\", \"path\": \"sympy/utilities/matchpy_connector.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/utilities/matchpy_connector.py\", \"imported\": \"sympy/functions/elementary/hyperbolic.py\", \"name\": \"sympy.functions.elementary.hyperbolic\", \"line\": 11, \"source\": \"from sympy.functions.elementary.hyperbolic import acosh, asinh, atanh, acoth, acsch, asech, cosh, sinh, tanh, coth, sech, csch\", \"symbols\": [\"Replacer\", \"Replacer.__init__\", \"Replacer._get_custom_constraint\", \"Replacer._get_custom_constraint_nonfalse\"], \"line_hint\": \"11: from sympy.functions.elementary.hyperbolic import acosh, asinh, atanh, acoth, acsch, asech, cosh, sinh, tanh, coth, sech, csch\"}, {\"id\": 42, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/fu.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/simplify/fu.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 6, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"trig_split.pow_cos_sin\", \"CTR1\", \"CTR2\", \"CTR3\"], \"line_hint\": \"16:     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)\"}, {\"id\": 43, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/parsing/sympy_parser.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/parsing/sympy_parser.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 16, \"source\": \"from sympy.core.function import arity\", \"symbols\": [\"_apply_functions\", \"eval_expr\", \"parse_expr\", \"split_symbols\"], \"line_hint\": \"375:     For instance, to retain the default behavior but avoid splitting certain\"}, {\"id\": 44, \"from\": \"sympy/functions/elementary/piecewise.py\", \"path\": \"sympy/printing/julia.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/julia.py\", \"imported\": \"sympy/functions/elementary/piecewise.py\", \"name\": \"sympy.functions.elementary.piecewise\", \"line\": 266, \"source\": \"        from sympy.functions.elementary.piecewise import Piecewise\", \"symbols\": [\"JuliaCodePrinter._print_Exp1\", \"JuliaCodePrinter._print_Piecewise\", \"JuliaCodePrinter\", \"JuliaCodePrinter.__init__\"], \"line_hint\": \"24:                    \\\"sinh\\\", \\\"cosh\\\", \\\"tanh\\\", \\\"coth\\\", \\\"sech\\\", \\\"csch\\\",\"}, {\"id\": 45, \"from\": \"sympy/functions/elementary/piecewise.py\", \"path\": \"sympy/printing/octave.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/octave.py\", \"imported\": \"sympy/functions/elementary/piecewise.py\", \"name\": \"sympy.functions.elementary.piecewise\", \"line\": 267, \"source\": \"        from sympy.functions.elementary.piecewise import Piecewise\", \"symbols\": [\"OctaveCodePrinter._one_or_two_reversed_args\", \"OctaveCodePrinter._print_Exp1\", \"OctaveCodePrinter._print_Piecewise\", \"OctaveCodePrinter\"], \"line_hint\": \"25:                    \\\"sinh\\\", \\\"cosh\\\", \\\"tanh\\\", \\\"coth\\\", \\\"csch\\\", \\\"sech\\\",\"}, {\"id\": 46, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/printing/fortran.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/fortran.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 36, \"source\": \"from sympy.core.function import Function\", \"symbols\": [\"FCodePrinter._print_Float\", \"FCodePrinter._print_Piecewise\", \"FCodePrinter._print_Type\", \"FCodePrinter._print_int\"], \"line_hint\": \"254:             raise NotImplementedError(\\\"Using Piecewise as an expression using \\\"\"}, {\"id\": 47, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/printing/rcode.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/rcode.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 253, \"source\": \"        from sympy.core.relational import Ne\", \"symbols\": [\"RCodePrinter._print_Exp1\", \"RCodePrinter._print_Piecewise\", \"known_functions\", \"RCodePrinter\"], \"line_hint\": \"188:         #    # Here we modify Piecewise so each expression is now\"}, {\"id\": 48, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/symbol.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/symbol.py\", \"name\": \"sympy.core.symbol\", \"line\": 1857, \"source\": \"        from .symbol import Symbol\", \"symbols\": [\"Symbol._eval_subs\", \"Symbol.as_real_imag\", \"Symbol.assumptions0\", \"Symbol.free_symbols\"], \"line_hint\": \"295:         obj._assumptions._generator = tmp_asm_copy  # Issue #8873\"}, {\"id\": 49, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/printing/c.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/c.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 399, \"source\": \"        from sympy.core.relational import Ne\", \"symbols\": [\"C89CodePrinter._print_Float\", \"C89CodePrinter._print_Piecewise\", \"C89CodePrinter._print_Type\", \"known_functions_C89\"], \"line_hint\": \"726:           ' loggamma sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh '\"}, {\"id\": 50, \"from\": \"sympy/core/relational.py\", \"path\": \"sympy/integrals/heurisch.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/integrals/heurisch.py\", \"imported\": \"sympy/core/relational.py\", \"name\": \"sympy.core.relational\", \"line\": 12, \"source\": \"from sympy.core.relational import Eq, Ne\", \"symbols\": [\"_symbols_cache\", \"DiffCache\", \"DiffCache.__init__\", \"DiffCache.get_diff\"], \"line_hint\": \"16: from sympy.functions import log, sinh, cosh, tanh, coth, asinh, acosh\"}, {\"id\": 51, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/printing/latex.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/latex.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 12, \"source\": \"from sympy.core.function import _coeff_isneg, AppliedUndef, Derivative\", \"symbols\": [\"LatexPrinter.__print_mathieu_functions\", \"LatexPrinter.__print_number_polynomial\", \"LatexPrinter._hprint_one_arg_func\", \"LatexPrinter._print_Exp1\"], \"line_hint\": \"36:                             'sinh', 'cosh', 'tanh', 'sqrt', 'ln', 'log', 'sec',\"}, {\"id\": 52, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/simplify/gammasimp.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/simplify/gammasimp.py\", \"name\": \"sympy.simplify.gammasimp\", \"line\": 3696, \"source\": \"        from sympy.simplify import gammasimp\", \"symbols\": [\"_gammasimp\", \"_gammasimp.rule\", \"_gammasimp.rule_gamma\", \"_gammasimp.rule_gamma.explicate\"], \"line_hint\": \"23:     The algorithm works by rewriting all gamma functions as expressions\"}, {\"id\": 53, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/sets/sets.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/sets/sets.py\", \"name\": \"sympy.sets.sets\", \"line\": 929, \"source\": \"        from sympy.sets.sets import Interval\", \"symbols\": [\"Interval.end\", \"Complement\", \"Complement.__iter__\", \"Complement.__new__\"], \"line_hint\": \"1486:             # If we completed the for loop without removing anything we are\"}, {\"id\": 54, \"from\": \"sympy/utilities/lambdify.py\", \"path\": \"examples/advanced/autowrap_integrators.py\", \"direction\": \"imported_by\", \"importer\": \"examples/advanced/autowrap_integrators.py\", \"imported\": \"sympy/utilities/lambdify.py\", \"name\": \"sympy.utilities.lambdify\", \"line\": 36, \"source\": \"from sympy.utilities.lambdify import implemented_function\", \"symbols\": [\"basis_dimension\", \"gridsize\", \"hydrogen_n\", \"main\"], \"line_hint\": \"109:     # we will see it is often necessary to take extra steps in order to avoid\"}, {\"id\": 55, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/concrete/products.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/concrete/products.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 8, \"source\": \"from sympy.core.function import Derivative\", \"symbols\": [\"Product._eval_is_extended_real\", \"Product.reverse_order\", \"Product\", \"Product.__new__\"], \"line_hint\": \"190:         obj = ExprWithIntLimits.__new__(cls, function, *symbols, **assumptions)\"}, {\"id\": 56, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/functions/elementary/complexes.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/functions/elementary/complexes.py\", \"name\": \"sympy.functions.elementary.complexes\", \"line\": 1008, \"source\": \"        from sympy.functions.elementary.complexes import conjugate as c\", \"symbols\": [\"Abs._eval_is_real\", \"Abs._eval_rewrite_as_Piecewise\", \"im.as_real_imag\", \"re.as_real_imag\"], \"line_hint\": \"95:                     # (because this is what we are trying to do now).\"}, {\"id\": 57, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/matrices/dense.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/matrices/dense.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 7, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"DenseMatrix\", \"DenseMatrix.LDLdecomposition\", \"DenseMatrix.__eq__\", \"DenseMatrix.__getitem__\"], \"line_hint\": \"152:         # expected behavior is to produce an n x m matrix of zeros\"}, {\"id\": 58, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/solvers/bivariate.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/solvers/bivariate.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 3, \"source\": \"from sympy.core.function import expand_log\", \"symbols\": [\"_solve_lambert._solve_even_degree_expr\", \"bivariate_type\", \"bivariate_type.ok\", \"_filtered_gens\"], \"line_hint\": \"203:       be solved before getting here) then log of both sides gives\"}, {\"id\": 59, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/operations.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/core/operations.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 218, \"source\": \"        from .expr import Add, Expr\", \"symbols\": [\"AssocOp.make_args\", \"LatticeOp.make_args\", \"AssocOp\", \"AssocOp.__new__\"], \"line_hint\": \"132:            simply removing one or more args. If, for example, modifications,\"}, {\"id\": 60, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/combinatorics/permutations.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/combinatorics/permutations.py\", \"imported\": \"sympy/core/expr.py\", \"name\": \"sympy.core.expr\", \"line\": 8, \"source\": \"from sympy.core.expr import Expr\", \"symbols\": [\"Permutation.atoms\", \"Permutation.order\", \"Permutation.random\", \"AppliedPermutation\"], \"line_hint\": \"751:     same elements, but what that rank is depends on how the permutations are\"}, {\"id\": 61, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/functions/combinatorial/numbers.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/functions/combinatorial/numbers.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 15, \"source\": \"from sympy.core.function import Function, expand_mul\", \"symbols\": [\"_AOP_product\", \"_ITEMS\", \"_M\", \"_MultisetHistogram\"], \"line_hint\": \"76:     mr functions given in sympy/sympy/ntheory/primetest.py will produce wrong results for each and every\"}, {\"id\": 62, \"from\": \"sympy/core/function.py\", \"path\": \"sympy/printing/printer.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/printing/printer.py\", \"imported\": \"sympy/core/function.py\", \"name\": \"sympy.core.function\", \"line\": 220, \"source\": \"from sympy.core.function import AppliedUndef, UndefinedFunction, Function\", \"symbols\": [\"Printer.order\", \"printer_context\", \"Printer\", \"Printer.__init__\"], \"line_hint\": \"31:     is hard to produce a high quality printer, if all the methods are spread\"}, {\"id\": 63, \"from\": \"sympy/core/expr.py\", \"path\": \"sympy/core/singleton.py\", \"direction\": \"imports\", \"importer\": \"sympy/core/expr.py\", \"imported\": \"sympy/core/singleton.py\", \"name\": \"sympy.core.singleton\", \"line\": 7, \"source\": \"from .singleton import S\", \"symbols\": [\"S\", \"Singleton\", \"Singleton.__init__\", \"SingletonRegistry\"], \"line_hint\": \"50:     When using ``is`` comparison, make sure the argument is sympified. For\"}, {\"id\": 64, \"from\": \"sympy/core/numbers.py\", \"path\": \"sympy/concrete/guess.py\", \"direction\": \"imported_by\", \"importer\": \"sympy/concrete/guess.py\", \"imported\": \"sympy/core/numbers.py\", \"name\": \"sympy.core.numbers\", \"line\": 6, \"source\": \"from sympy.core.numbers import Zero\", \"symbols\": [\"find_simple_recurrence\", \"find_simple_recurrence_vector\", \"guess\", \"guess_generating_function\"], \"line_hint\": \"231:     this (convenient) syntax may lead to unexpected extra results in some cases.\"}]}",
+  "neighbors": 262,
+  "action_estimate": 12949,
+  "query_estimate": 3344
+}
