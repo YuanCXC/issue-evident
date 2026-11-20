@@ -74,7 +74,17 @@ G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt
 - `src/faithful/bridge.py` 运行时替换作者 import 的三个角色：`make_model` → 本工作区 `.env` 的 Qwen3-8B（作者 `OpenAIChatDecoder` 不变）、`llama_index.embeddings.openai.OpenAIEmbedding` → `SiliconflowEmbedding`（bge-m3）、`datasets.load_dataset` → 屏蔽；另替换 `request_chatgpt_engine` 为带超时与 429 退避上限的受控版本。
 - `experiments/010-faithful-baseline/code/reproduce_live.py` 逐字对齐 beta `native.py:135-185` 的 `run_agentless()` 顺序，但输入/输出/凭据全在本工作区，运行时**不读 beta**。
 - 上两段「调 beta run.py」「G3 NOT_RUN」「须明确跨工作区产物边界」的结论作废，作历史快照保留。
-- 429 限流是实测约束（单次探针 HTTP 429），非阻塞项：受控退避 + 逐题落盘 + `--resume` 处理。
+- 429 限流是实测约束（单次探针 HTTP 429）；原判为「非阻塞项」——**该判断已被实测推翻，见下条修订**。
+
+**修订（2026-11-15，用户裁定停止，覆盖上条「429 非阻塞项」）**：`20261115T1205-live-full` 批次自 11:57 运行至约 15:5x（约 4 小时），在账号级 TPM 配额墙（`code 50602`）下仅推进 **42/300** 行，其中 **`ok=True` 4 行 / `request_failed` 38 行**，成功率约 9.5%；每题失败需走完 10/20/40/60/60/60 s 退避链（约 250 s），日志尾部停在 6/6 上限。用户裁定「停下吧，你这个绝对是不合理的」——**一个 90% 请求失败、烧近 4 小时配额的批次继续跑不合理**；已停止 python 进程（PID 36256）与后台 job `pwsh-559b73c36ba74da1`，确认无残留进程与 job。
+
+由此产生三条硬约束（覆盖旧判断）：
+
+1. **429 是阻塞项，不是可忽略的退避**：正式批次必须先探测配额可用（单次 LLM 探针 200 且非 429）才允许启动；配额不可用即不启动，不靠长退避硬扛。
+2. **失败率熔断**：批次运行中若连续 N 题请求失败（预注册取 N=5）或累计失败率超过 20%，必须**自动停止**并报「配额阻塞」，不得继续消耗配额。当前 `reproduce_live.py` 无此闸门，须补。
+3. **本批次终态**：42 行全部保留作证据，**不作正式结果、不进 G3**；G2/G3 记 **NOT_RUN**，`S6_allowed=false`。正式结果须在配额恢复后另立批次，用修好的 `--resume`（只认 `ok=True`）重跑，直到 300 题全 `ok=True` 才由新 `compare.py` 出唯一一次判定。旧批次加载的是旧脚本，其 `--resume` 会把失败行当已完成，**不得直接续用**。
+
+上条「429 非阻塞项」作历史快照保留。
 
 ## 4. 详细流程 S0–S7
 
