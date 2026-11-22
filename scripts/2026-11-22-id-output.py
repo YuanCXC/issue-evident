@@ -356,7 +356,7 @@ def main():
         for p in (out / "replies").iterdir():
             iid, arm, _ = p.name.split(".")
             replies[arm][iid] = json.loads(p.read_text(encoding="utf-8"))
-        board = scoreboard(entries, replies, manifest)
+        board = scoreboard(entries, replies, manifest, out)
         persist(out / "board.json", board)
         print(json.dumps({k: v for k, v in board.items() if k != "detail"},
                          ensure_ascii=False, indent=2))
@@ -403,7 +403,7 @@ def main():
         client.close()
 
 
-def scoreboard(entries, replies, manifest):
+def scoreboard(entries, replies, manifest, out=None):
     board = {"tasks": len(entries), "arms": {}, "paired": {}, "detail": []}
     complete = {a: {} for a in ARMS}
     hit = {a: {} for a in ARMS}
@@ -461,13 +461,21 @@ def scoreboard(entries, replies, manifest):
             f"complete_other": sum(1 for iid in sel
                                    if complete["paths" if a == "id" else "id"][iid]),
         }
-    if (out_ := ROOT / "runs" / EXPERIMENT / "requests.jsonl").exists():
-        events = [json.loads(l) for l in open(out_, encoding="utf-8")]
+    ledger = (out or (BASE / "20261122-id42")) / "requests.jsonl"
+    if ledger.exists():
+
+        events = [json.loads(l) for l in open(ledger, encoding="utf-8")]
         board["actual"] = {"requests": len(events),
                            "ok": sum(1 for e in events if e["status"] == "ok"),
                            "prompt_tokens": sum(e.get("prompt_tokens") or 0 for e in events),
                            "completion_tokens": sum(e.get("completion_tokens") or 0
-                                                    for e in events)}
+                                                    for e in events),
+                           "by_arm": {a: {"requests": sum(1 for e in events if e["stage"] == a),
+                                          "prompt_tokens": sum(e.get("prompt_tokens") or 0
+                                                               for e in events if e["stage"] == a),
+                                          "completion_tokens": sum(e.get("completion_tokens") or 0
+                                                                   for e in events if e["stage"] == a)}
+                                      for a in ARMS}}
     return board
 
 
