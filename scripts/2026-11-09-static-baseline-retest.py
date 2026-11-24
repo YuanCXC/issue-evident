@@ -15,7 +15,7 @@ import evaluate as E, pool as P0
 
 gold = E.load_gold(P0.lite_ids())
 cache = {}
-with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz", "rt", encoding="utf-8") as f:
+with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz", "rt", encoding="utf-8") as f:
     for line in f:
         if line.strip():
             r = json.loads(line)

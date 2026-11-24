@@ -71,14 +71,14 @@ def main():
     args = parser.parse_args()
     warnings.filterwarnings("ignore", category=SyntaxWarning)
     memguard.watch(2400)
-    source = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+    source = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
     originals = [r for r in coverage.read_rows(source)
                  if set(r["gold_files"]) - set(r["files"][:10])]
     if args.limit:
         originals = originals[:args.limit]
     issues = {r["instance_id"]: r for r in coverage.read_rows(coverage.PATHS.issues_jsonl)}
     snapshots = {r["iid"]: r["snapshot_id"] for r in coverage.read_rows(coverage.PATHS.derived_snapshot_map)}
-    out = ROOT / "runs/045-curaloc-model-prompt" / args.run_id
+    out = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     done = {r["iid"]: r for r in coverage.read_rows(target)} if target.exists() else {}
@@ -129,7 +129,7 @@ def main():
         summary["arms"][name]["unreachable"] = [
             {"iid": r["iid"], "path": path} for r in records
             for path, distance in r["arms"][name]["target_distances"].items() if distance is None]
-    previous = ROOT / "runs/045-curaloc-model-prompt/20261119-missed-file-audit/rows.jsonl"
+    previous = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-missed-file-audit/rows.jsonl"
     if previous.exists():
         earlier = {r["iid"]: r for r in coverage.read_rows(previous)}
         for r in records:

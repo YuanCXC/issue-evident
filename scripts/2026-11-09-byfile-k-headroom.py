@@ -15,7 +15,7 @@ import mechanism as M
 import m4_curaloc, m4f_curaloc_body
 
 gold = E.load_gold(P0.lite_ids())
-AB = json.load(open(ROOT / "runs/009-mechanism-library/20261109T1823-M4F-ablation/result.json", encoding="utf-8"))
+AB = json.load(open(ROOT / "runs/early-probes/009-mechanism-library/20261109T1823-M4F-ablation/result.json", encoding="utf-8"))
 iids = [pt["iid"] for pt in AB["per_task"]]
 mech = M.REGISTRY["M4F"]()
 

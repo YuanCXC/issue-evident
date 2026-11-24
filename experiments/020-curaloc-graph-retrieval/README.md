@@ -209,13 +209,13 @@ A4 是「返回具有明确关系依据的候选」这条要求的**可断言形
 ## 6. 样本、成本与运行
 
 - 题集：Lite 300 中 `outcome=ok` 且 `scoped_files` 已落盘的题（`20261116T003720-siliconflow-lite300`）。
-- 只读：SQLite 快照、`runs/002` 的 snapshot 映射与题面、`runs/009` 的池缓存、
+- 只读：SQLite 快照、`runs/early-probes/002` 的 snapshot 映射与题面、`runs/009` 的池缓存、
   012 基线的 `rows.jsonl` 与 `requests.jsonl`。
 - **成本预估（AGENTS §7 规则 5）**：单题只建 `Repository`（不建 017 的调用点图、不建 019 的接口图），
   3 题冒烟后按实测报全量预计。闸门 1800 MiB。
 - 内存纪律：`memguard.watch(1800)` ＋ 逐题 `memguard.check()`；逐题 `del repo` ＋ `gc.collect()`；
   逐题追加 `rows.jsonl`，可断点续跑；`REQUIRED_FIELDS` 校验旧行 schema。
-- 产物：`runs/020-curaloc-graph-retrieval/<批次名>/`。
+- 产物：`runs/s1-file-selection/020-curaloc-graph-retrieval/<批次名>/`。
 
 ## 7. 运行命令
 

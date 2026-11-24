@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/027-curaloc-vs-beta-decompose" / args.run_id
+    out = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     table = out / "rows.jsonl"
 

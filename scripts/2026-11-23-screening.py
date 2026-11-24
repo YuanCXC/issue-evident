@@ -16,9 +16,9 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCOPE42 = ROOT / "runs/108-stage-scope/20261123-scope/design42.json"
-POP = ROOT / "runs/107-independent-population/20261123-estimate/rows.jsonl"
-OUT = ROOT / "runs/108-stage-scope/20261123-scope"
+SCOPE42 = ROOT / "runs/s2-recovery/108-stage-scope/20261123-scope/design42.json"
+POP = ROOT / "runs/s2-recovery/107-independent-population/20261123-estimate/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/108-stage-scope/20261123-scope"
 
 R5 = 4059781 / 300
 PICK = 1450

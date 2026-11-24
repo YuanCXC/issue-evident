@@ -109,7 +109,7 @@ def main():
     parser.add_argument("--limit", type=int, default=5)
     args = parser.parse_args()
 
-    out = ROOT / "runs/017-curaloc-flow-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/017-curaloc-flow-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
 
     lite = json.loads(PATHS.lite_ids_json.read_text(encoding="utf-8"))["instance_ids"]

@@ -274,7 +274,7 @@ def main():
         "PASS" if w_ > l_ else "FAIL", w_, l_, p_))
     print("  Q-3  零模型调用，候选数与 token 成本不变 -> PASS")
 
-    out = ROOT / "runs/009-mechanism-library/20261112T0815-multiquery-full"
+    out = ROOT / "runs/early-probes/009-mechanism-library/20261112T0815-multiquery-full"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps({
         "tasks": done, "gold": tot, "KS": KS, "res": res,

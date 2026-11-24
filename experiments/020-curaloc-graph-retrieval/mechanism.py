@@ -238,7 +238,7 @@ def main():
     parser.add_argument("--limit", type=int, default=40)
     args = parser.parse_args()
 
-    src = ROOT / "runs/020-curaloc-graph-retrieval" / args.source_run / "rows.jsonl"
+    src = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / args.source_run / "rows.jsonl"
     iids = [r["iid"] for r in rows(src) if r.get("unadmitted_gold")][:args.limit]
     if not iids:
         raise SystemExit("No tasks with unadmitted gold in the source run")
@@ -249,8 +249,8 @@ def main():
     plans = {e["iid"]: e["text"] for e in rows(source / "requests.jsonl")
              if e.get("stage") == "plan" and e.get("status") == "ok"
              and isinstance(e.get("text"), str)}
-    cache_path = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
-    out = ROOT / "runs/020-curaloc-graph-retrieval" / args.run_id
+    cache_path = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
+    out = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     selected = set(iids)
     snapshots = {r["iid"]: r["snapshot_id"] for r in rows(PATHS.derived_snapshot_map)

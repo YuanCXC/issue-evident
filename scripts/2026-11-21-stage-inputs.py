@@ -43,9 +43,9 @@ spec.loader.exec_module(coverage)
 Repository = coverage.analysis.Repository
 memguard = coverage.memguard
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-OUT = ROOT / "runs/078-stage-inputs/20261121-seeds42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/078-stage-inputs/20261121-seeds42"
 CAPS = (22000, 32000, 64000)
 
 

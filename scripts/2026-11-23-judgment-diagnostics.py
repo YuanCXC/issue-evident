@@ -1,7 +1,7 @@
 """110 diagnostics on the frozen features: which signal actually ranks gold, and in which regime
 does the proposed judgment rule apply?
 
-Reads only runs/110-judgment-rule/20261123-judgment/features.jsonl and picks.jsonl.
+Reads only runs/s2-recovery/110-judgment-rule/20261123-judgment/features.jsonl and picks.jsonl.
 No snapshots, no model calls.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "runs/110-judgment-rule/20261123-judgment"
+OUT = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment"
 PICKS = 5
 
 

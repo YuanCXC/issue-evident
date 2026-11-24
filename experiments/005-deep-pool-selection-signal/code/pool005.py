@@ -8,11 +8,11 @@
   * 零生成式调用（断言）。
 
 红线：
-  * 只读 data/ 与 runs/002 的标签；真实 gold 只用于事后评分，**不进入任何选择器**；
+  * 只读 data/ 与 runs/early-probes/002 的标签；真实 gold 只用于事后评分，**不进入任何选择器**；
   * 不执行仓库代码、不装依赖、不联网、不训练模型。
 
 用法：
-  python pool005.py --outdir runs/005/<ts>-<hash> --workers 10
+  python pool005.py --outdir runs/early-probes/005/<ts>-<hash> --workers 10
   python pool005.py --outdir scratch/tmp005 --limit 5          # 冒烟
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 # 逐字复用 004 的分词/BM25/RRF 实现，保证「四路检索构造不变」

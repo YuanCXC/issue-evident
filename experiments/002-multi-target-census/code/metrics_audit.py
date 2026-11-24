@@ -36,7 +36,7 @@ def coverage_levels(files):
 
 # ---------- 第二部分：指标差异（用真实 m 分布的近似值） ----------
 
-# Lite 300 实测 S1 口径分布（来自 runs/002 labels_lite300.jsonl）
+# Lite 300 实测 S1 口径分布（来自 runs/early-probes/002 labels_lite300.jsonl）
 LITE_M = {0: 6, 1: 231, 2: 50, 3: 11, 4: 2}
 # 全量 2294 实测
 FULL_M = {0: 41, 1: 1158, 2: 441, 3: 207, 4: 447}
@@ -122,7 +122,7 @@ def main():
     print("· 分母固定为 m>=1 的题数（Lite 294 / 全量 2253），与 Q2 / Q3 的评价分母一致；")
     print("  m=0 的题没有函数级目标，约 2% 的量级，计入会把两条曲线同时压低。")
     print("· 但注意：这里的 p_hit 是假设值，不是实测。实测覆盖率需要落盘候选列表后才能算，")
-    print("  见 runs/002/20261108T0117-mtcensus/q3_coverage.json 的 coverage_bounds。")
+    print("  见 runs/early-probes/002/20261108T0117-mtcensus/q3_coverage.json 的 coverage_bounds。")
 
 
 main()

@@ -8,7 +8,7 @@
 复用口径（不得另起一套）
 ------------------------
 全部复用 experiments/009-mechanism-library/code/ 与既有脚本的口径：
-  · 题目：runs/009-mechanism-library/bodies-cache.json（285 题，每題 6 个已读函数体）
+  · 题目：runs/early-probes/009-mechanism-library/bodies-cache.json（285 题，每題 6 个已读函数体）
   · 分词：pool.tokenize_text（BM25 同一实现）
   · 标识符：ID = [A-Za-z_][A-Za-z0-9_]{2,}
   · 基线表示：S4_calls，函数体逐字复制自 scripts/2026-11-11-m8-skeleton-matrix.py
@@ -16,7 +16,7 @@
   · 可判题集：短名单内含未读 gold 的题（114 题 / 129 gold，§4.16.3 B 臂口径）
 
 **硬性自检**：本脚本重算的 S0_full / S4_calls 五项数字必须与
-runs/009-mechanism-library/skeleton-matrix.json **逐项相等**（token、压缩率、
+runs/early-probes/009-mechanism-library/skeleton-matrix.json **逐项相等**（token、压缩率、
 标识符保留、稀有保留、可用线索）。不等就报错退出，不输出结论。
 
 零调用与隔离
@@ -114,8 +114,8 @@ import evaluate as E          # noqa: E402
 import pool as P0             # noqa: E402
 import p1_access as P1        # noqa: E402
 
-BODIES_CACHE = ROOT / "runs/009-mechanism-library/bodies-cache.json"
-SKELETON_MATRIX = ROOT / "runs/009-mechanism-library/skeleton-matrix.json"
+BODIES_CACHE = ROOT / "runs/early-probes/009-mechanism-library/bodies-cache.json"
+SKELETON_MATRIX = ROOT / "runs/early-probes/009-mechanism-library/skeleton-matrix.json"
 
 # ---------------------------------------------------------------- 冻结常数
 K_CAND = 40
@@ -893,7 +893,7 @@ def main():
     ap.add_argument("--limit", type=int, default=None, help="只跑前 N 题（冒烟）")
     ap.add_argument("--arm", default="ab", choices=("a", "b", "ab"),
                     help="跑哪个臂")
-    ap.add_argument("--outdir", default="runs/2026-11-12-skeleton-probe")
+    ap.add_argument("--outdir", default="runs/early-probes/2026-11-12-skeleton-probe")
     ap.add_argument("--cache", default=str(BODIES_CACHE))
     ap.add_argument("--sweep-lines", dest="sweep", action="store_true",
                     default=True,

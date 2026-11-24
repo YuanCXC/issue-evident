@@ -7,8 +7,8 @@ from math import comb
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
-OUT = ROOT / "runs/074-candidate-evidence/20261120-review"
+SOURCE = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
+OUT = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-review"
 
 
 def read(path):

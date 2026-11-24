@@ -57,9 +57,9 @@ coverage_spec.loader.exec_module(coverage)
 
 EXPERIMENT = "111-full-candidate-table"
 BASE = ROOT / "runs" / EXPERIMENT
-FEATURES = ROOT / "runs/110-judgment-rule/20261123-judgment/features.jsonl"
-RUN099 = ROOT / "runs/099-id-output/20261122-id42"
-PRIOR = ROOT / "runs/109-mechanical-baselines/20261123-base299/rows.jsonl"
+FEATURES = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment/features.jsonl"
+RUN099 = ROOT / "runs/s2-recovery/099-id-output/20261122-id42"
+PRIOR = ROOT / "runs/s2-recovery/109-mechanical-baselines/20261123-base299/rows.jsonl"
 
 PICKS = 5
 SLOTS = 290  # the full pool when the repository has that many files; 6 tasks are smaller

@@ -30,9 +30,9 @@ spec.loader.exec_module(coverage)
 analysis = coverage.analysis
 Repository = analysis.Repository
 memguard = coverage.memguard
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-PRIOR = ROOT / "runs/054-cross-file-search/20261119-clean-offline299"
-BASE = ROOT / "runs/065-model-symbol-jump"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+PRIOR = ROOT / "runs/s2-recovery/054-cross-file-search/20261119-clean-offline299"
+BASE = ROOT / "runs/s2-recovery/065-model-symbol-jump"
 SEED_LINES = 14
 MAX_SYMBOLS = 8
 READ_CAP = 5

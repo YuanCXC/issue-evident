@@ -235,7 +235,7 @@ def main():
     gold = E.load_gold(P0.lite_ids())
     iids = sorted(gold)[: a.limit]
     out = Path(a.outdir) if a.outdir else ROOT / (
-        "runs/009-mechanism-library/%s-g0b" % time.strftime("%Y%m%dT%H%M"))
+        "runs/early-probes/009-mechanism-library/%s-g0b" % time.strftime("%Y%m%dT%H%M"))
     out.mkdir(parents=True, exist_ok=True)
 
     print("=" * 96)

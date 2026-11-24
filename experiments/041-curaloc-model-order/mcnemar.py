@@ -56,7 +56,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/012-curaloc/code"),
 from curaloc import PERSPECTIVES
 
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-D034 = ROOT / "runs/034-curaloc-four-route-rerank/20261118-rerank300"
+D034 = ROOT / "runs/s1-file-selection/034-curaloc-four-route-rerank/20261118-rerank300"
 KS = (1, 3, 5, 10)
 RRF_K = 60
 QUOTA = {"ownership": 6, "execution": 2, "enforcement": 2}
@@ -241,7 +241,7 @@ def main() -> int:
         verdict = "2 无统计支持：读数差距是抽样波动，不能据此改代码"
     print(f"  按判据序：**{verdict}**")
 
-    out = ROOT / "runs/041-curaloc-model-order" / args.run_id
+    out = ROOT / "runs/s1-file-selection/041-curaloc-model-order" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     (out / "mcnemar.json").write_text(json.dumps(
         {"tasks": len(iids), "tests": results, "verdict": verdict},

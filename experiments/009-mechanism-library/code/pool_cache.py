@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 POOL_TOP = 200
 S0_KEEP = 20
 

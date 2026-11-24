@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 ROOT = Path('E:/Code_Personal/Subject/evident')
-OUT = ROOT/'runs/009-mechanism-library/20261114-curaloc-stage-diff'
+OUT = ROOT/'runs/early-probes/009-mechanism-library/20261114-curaloc-stage-diff'
 OUT.mkdir(parents=True, exist_ok=True)
 NL = chr(10)
 rows = [

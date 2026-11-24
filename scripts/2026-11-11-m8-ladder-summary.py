@@ -61,7 +61,7 @@ def mcnemar(pairs):
     return w, l, t, min(1.0, p)
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "runs/009-mechanism-library/20261111T2125-ladder100/tasks.jsonl"
+    path = sys.argv[1] if len(sys.argv) > 1 else "runs/early-probes/009-mechanism-library/20261111T2125-ladder100/tasks.jsonl"
     rows = load(path)
     gold = E.load_gold(P0.lite_ids())
     print("记录 %d 条" % len(rows))

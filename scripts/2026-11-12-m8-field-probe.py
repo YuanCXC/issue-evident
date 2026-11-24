@@ -46,7 +46,7 @@ B 逐词项反事实移除（F-2）
 
 数据来源
 --------
-角色明细直接消费 runs/009-mechanism-library/20261112T1825-resp-audit/deep.jsonl，
+角色明细直接消费 runs/early-probes/009-mechanism-library/20261112T1825-resp-audit/deep.jsonl，
 其中 terms[] 已含逐词项的 occ_top1 / occ_gold 与 roles_top1 / roles_gold
 （六类：comment / string / import / signature / call / code）。
 **不重做角色判定**——那部分已在 §4.32.5 做过，重做只会有实现漂移风险。
@@ -75,8 +75,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 import pool as P0mod
 
-AUDIT_RUN = ROOT / "runs/009-mechanism-library/20261112T1825-resp-audit"
-OUT_DIR = ROOT / "runs/2026-11-12-field-probe"
+AUDIT_RUN = ROOT / "runs/early-probes/009-mechanism-library/20261112T1825-resp-audit"
+OUT_DIR = ROOT / "runs/early-probes/2026-11-12-field-probe"
 
 # ---- 判据常量：运行前写死，不得修改 ----
 PAIR_LO, PAIR_HI = 0.80, 1.25

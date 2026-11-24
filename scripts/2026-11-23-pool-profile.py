@@ -37,8 +37,8 @@ spec = importlib.util.spec_from_file_location(
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 
-OUT = ROOT / "runs/105-independent-pool/20261123-s1profile"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/105-independent-pool/20261123-s1profile"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
 # own cache: never write into an archived run's cache, that corpus is frozen
 STATS = OUT / "stats-cache.sqlite3"
 SEEDS = 10
@@ -52,7 +52,7 @@ def main():
     memguard.watch(2400)
     OUT.mkdir(parents=True, exist_ok=True)
 
-    pool = json.loads((ROOT / "runs/105-independent-pool/20261123-pool/mapping.json")
+    pool = json.loads((ROOT / "runs/s2-recovery/105-independent-pool/20261123-pool/mapping.json")
                       .read_text(encoding="utf-8"))
     ids = pool["test_independent_ids"][:a.limit]
 

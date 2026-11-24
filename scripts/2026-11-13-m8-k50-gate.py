@@ -299,7 +299,7 @@ def main():
 
     from datetime import datetime
     ts = datetime.now().strftime("%Y%m%dT%H%M")
-    dst = ROOT / ("runs/009-mechanism-library/%s-k50-gate" % ts)
+    dst = ROOT / ("runs/early-probes/009-mechanism-library/%s-k50-gate" % ts)
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "summary.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

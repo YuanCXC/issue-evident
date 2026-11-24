@@ -75,7 +75,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "experiments/009-mechanism-library/code"))
 
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
 F_GRID = (10, 15)
 K_GRID = (3, 5, 10, 15)
@@ -397,7 +397,7 @@ def main():
         iids = iids[:a.limit]
 
     out = Path(a.outdir) if a.outdir else ROOT / (
-        "runs/009-mechanism-library/%s-constraint-reach" % time.strftime("%Y%m%dT%H%M"))
+        "runs/early-probes/009-mechanism-library/%s-constraint-reach" % time.strftime("%Y%m%dT%H%M"))
     out.mkdir(parents=True, exist_ok=True)
 
     # ---- 阶段 A：只读文本，抽锚点（快，父进程）----

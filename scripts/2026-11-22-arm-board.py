@@ -9,9 +9,9 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/098-candidate-arms/20261122-arms42"
-RUN074 = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
-PRECHECK = ROOT / "runs/097-candidate-replacement/20261122-precheck42/rows.jsonl"
+RUN = ROOT / "runs/s2-recovery/098-candidate-arms/20261122-arms42"
+RUN074 = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
+PRECHECK = ROOT / "runs/s2-recovery/097-candidate-replacement/20261122-precheck42/rows.jsonl"
 OUT = RUN / "board.json"
 
 

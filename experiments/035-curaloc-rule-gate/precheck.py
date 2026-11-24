@@ -130,7 +130,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/035-curaloc-rule-gate" / args.run_id
+    out = ROOT / "runs/curaloc-base/035-curaloc-rule-gate" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     baseline = {row["iid"]: row for row in rows(SOURCE / "rows.jsonl")
                 if row.get("outcome") == "ok"}

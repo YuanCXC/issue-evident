@@ -188,7 +188,7 @@ def bare(qn):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--cache", default="runs/009-mechanism-library/bodies-cache.json")
+    ap.add_argument("--cache", default="runs/early-probes/009-mechanism-library/bodies-cache.json")
     a = ap.parse_args()
 
     cache = json.loads((ROOT / a.cache).read_text(encoding="utf-8"))
@@ -273,7 +273,7 @@ def main():
     print("  可用线索   = 该方案文本里出现的「未读 gold 函数名」占全部未读 gold 名的比例")
     print("              **这一项直接决定骨架化后还能不能判断下一步读谁**")
 
-    out = ROOT / "runs/009-mechanism-library/skeleton-matrix.json"
+    out = ROOT / "runs/early-probes/009-mechanism-library/skeleton-matrix.json"
     out.write_text(json.dumps({"n_tasks": len(cache), "base_tokens": base_tok,
                                "base_ids": base_ids, "base_rare": base_rare,
                                "schemes": rows}, ensure_ascii=False, indent=1),

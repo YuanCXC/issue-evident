@@ -56,8 +56,8 @@ spec_b = importlib.util.spec_from_file_location("bind086", ROOT / "scripts/2026-
 binding = importlib.util.module_from_spec(spec_b)
 spec_b.loader.exec_module(binding)
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-OUT = ROOT / "runs/086-onehop-order/20261121-signals42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/086-onehop-order/20261121-signals42"
 TOPK = 5
 DAMPING, PR_ITER = 0.85, 40
 SIGNALS = ("pagerank", "caller_count", "seed_count", "callee_count", "inout", "combined")

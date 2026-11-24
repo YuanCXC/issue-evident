@@ -36,7 +36,7 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUN = ROOT / "runs/033-curaloc-perspective-fusion"
+RUN = ROOT / "runs/s1-file-selection/033-curaloc-perspective-fusion"
 KS = (1, 3, 5, 10)
 RULES = ("votes_rrf", "votes_consumer_lo", "votes_consumer_hi", "rrf3", "quota_6_2_2")
 BASE = "votes_stable"

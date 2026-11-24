@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/029-curaloc-s1-four-route/20261117-fourroute300"
+RUN = ROOT / "runs/s1-file-selection/029-curaloc-s1-four-route/20261117-fourroute300"
 
 BASELINE = ("A0_curaloc",)
 ARMS = ("A1_head8_plain2", "A2_rrf10", "A3_head8_rrf2", "A4_fusion")

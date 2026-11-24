@@ -8,7 +8,7 @@ slot 为 None 表示该阶段没有注册的可替换方法槽；否则给出槽
 maturity 取值：verified / experimental / unverified —— 与 config/registry.py 一致。
 
 数据来源：2026-11-14 对 src/ 49 个 .py 的只读核对 + registry.py / arms.py
-+ runs/009-mechanism-library/20261113T2039-locator-2x2/summary.json。
++ runs/early-probes/009-mechanism-library/20261113T2039-locator-2x2/summary.json。
 """
 from __future__ import annotations
 

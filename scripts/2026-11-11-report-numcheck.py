@@ -38,7 +38,7 @@ PROBE = "position-probe"
 
 
 def find(tag, exclude=None):
-    ds = [d for d in sorted(ROOT.glob("runs/009-mechanism-library/*" + tag))
+    ds = [d for d in sorted(ROOT.glob("runs/early-probes/009-mechanism-library/*" + tag))
           if not (exclude and exclude in d.name)]
     if not ds:
         return None
@@ -126,7 +126,7 @@ def main():
     claim["pair_n_neg"] = (len(pneg), 1290)
 
     # 位置实验：只统计 v2 的两个批次
-    probes = [d for d in sorted(ROOT.glob("runs/009-mechanism-library/*" + PROBE))
+    probes = [d for d in sorted(ROOT.glob("runs/early-probes/009-mechanism-library/*" + PROBE))
               if d.name >= "20261110T055342"]
     precs = []
     for pd in probes:

@@ -1,12 +1,12 @@
 """111 diagnostics: out-of-table picks, target reachability, and where the misses land.
 
-Reads only runs/111-full-candidate-table inputs and replies. No snapshots, no model calls.
+Reads only runs/s2-recovery/111-full-candidate-table inputs and replies. No snapshots, no model calls.
 """
 import glob
 import json
 from collections import Counter
 
-OUT = "runs/111-full-candidate-table/20261123-full290"
+OUT = "runs/s2-recovery/111-full-candidate-table/20261123-full290"
 
 
 def main():

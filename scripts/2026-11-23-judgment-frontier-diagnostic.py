@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "runs/110-judgment-rule/20261123-judgment"
+OUT = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment"
 PICKS = 5
 
 

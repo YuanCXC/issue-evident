@@ -36,8 +36,8 @@ spec = importlib.util.spec_from_file_location(
 sel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sel)
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/103-anchor-attribution/20261122-attribution42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/103-anchor-attribution/20261122-attribution42"
 
 
 def region_code_names(text, lo, hi):

@@ -423,7 +423,7 @@ def outdir_path(explicit, wall):
         return Path(explicit)
     if _OUTDIR["path"] is None:
         ts = time.strftime("%Y%m%dT%H%M%S")
-        _OUTDIR["path"] = ROOT / "runs/009-mechanism-library" / (
+        _OUTDIR["path"] = ROOT / "runs/early-probes/009-mechanism-library" / (
             "%s-window-arms" % ts)
     return _OUTDIR["path"]
 

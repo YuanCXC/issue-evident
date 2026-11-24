@@ -7,9 +7,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/030-curaloc-gold-funnel/20261117-funnel300"
-DECOMP = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
-FILL = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-fill300"
+RUN = ROOT / "runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300"
+DECOMP = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
+FILL = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-fill300"
 
 
 def rows(path):

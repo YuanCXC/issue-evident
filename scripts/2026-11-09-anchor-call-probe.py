@@ -9,8 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = f"file:{ROOT / 'data/原始数据/repository_runtime_benchmark.sqlite3'}?mode=ro&immutable=1"
-XC = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
-PC = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+XC = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+PC = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 K = 10
 random.seed(20261109)
 warnings.filterwarnings("ignore", category=SyntaxWarning)  # 来自被解析的仓库源码，不影响结果

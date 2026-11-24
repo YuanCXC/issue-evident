@@ -1,6 +1,6 @@
 """实验 001 分析：读 results.jsonl，按预注册判据 R1–R5 出表。
 
-用法：python analyze.py runs/001/<dir>/results.jsonl
+用法：python analyze.py runs/early-probes/001/<dir>/results.jsonl
 """
 from __future__ import annotations
 

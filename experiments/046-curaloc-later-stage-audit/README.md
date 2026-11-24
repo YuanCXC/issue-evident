@@ -252,5 +252,5 @@ py -3.12 experiments/046-curaloc-later-stage-audit/analyse.py --run-id 20261118-
 |---|---|
 | 探测脚本 | `experiments/046-curaloc-later-stage-audit/probe.py` |
 | 分析脚本 | `experiments/046-curaloc-later-stage-audit/analyse.py` |
-| 逐题读数 | `runs/046-curaloc-later-stage-audit/20261118-laterstage300/rows.jsonl` |
-| 汇总 | `runs/046-curaloc-later-stage-audit/20261118-laterstage300/analysis.json` |
+| 逐题读数 | `runs/curaloc-base/046-curaloc-later-stage-audit/20261118-laterstage300/rows.jsonl` |
+| 汇总 | `runs/curaloc-base/046-curaloc-later-stage-audit/20261118-laterstage300/analysis.json` |

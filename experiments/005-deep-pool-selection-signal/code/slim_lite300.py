@@ -1,9 +1,9 @@
-"""把 runs/005-lite300 的逐题结果压成精简表（可复算 verdict 所有判定数字）。
+"""把 runs/early-probes/005-lite300 的逐题结果压成精简表（可复算 verdict 所有判定数字）。
 
 原始 per_task.jsonl 含每题完整候选池与 6 类评分向量（18.8 MB），只留本地。
 精简表保留：逐题 × 方法 × L 的 (完整覆盖, 命中数) + 分层 + oracle 标记。
 
-用法：python slim_lite300.py --rundir runs/005-lite300/<ts>-<hash>
+用法：python slim_lite300.py --rundir runs/early-probes/005-lite300/<ts>-<hash>
 """
 import argparse
 import json

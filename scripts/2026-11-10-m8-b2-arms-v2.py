@@ -35,7 +35,7 @@ def body_of(P, f):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     out = {k: {"n": 0, "hit": 0, "rows": []} for k in ARMS}
@@ -121,7 +121,7 @@ def main():
     for key in ARMS:
         v = out[key]
         print("%-14s recovery %3d / %3d = %5.1f%%" % (key, v["hit"], v["n"], 100 * v["hit"] / max(1, v["n"])))
-    dest = ROOT / "runs/009-mechanism-library/20261110T1545-b2-arms-v2"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1545-b2-arms-v2"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.json").write_text(json.dumps(
         {"n_tasks": n_task, "topn": TOPN,

@@ -14,7 +14,7 @@
 ----
     python scripts/2026-11-09-pool-reachability.py
 
-前置：`runs/009-mechanism-library/pool_cache.jsonl.gz` 已生成
+前置：`runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz` 已生成
 （`python experiments/009-mechanism-library/code/pool_cache.py`）。
 
 已核对：输出与 2026-11-09 权限审计逐位一致
@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "experiments/009-mechanism-library/code"))
 import evaluate as E
 import pool as P
 
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 lite = P.lite_ids()
 gold = E.load_gold(lite)
 

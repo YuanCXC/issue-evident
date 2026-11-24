@@ -65,7 +65,7 @@ def main():
     args = ap.parse_args()
 
     base = Path(args.run) if args.run else (
-        ROOT / "runs/009-mechanism-library/20261112T1825-resp-audit")
+        ROOT / "runs/early-probes/009-mechanism-library/20261112T1825-resp-audit")
     tasks = [json.loads(l) for l in (base / "tasks.jsonl").open(encoding="utf-8")]
     deep = [json.loads(l) for l in (base / "deep.jsonl").open(encoding="utf-8")]
     deep_by = {d["iid"]: d for d in deep}

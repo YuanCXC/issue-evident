@@ -27,8 +27,8 @@ spec = importlib.util.spec_from_file_location(
 analysis = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(analysis)
 
-SOURCE = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300"
-REFERENCE = ROOT / "runs/043-curaloc-multi-route/20261118-multiroute300/rows.jsonl"
+SOURCE = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300"
+REFERENCE = ROOT / "runs/s1-file-selection/043-curaloc-multi-route/20261118-multiroute300/rows.jsonl"
 KS = (1, 3, 5, 10, 15, 20, 50)
 LIMIT_MB = 2400
 
@@ -142,7 +142,7 @@ def main():
     args = parser.parse_args()
     memguard.watch(LIMIT_MB)
     warnings.filterwarnings("ignore", category=SyntaxWarning)
-    out = ROOT / "runs/045-curaloc-model-prompt" / args.run_id
+    out = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     existing = {r["iid"]: r for r in read_rows(target)} if target.exists() else {}

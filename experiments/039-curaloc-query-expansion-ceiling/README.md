@@ -169,7 +169,7 @@ py -3.12 -W ignore::SyntaxWarning experiments/039-curaloc-query-expansion-ceilin
 
 ## 11. 产物
 
-- `runs/039-curaloc-query-expansion-ceiling/20261118-expand300/{rows,summary}.jsonl/json`
-- 上游：`runs/035-curaloc-rule-gate/20261118-gate300`（对账基准）、
-  `runs/031-curaloc-sync-retrieval/20261118-sync300`（gold 口径）
+- `runs/curaloc-base/039-curaloc-query-expansion-ceiling/20261118-expand300/{rows,summary}.jsonl/json`
+- 上游：`runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300`（对账基准）、
+  `runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300`（gold 口径）
 - 前置：`experiments/037-curaloc-issue-target/`（稀有词口径来源）

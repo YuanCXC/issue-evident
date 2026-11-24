@@ -18,7 +18,7 @@ CAND_F_FILES = 15
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     file_miss = file_hit = 0
@@ -57,7 +57,7 @@ def main():
     print("  文件在窗口内、函数未读 :", file_hit, "= %.1f%%" % (100*file_hit/max(1,tot)))
     print("  文件不在窗口内         :", file_miss, "= %.1f%%" % (100*file_miss/max(1,tot)))
     print("  含「窗口内未读 gold」的题:", n_task_filemiss, "/", tasks)
-    dest = ROOT / "runs/009-mechanism-library/20261110T1625-bottleneck"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1625-bottleneck"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"tasks": tasks, "n_missed": tot,

@@ -21,7 +21,7 @@ import random
 import statistics
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
+OUT = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
 RNG = random.Random(20261120)
 ARMS = ("paths", "evidence")
 

@@ -44,7 +44,7 @@
 
 ## 5. 实现与资源
 
-入口为 `scripts/2026-11-19-relation-jump.py`，产物归 `runs/055-relation-jump/`。逐题落盘并可恢复；数据源只读。使用自己的轻量源码索引，避免为文件搜索重建完整函数 BM25。脚本带 `memguard.watch(2400)`，逐题 `close()`、`del`、`gc.collect()`，打印 RSS 与 `Pool._cache`。
+入口为 `scripts/2026-11-19-relation-jump.py`，产物归 `runs/s2-recovery/055-relation-jump/`。逐题落盘并可恢复；数据源只读。使用自己的轻量源码索引，避免为文件搜索重建完整函数 BM25。脚本带 `memguard.watch(2400)`，逐题 `close()`、`del`、`gc.collect()`，打印 RSS 与 `Pool._cache`。
 
 派生统计缓存写在离线运行目录，仅作为后续同源模型批次的加速缓存，完成后删除；原始输入、回复、源码副本和评分保留。后台运行前报告预计时间与内存。所有方案和提示在第一条本轮模型请求前冻结，科学逻辑变化必须新建批次。
 

@@ -53,7 +53,7 @@ def measure(P, terms, tgt, read_keys, bm_scored):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     agg = {"real": Counter(), "proxy": Counter()}
@@ -119,7 +119,7 @@ def main():
     print("F_10x15 平均规模：真实 %.0f  代理 %.0f"
           % (agg["real"]["f10_size"]/tasks, agg["proxy"]["f10_size"]/tasks))
 
-    dest = ROOT / "runs/009-mechanism-library/20261110T1830-proxy-check"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1830-proxy-check"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.json").write_text(json.dumps(
         {"n_tasks": tasks, "real": dict(agg["real"]), "proxy": dict(agg["proxy"]),

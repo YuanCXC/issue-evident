@@ -33,9 +33,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-GATE = ROOT / "runs/035-curaloc-rule-gate/20261118-gate300/rows.jsonl"
-SYNC = ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300/rows.jsonl"
-FUNNEL = ROOT / "runs/030-curaloc-gold-funnel/20261117-funnel300/rows.jsonl"
+GATE = ROOT / "runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300/rows.jsonl"
+SYNC = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300/rows.jsonl"
+FUNNEL = ROOT / "runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300/rows.jsonl"
 from src.config.paths import PATHS  # noqa: E402
 
 TRACEBACK = re.compile(r"Traceback \(most recent call last\)")
@@ -161,7 +161,7 @@ def main():
         print(f"  {label:18s} {len(sel):3d} 题  gold {tot:3d}  覆盖 {cov:3d} = "
               f"{cov/max(1,tot):.3f}   完全找不回 {zero:3d} 题 ({zero/len(sel):.0%})")
 
-    out = ROOT / "runs/036-curaloc-issue-types" / "20261118-types300"
+    out = ROOT / "runs/curaloc-base/036-curaloc-issue-types" / "20261118-types300"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(
         {"tasks": len(iids),

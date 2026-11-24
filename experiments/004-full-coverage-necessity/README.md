@@ -4,7 +4,7 @@
 - 创建日期：2026-11-08
 - 上游：`experiments/003-target-count-online-predictability/`（结论：停止预测 `m`）、`experiments/001-cross-granularity-complementarity/`（结论：廉价文件扩召回很强）
 - 代码：`code/coverage004.py`（候选生成 + 覆盖率计算）、`code/report004.py`（判定与分组报告）
-- 产物：`runs/004/<时间戳>-<短哈希>/`
+- 产物：`runs/early-probes/004/<时间戳>-<短哈希>/`
 - 结论一句话：**待填**
 
 ---
@@ -137,7 +137,7 @@ Headroom = U_full − max_FC20(B0, B1, B2, B3)
 | `m = 0` 且改模块级代码 | 单列**模块级定位任务** | 不计为成功，不进任何分母 |
 | S1 存在并列归属 | 用 **`S4_from_S1`** 做敏感性分析 | **不允许悄悄切换主口径** |
 
-> **实现说明（跑前澄清）。** `runs/002/.../labels_full2294.jsonl` 只持久化了 `targets` 的 `S1/S2/S3/S4` 四份，**`S4_from_S1` 只持久化了计数 `m.S4_from_S1`，没有持久化目标集合**；且已持久化的 `targets.S4` 是「基于 S2 的顶层」，与 `S4_from_S1` 不是同一口径。
+> **实现说明（跑前澄清）。** `runs/early-probes/002/.../labels_full2294.jsonl` 只持久化了 `targets` 的 `S1/S2/S3/S4` 四份，**`S4_from_S1` 只持久化了计数 `m.S4_from_S1`，没有持久化目标集合**；且已持久化的 `targets.S4` 是「基于 S2 的顶层」，与 `S4_from_S1` 不是同一口径。
 > 因此 004 的敏感性分析**从 `targets.S1` 与逐 hunk 的 `assigned_S1`（含 `start_line` / `end_line`）重建 `S4_from_S1` 目标集合**：对每个 path，保留其 S1 目标中**不被同 path 另一目标严格包含**的那些（即最外层）。
 > 重建后须先自检「重建得到的每题目标数 == 002 持久化的 `m.S4_from_S1`」，**全量逐题必须完全一致**才允许使用；不一致则该敏感性分析作废并如实报告。
 
@@ -208,7 +208,7 @@ Headroom = U_full − max_FC20(B0, B1, B2, B3)
 - **不做逐候选生成式模型调用**。
 - **不开发新的候选选择算法**——本实验只测必要性与上界。
 - **不用真实 `m` 或真实文件数**参与任何在线逻辑。
-- 不改 `experiments/001-*`、`runs/001/`、`experiments/002-*`、`runs/002/`、`experiments/003-*`、`runs/003/`。
+- 不改 `experiments/001-*`、`runs/early-probes/001/`、`experiments/002-*`、`runs/early-probes/002/`、`experiments/003-*`、`runs/early-probes/003/`。
 - 不执行仓库代码、不装依赖、不联网、不写 `data/`。
 
 ---
@@ -229,9 +229,9 @@ Headroom = U_full − max_FC20(B0, B1, B2, B3)
 
 | 产物 | 位置 |
 |---|---|
-| 逐题候选与覆盖率明细 | `runs/004/<ts>-<hash>/per_task.jsonl` |
-| 全局与分组汇总 | `runs/004/<ts>-<hash>/summary.json` |
+| 逐题候选与覆盖率明细 | `runs/early-probes/004/<ts>-<hash>/per_task.jsonl` |
+| 全局与分组汇总 | `runs/early-probes/004/<ts>-<hash>/summary.json` |
 | 可达性分类明细 | 同上 `per_task.jsonl` 的 `reach_class` 字段 |
-| 判定结果（G1–G4） | `runs/004/<ts>-<hash>/verdict.json` |
-| 人类可读记录 | `runs/004/<ts>-<hash>/NOTES.md` |
+| 判定结果（G1–G4） | `runs/early-probes/004/<ts>-<hash>/verdict.json` |
+| 人类可读记录 | `runs/early-probes/004/<ts>-<hash>/NOTES.md` |
 | 方向文档 | `docs/design/2026-11-07-候选晋级方向研究记录.md` §15 |

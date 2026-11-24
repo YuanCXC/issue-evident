@@ -28,7 +28,7 @@ def body_of(P, f):
     return pool.slice_tokens(rows, f["start"], f["end"])
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     out = {k: {"n": 0, "hit": 0, "rows": []} for k in ("A_issue", "B_body_all", "C_body_symbol", "D_random")}
@@ -107,7 +107,7 @@ def main():
     print()
     print("C 路每题的 callee 数量：median",
           sorted(x["n_callees"] for x in callee_probe)[len(callee_probe)//2])
-    dest = ROOT / "runs/009-mechanism-library/20261110T1530-b2-arms"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1530-b2-arms"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.json").write_text(json.dumps(
         {"n_tasks": n_task, "topn": TOPN,

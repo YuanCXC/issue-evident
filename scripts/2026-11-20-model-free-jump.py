@@ -64,9 +64,9 @@ prep_spec.loader.exec_module(prep)
 EXPERIMENT = "067-model-free-jump"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments/067-model-free-jump/README.md"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-FULL = ROOT / "runs/061-coverage-width/20261119-full299/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+FULL = ROOT / "runs/s2-recovery/061-coverage-width/20261119-full299/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
 MAX_JUMPS = 5
 GATE_TASKS = 6
 GATE_MIN_VALID = 4

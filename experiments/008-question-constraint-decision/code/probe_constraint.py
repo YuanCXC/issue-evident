@@ -18,7 +18,7 @@ import urllib.request
 
 LITE = "data/处理数据/公开基准/swebenchlitevalidated.json"
 TEST = "data/原始数据/SWE-bench/jsonl/test.jsonl"
-AUDIT_SAMPLE = "runs/008-预研"  # 仅用于说明，实际从 Lite 重新抽样并排除旧 50
+AUDIT_SAMPLE = "runs/early-probes/008-预研"  # 仅用于说明，实际从 Lite 重新抽样并排除旧 50
 
 N = 20
 SEED = 20261109

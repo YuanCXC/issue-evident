@@ -62,10 +62,10 @@ spec = importlib.util.spec_from_file_location(
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 
-OUT = ROOT / "runs/110-judgment-rule/20261123-judgment"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-PRIOR = ROOT / "runs/109-mechanical-baselines/20261123-base299/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+PRIOR = ROOT / "runs/s2-recovery/109-mechanical-baselines/20261123-base299/rows.jsonl"
 STATS = OUT / "stats-cache.sqlite3"
 
 SEEDS = 10

@@ -116,13 +116,13 @@ def main():
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    summary = json.loads((ROOT / "runs/021-curaloc-s1-position" / SUMMARY_021 /
+    summary = json.loads((ROOT / "runs/s1-file-selection/021-curaloc-s1-position" / SUMMARY_021 /
                           "summary.json").read_text(encoding="utf-8"))
     by_iid = {r["iid"]: r for r in summary["rows"]}
 
     baseline = {r["iid"]: r for r in rows(ROOT / "baselines/curaloc/runs" / SOURCE / "rows.jsonl")
                 if r.get("outcome") == "ok"}
-    out = ROOT / "runs/023-curaloc-s1-inventory" / args.run_id
+    out = ROOT / "runs/s1-file-selection/023-curaloc-s1-inventory" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     selected = set(by_iid)
     snapshots = {r["iid"]: r["snapshot_id"] for r in rows(PATHS.derived_snapshot_map)

@@ -8,11 +8,11 @@
   * m>20 / m=0 单列，不进主分母；m=1 作安全对照。
 
 红线：
-  * 只读 data/ 与 runs/002 的 labels；真实 m 与真实文件数只作离线分组，不参与候选生成；
+  * 只读 data/ 与 runs/early-probes/002 的 labels；真实 m 与真实文件数只作离线分组，不参与候选生成；
   * 不执行仓库代码、不装依赖、不联网、不训练模型。
 
 用法：
-  python coverage004.py --outdir runs/004/<ts>-<hash> --workers 8
+  python coverage004.py --outdir runs/early-probes/004/<ts>-<hash> --workers 8
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 
 # ---- 预注册冻结常量 ----
 K_MAIN = 20          # 主预算

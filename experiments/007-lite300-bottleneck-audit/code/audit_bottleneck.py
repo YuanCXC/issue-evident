@@ -13,11 +13,11 @@
   L3 已有候选未深读 —— 函数在索引里，但没进候选池（前 100 / 前 200）
   L4 终端排序丢失 —— 在候选池里，但没进最终 top-10
 
-红线：只读 data/、runs/002；不执行仓库代码、不联网、不用补丁内容。
+红线：只读 data/、runs/early-probes/002；不执行仓库代码、不联网、不用补丁内容。
 本脚本**不提出任何算法**。
 
 用法：
-  python audit_lite300_bottleneck.py --outdir runs/007-预研/<ts>-bottleneck --workers 10
+  python audit_lite300_bottleneck.py --outdir runs/early-probes/007-预研/<ts>-bottleneck --workers 10
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 cov = SourceFileLoader("coverage004", C004).load_module()

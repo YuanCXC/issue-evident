@@ -23,8 +23,8 @@ import statistics
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-LABELS = ROOT / "runs/002/20261108T0117-mtcensus/labels_full2294.jsonl"
-XCHECK = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+LABELS = ROOT / "runs/early-probes/002/20261108T0117-mtcensus/labels_full2294.jsonl"
+XCHECK = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
 
 
 GOLD_KEY = "S1"

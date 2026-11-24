@@ -185,7 +185,7 @@ def main():
               f" ← 退回基线，**必须报**，不能算作机制无效")
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-{args.mech}-p1-smoke")
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "result.json").write_text(json.dumps({

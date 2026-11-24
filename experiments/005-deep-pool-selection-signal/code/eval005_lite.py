@@ -11,7 +11,7 @@ Lite 300 的三个结构事实（必须先声明，否则后面的表会被误�
      因此 Lite 300 的 P1 只能作**点估计复核**，不能作统计确认。
 
 用法：
-  python eval005_lite.py --rundir runs/005-lite300/<ts>-<hash>
+  python eval005_lite.py --rundir runs/early-probes/005-lite300/<ts>-<hash>
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import statistics as st
 from collections import Counter, defaultdict
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 
 # ---- 与 v3 预注册完全一致的冻结判据，不得因换评测集而调整 ----
@@ -303,7 +303,7 @@ def main():
 
     # ---------- 与全量口径的一致性 ----------
     print(f"\n## 10. 与全量 2,294 口径的结论一致性\n")
-    full_path = f"{WS}/runs/005/20261108T1504-17693f1/verdict.json"
+    full_path = f"{WS}/runs/early-probes/005/20261108T1504-17693f1/verdict.json"
     if os.path.exists(full_path):
         fv = json.load(open(full_path, encoding="utf-8"))
         print("| 量 | 全量口径（1,061 题） | Lite 300 口径（63 题） | 是否同向 |")

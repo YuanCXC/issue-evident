@@ -100,7 +100,7 @@ def analyse(connection, iid, snapshot, issue, entries, row, reply_text):
 
         # BM25 池排名（前 200）
         pool_rank = {}
-        with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz",
+        with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz",
                        "rt", encoding="utf-8") as stream:
             for line in stream:
                 if not line.strip():
@@ -143,7 +143,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    summary = json.loads((ROOT / "runs/021-curaloc-s1-position" / SUMMARY_021 /
+    summary = json.loads((ROOT / "runs/s1-file-selection/021-curaloc-s1-position" / SUMMARY_021 /
                           "summary.json").read_text(encoding="utf-8"))
     by_iid = {r["iid"]: r for r in summary["rows"]}
 
@@ -154,7 +154,7 @@ def main():
                if e.get("stage") == "files" and e.get("status") == "ok"
                and isinstance(e.get("text"), str)}
 
-    out = ROOT / "runs/022-curaloc-s1-cause" / args.run_id
+    out = ROOT / "runs/s1-file-selection/022-curaloc-s1-cause" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     selected = set(by_iid)
     snapshots = {r["iid"]: r["snapshot_id"] for r in rows(PATHS.derived_snapshot_map)

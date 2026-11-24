@@ -8,7 +8,7 @@
 
 设计原则
 --------
-1. 只读现成缓存 runs/009-mechanism-library/pool_cache.jsonl.gz，
+1. 只读现成缓存 runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz，
    零模型调用、零 DB 重建、不读源码内容。
 2. **保真校验先行**：先用缓存重建 P1 的前 10 序，必须与
    20261112T224555-check-strategies 的 144/372 精确相等；
@@ -44,7 +44,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 CODE = ROOT / "experiments/009-mechanism-library/code"
 sys.path.insert(0, str(CODE))
 
@@ -58,7 +58,7 @@ SEED = 20261113
 
 PREREG = {
     "frozen_at": "2026-11-13T10:20+08:00",
-    "data": "runs/009-mechanism-library/pool_cache.jsonl.gz（300 题，零调用）",
+    "data": "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz（300 题，零调用）",
     "window": "W2：全仓函数序首次出现的 15 个文件",
     "order": "P1：窗口内全部函数按全局 s0_rank 升序，剔除测试文件",
     "labels": {
@@ -433,7 +433,7 @@ def main():
 
     from datetime import datetime
     ts = datetime.now().strftime("%Y%m%dT%H%M")
-    dst = ROOT / ("runs/009-mechanism-library/%s-confidence-probe" % ts)
+    dst = ROOT / ("runs/early-probes/009-mechanism-library/%s-confidence-probe" % ts)
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "summary.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

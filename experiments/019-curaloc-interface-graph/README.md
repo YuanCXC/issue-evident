@@ -71,7 +71,7 @@ strict 的理由：`transform`、`run`、`table` 这类词在英文散文里随�
 |---|---|
 | `admitted` | 用落盘 `scoped_files` 复刻的 012 准入集（018 的 A0 已验证逐题一致） |
 | `outside` | 命中目标中不在 `admitted` 内的函数 |
-| `pool` | 冻结的 BM25 池（`runs/009-mechanism-library/pool_cache.jsonl.gz`，前 200） |
+| `pool` | 冻结的 BM25 池（`runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz`，前 200） |
 | **`unadmitted_gold`** | **`gold ∧ ¬admitted`**——CuraLoc 的函数候选只在 `admitted` 里产生，故这些 gold 在当前流程下完全没有机会被排序 |
 | **`recovered_unadmitted`** | `unadmitted_gold` 中，被接口命中或其原图 1/2 跳覆盖的部分 |
 | **`recovered_not_pool`** | `recovered_unadmitted` 中，BM25 池未补位的部分——**独立价值的判据** |
@@ -129,14 +129,14 @@ A4／A6 是防「闸门恒真」的对照，与 017／018 同源纪律。
 
 - 题集：Lite 300 全部 300 题（`20261116T003720-siliconflow-lite300`）。
   只取 `outcome=ok` 且 `scoped_files` 已落盘的题。
-- 只读：SQLite 快照、`runs/002` 的 snapshot 映射与题面、`runs/009` 的池缓存。
+- 只读：SQLite 快照、`runs/early-probes/002` 的 snapshot 映射与题面、`runs/009` 的池缓存。
   gold 只在 Q3／`fresh` 阶段读取，不参与任何解析或匹配。
 - **成本预估（AGENTS §7 规则 5）**：3 题冒烟 22–32 s/题（astropy 大仓）。
   Lite 300 含 django/sympy 等更大仓，估 **25–40 s/题** → 全量 **2.5–3.5 小时**。
   单题峰值 RSS 164 MiB（远低于 017／018，因为不建调用点图），闸门 1800 MiB。
 - 内存纪律：`memguard.watch(1800)` ＋ `memguard.check()`；逐题 `del repo` ＋ `gc.collect()`；
   逐题追加 `rows.jsonl`，可断点续跑。
-- 产物：`runs/019-curaloc-interface-graph/<时间戳>/`。
+- 产物：`runs/s0-preprocess/019-curaloc-interface-graph/<时间戳>/`。
 
 ## 7. 运行命令
 

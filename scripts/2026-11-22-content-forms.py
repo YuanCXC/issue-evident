@@ -58,9 +58,9 @@ spec.loader.exec_module(coverage)
 Repository = coverage.analysis.Repository
 memguard = coverage.memguard
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-RUN089 = ROOT / "runs/089-structural-prior/20261121-prior42"
-OUT = ROOT / "runs/090-content-forms/20261121-forms19"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+RUN089 = ROOT / "runs/s2-recovery/089-structural-prior/20261121-prior42"
+OUT = ROOT / "runs/s2-recovery/090-content-forms/20261121-forms19"
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 STOP = {"the", "and", "for", "not", "with", "that", "this", "from", "when", "have",
         "was", "were", "are", "but", "can", "cannot", "will", "would", "should",

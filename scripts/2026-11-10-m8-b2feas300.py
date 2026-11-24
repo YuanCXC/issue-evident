@@ -83,7 +83,7 @@ def main():
     print("  B_30 membership :", sum(r["in_b30"] for r in rows), "= %.1f%%" % (100*sum(r["in_b30"] for r in rows)/max(1,tot_win)))
     print("  F_10x15 membership:", sum(r["in_f10"] for r in rows), "= %.1f%%" % (100*sum(r["in_f10"] for r in rows)/max(1,tot_win)))
     print("  B0' (BM25 top4) :", sum(r["b30_hit4"] for r in rows), "= %.1f%%" % (100*sum(r["b30_hit4"] for r in rows)/max(1,tot_win)))
-    dest = ROOT/"runs/009-mechanism-library/20261110T1730-b2feas300"
+    dest = ROOT/"runs/early-probes/009-mechanism-library/20261110T1730-b2feas300"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"n_tasks_gold": len(rows), "n_tasks_with_window_miss": n_task_miss,

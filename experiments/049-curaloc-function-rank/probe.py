@@ -82,7 +82,7 @@ from run import PATHS, issue_batch
 from src.evaluation.gold import load_gold
 
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-FUNNEL = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
+FUNNEL = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
 F, T = 10, 3
 KS = (10, 20, 50, 100, 200)
 RSS_LIMIT = 2400
@@ -348,7 +348,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/049-curaloc-function-rank" / args.run_id
+    out = ROOT / "runs/curaloc-base/049-curaloc-function-rank" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
 
     baseline = {r["iid"]: r for r in rows(SOURCE / "rows.jsonl") if r.get("outcome") == "ok"}

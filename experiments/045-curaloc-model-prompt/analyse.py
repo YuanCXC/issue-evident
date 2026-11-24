@@ -228,7 +228,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    out = ROOT / "runs/045-curaloc-model-prompt" / args.run_id
+    out = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt" / args.run_id
     single = {r["iid"]: r for r in rows(out / "rows.jsonl")
               if r.get("status") == "ok" and r.get("files")}
     if not single:
@@ -311,7 +311,7 @@ def main() -> int:
         "a1_reproduced_297": a1 == EXPECTED_T,
         "a1_value": a1,
     })
-    print(f"\n已写 runs/045-curaloc-model-prompt/{args.run_id}/analysis.json")
+    print(f"\n已写 runs/s1-file-selection/045-curaloc-model-prompt/{args.run_id}/analysis.json")
     return 0
 
 

@@ -25,7 +25,7 @@ Frozen rules (declared before any number is read):
   Control            equal quota: the first N candidates in S1 order that have snippets, where N
                      is the treatment count. Same budget cap, removing from the end of that order.
 
-Read-only against runs/100-short-source/20261122-source42/.
+Read-only against runs/s2-recovery/100-short-source/20261122-source42/.
 """
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ from pathlib import Path
 import tiktoken
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/102-selective-evidence/20261122-precheck42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/102-selective-evidence/20261122-precheck42"
 ENCODING = tiktoken.get_encoding("o200k_base")
 
 SLOTS = 50

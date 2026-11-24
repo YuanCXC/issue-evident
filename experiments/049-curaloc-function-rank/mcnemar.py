@@ -37,7 +37,7 @@ def sign_test(b, c):
 
 
 def load(run_id):
-    path = ROOT / "runs/049-curaloc-function-rank" / run_id / "summary.json"
+    path = ROOT / "runs/curaloc-base/049-curaloc-function-rank" / run_id / "summary.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -112,7 +112,7 @@ def main() -> int:
     all_low = all(value(a, 10) <= value("pool", 10) + 5 for a in arms)
     print(f"  判据 5（所有臂 @10 ≤ pool + 5）：{'成立' if all_low else '不成立'}")
 
-    out = ROOT / "runs/049-curaloc-function-rank" / args.run_id / "mcnemar.json"
+    out = ROOT / "runs/curaloc-base/049-curaloc-function-rank" / args.run_id / "mcnemar.json"
     out.write_text(json.dumps({"tasks": summary["tasks"], "gold": summary["gold"],
                                "rows": results}, ensure_ascii=False, indent=2) + "\n",
                    encoding="utf-8")

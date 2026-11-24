@@ -423,7 +423,7 @@ def main():
            "skipped": skipped, "samples": samples}
     from datetime import datetime
     ts = datetime.now().strftime("%Y%m%dT%H%M")
-    dst = ROOT / ("runs/009-mechanism-library/%s-llm-funcrank3" % ts)
+    dst = ROOT / ("runs/early-probes/009-mechanism-library/%s-llm-funcrank3" % ts)
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "summary.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

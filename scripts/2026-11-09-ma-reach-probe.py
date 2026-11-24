@@ -21,10 +21,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = f"file:{ROOT / 'data/原始数据/repository_runtime_benchmark.sqlite3'}?mode=ro&immutable=1"
-XC = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
-PC = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+XC = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+PC = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 TEST = ROOT / "data/原始数据/SWE-bench/jsonl/test.jsonl"
-OUT = ROOT / 'runs/007-预研/20261109T1403-ma-reach'
+OUT = ROOT / 'runs/early-probes/007-预研/20261109T1403-ma-reach'
 OUT.mkdir(parents=True, exist_ok=True)
 warnings.filterwarnings("ignore", category=SyntaxWarning)
 

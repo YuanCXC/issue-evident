@@ -3,7 +3,7 @@
 import json, math
 from pathlib import Path
 ROOT = Path(r'E:/Code_Personal/Subject/evident')
-D = ROOT/'runs/009-mechanism-library/20261115T0032-five-arms-batch54'
+D = ROOT/'runs/early-probes/009-mechanism-library/20261115T0032-five-arms-batch54'
 s = json.loads((D/'summary.json').read_text(encoding='utf-8'))
 def binom(k,n,p=0.5):
  if n<=0: return None

@@ -9,9 +9,9 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PC = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
-XC = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
-OUT = ROOT / "runs/007-预研/20261109T1540-prune-baserate"
+PC = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
+XC = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+OUT = ROOT / "runs/early-probes/007-预研/20261109T1540-prune-baserate"
 OUT.mkdir(parents=True, exist_ok=True)
 TOP = 200
 

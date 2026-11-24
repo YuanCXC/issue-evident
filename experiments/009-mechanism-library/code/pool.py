@@ -109,7 +109,7 @@ class Pool:
     @staticmethod
     def _lookup(cur, iid):
         """iid 到 snapshot 的映射：优先 002 缓存，否则按 repo+commit 查库。"""
-        cache = ROOT / "runs/002/20261108T0117-mtcensus/features_source.jsonl"
+        cache = ROOT / "runs/early-probes/002/20261108T0117-mtcensus/features_source.jsonl"
         if cache.exists():
             with cache.open(encoding="utf-8") as f:
                 for line in f:

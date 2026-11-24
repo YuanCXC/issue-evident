@@ -151,7 +151,7 @@ def main():
     args = ap.parse_args()
 
     base = Path(args.run) if args.run else (
-        ROOT / "runs/009-mechanism-library/20261112T1825-resp-audit")
+        ROOT / "runs/early-probes/009-mechanism-library/20261112T1825-resp-audit")
     audit = json.loads((base / "audit2.json").read_text(encoding="utf-8"))
     want = [r for r in audit["rows"]
             if r["type"] in ("E3_lexical_shared", "E4_lexical_absent")]
@@ -164,7 +164,7 @@ def main():
 
     gold = E.load_gold(P0.lite_ids())
     outdir = Path(args.out) if args.out else (
-        ROOT / "runs/009-mechanism-library/20261112T1900-resp-pairs")
+        ROOT / "runs/early-probes/009-mechanism-library/20261112T1900-resp-pairs")
     outdir.mkdir(parents=True, exist_ok=True)
 
     store = ContentStore()

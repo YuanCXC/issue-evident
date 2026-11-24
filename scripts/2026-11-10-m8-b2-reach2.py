@@ -22,7 +22,7 @@ def bare(qn):
     return qn.rsplit(".", 1)[-1]
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     tot = 0

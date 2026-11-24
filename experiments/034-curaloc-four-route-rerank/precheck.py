@@ -227,7 +227,7 @@ def main() -> int:
     if args.limit:
         iids = iids[:args.limit]
 
-    out = ROOT / "runs/034-curaloc-four-route-rerank" / args.run_id
+    out = ROOT / "runs/s1-file-selection/034-curaloc-four-route-rerank" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "034-curaloc-four-route-rerank",
                 "source": str(SOURCE.relative_to(ROOT)), "model_calls": 0,

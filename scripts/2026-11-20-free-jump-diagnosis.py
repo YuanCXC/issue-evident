@@ -36,7 +36,7 @@ prep_spec = importlib.util.spec_from_file_location("prep065v3", ROOT / "scripts/
 prep = importlib.util.module_from_spec(prep_spec)
 prep_spec.loader.exec_module(prep)
 
-RUN = ROOT / "runs/067-model-free-jump/20261120-freejump42"
+RUN = ROOT / "runs/s2-recovery/067-model-free-jump/20261120-freejump42"
 
 
 def main():

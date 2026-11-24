@@ -11,7 +11,7 @@ U_L 定义（默认纳入 B3，因为 B3 的轮转序能越过 B0@200 的截断�
   g ∈ U_L(q)  iff  ∃b ∈ {B0,B1,B2,B3}: rank_b(g) ≤ L
   OracleFC@20(U_L) = 1[ G(q) ⊆ U_L(q) 且 |G(q)| ≤ 20 ]
 
-用法：python audit004c.py --rundir runs/004/<ts>-<hash>
+用法：python audit004c.py --rundir runs/early-probes/004/<ts>-<hash>
 """
 from __future__ import annotations
 

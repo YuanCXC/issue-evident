@@ -138,11 +138,11 @@ A4 是防「闸门恒真」的对照，与 015 的 H1-e 同源纪律。
 ## 6. 样本与运行
 
 - 题集：Lite 300 全部 300 题（与 012–016 同一批次 `20261116T003720-siliconflow-lite300`）。
-- 只读：`data/原始数据/repository_runtime_benchmark.sqlite3`、`runs/002/.../features_source.jsonl`、
-  `runs/002/.../labels_full2294.jsonl`（gold 仅在评测阶段读取）。
+- 只读：`data/原始数据/repository_runtime_benchmark.sqlite3`、`runs/early-probes/002/.../features_source.jsonl`、
+  `runs/early-probes/002/.../labels_full2294.jsonl`（gold 仅在评测阶段读取）。
 - 新增模型调用 **0**，`embedding` 调用 **0**。
 - 内存纪律：逐题 `del repo` ＋ `gc.collect()`，`memguard.watch(1800)`，逐题落盘 `rows.jsonl`，可断点续跑。
-- 产物：`runs/017-curaloc-flow-graph/<时间戳>/`
+- 产物：`runs/s0-preprocess/017-curaloc-flow-graph/<时间戳>/`
 
 ## 7. 运行命令
 

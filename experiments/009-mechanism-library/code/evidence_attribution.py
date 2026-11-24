@@ -8,7 +8,7 @@
   E3 反证是否指向 gold：被 counter 的函数里，有多少是真正的 gold（即模型把
      正确位置判成了「反驳」）——这是最危险的错误。
 
-数据：runs/009-mechanism-library/*-M4F-ablation/result.json（含 B/S 两臂判断）
+数据：runs/early-probes/009-mechanism-library/*-M4F-ablation/result.json（含 B/S 两臂判断）
 """
 import json
 import sys
@@ -21,7 +21,7 @@ import pool as P0
 import p1_access as P1
 
 ROOT = Path(__file__).resolve().parents[1]
-p = sorted((ROOT / "runs/009-mechanism-library").glob("*-M4F-ablation/result.json"))[-1]
+p = sorted((ROOT / "runs/early-probes/009-mechanism-library").glob("*-M4F-ablation/result.json"))[-1]
 d = json.loads(p.read_text(encoding="utf-8"))
 rows = d["per_task"]
 

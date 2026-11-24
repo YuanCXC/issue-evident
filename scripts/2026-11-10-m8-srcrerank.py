@@ -35,7 +35,7 @@ def body_of(P, f):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     per_task = []
@@ -126,7 +126,7 @@ def main():
         v = sorted(boots[a])
         pt = 100 * (point[a] - point["P_bm25"]) / max(1, tot)
         print("  %-13s Δ=%+5.1fpp  CI [%+.1f, %+.1f]" % (a, pt, v[49], v[949]))
-    dest = ROOT / "runs/009-mechanism-library/20261110T1640-srcrerank"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1640-srcrerank"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.json").write_text(json.dumps(
         {"n_tasks": len(per_task), "n_in_window_missed": tot, "topk": TOPK,

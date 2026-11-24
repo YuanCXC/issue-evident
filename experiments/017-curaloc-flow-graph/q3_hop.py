@@ -139,7 +139,7 @@ def main():
     if not iids:
         raise SystemExit("No tasks with a saved plan reply")
 
-    out = ROOT / "runs/017-curaloc-flow-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/017-curaloc-flow-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
 
     gold = load_gold(iids)

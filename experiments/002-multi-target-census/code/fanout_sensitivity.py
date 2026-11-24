@@ -13,7 +13,7 @@ import re
 import sys
 from collections import Counter
 
-RUN = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+RUN = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 STOP_TOK = {"self", "cls", "the", "and", "for", "get", "set", "is", "has", "to",
             "from", "add", "remove", "update", "check", "validate", "do", "make"}

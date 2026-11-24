@@ -4,7 +4,7 @@
 - 创建日期：2026-11-08
 - 上游：`experiments/002-multi-target-census/`（Q1 标签、Q2 首轮可预测性、Q3 覆盖率区间）
 - 代码：`code/features.py`（自足特征抽取）、`code/predict.py`（判定）
-- 产物：`runs/003/20261108T1023-3a1f9c2e/`
+- 产物：`runs/early-probes/003/20261108T1023-3a1f9c2e/`
 - 结论一句话：**在多文件子集（571 题）与在线样本（2,253 题）上，零生成成本特征都无法预测目标数量；Q2-B 相对「按仓库多数类猜」仅 +1.55pp（门槛 3pp），那 +6.32pp 的「增益」全部来自仓库先验 → 停止「预测 `m`」路线，转向目标集合完整覆盖。**
 
 ---
@@ -23,7 +23,7 @@
 
 ## 2. 前置口径修正（本轮先做，再跑预测）
 
-用户要求修正三处口径。核实结果（只读 `runs/002` 的 labels，未改 002 任何文件）：
+用户要求修正三处口径。核实结果（只读 `runs/early-probes/002` 的 labels，未改 002 任何文件）：
 
 ### 2.1 `m=0` 的题数是 41，不是 47
 
@@ -224,7 +224,7 @@
 - 特征全是文本词面与静态统计量，**不含语义理解**。「未发现关系」只对这套特征成立，不推广为「目标数不可预测」。
 - 571 题多文件子集与 Lite 300 交集为 **0**，其结论不能与 Lite 300 上的历史结论混写。
 - 仓库身份是合法在线特征，但若模型主要靠它，B-P2 会揭示这一点；B-P1 通过而 B-P2 不通过的情形必须如实写成「只是学到了仓库先验」。
-- 全程 `data/` 只读、不执行仓库代码、不联网、不写 `experiments/001-*`、`runs/001/`、`experiments/002-*`、`runs/002/`。
+- 全程 `data/` 只读、不执行仓库代码、不联网、不写 `experiments/001-*`、`runs/early-probes/001/`、`experiments/002-*`、`runs/early-probes/002/`。
 
 ---
 
@@ -232,19 +232,19 @@
 
 | 产物 | 位置 |
 |---|---|
-| 全量 2,294 自足特征 | `runs/003/<ts>-<hash>/features_2294.jsonl` |
-| 与 002 特征的一致性交叉验证 | `runs/003/<ts>-<hash>/feature_crosscheck.json` |
-| Q2-A 结果（571） | `runs/003/<ts>-<hash>/q2a_results.json` |
-| Q2-B 结果（2,253） | `runs/003/<ts>-<hash>/q2b_results.json` |
-| 成本记录 | `runs/003/<ts>-<hash>/cost.json` |
-| 人类可读记录 | `runs/003/<ts>-<hash>/NOTES.md` |
+| 全量 2,294 自足特征 | `runs/early-probes/003/<ts>-<hash>/features_2294.jsonl` |
+| 与 002 特征的一致性交叉验证 | `runs/early-probes/003/<ts>-<hash>/feature_crosscheck.json` |
+| Q2-A 结果（571） | `runs/early-probes/003/<ts>-<hash>/q2a_results.json` |
+| Q2-B 结果（2,253） | `runs/early-probes/003/<ts>-<hash>/q2b_results.json` |
+| 成本记录 | `runs/early-probes/003/<ts>-<hash>/cost.json` |
+| 人类可读记录 | `runs/early-probes/003/<ts>-<hash>/NOTES.md` |
 | 方向文档续写 | `docs/design/2026-11-07-候选晋级方向研究记录.md` §7 |
 
 ---
 
 ## 11. 运行结果（2026-11-08，全量跑完，0 异常）
 
-运行目录 `runs/003/20261108T1023-3a1f9c2e/`；完整记录见该目录 `NOTES.md`。
+运行目录 `runs/early-probes/003/20261108T1023-3a1f9c2e/`；完整记录见该目录 `NOTES.md`。
 
 ### 11.1 特征一致性交叉验证：通过
 

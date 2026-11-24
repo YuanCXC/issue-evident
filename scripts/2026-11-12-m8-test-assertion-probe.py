@@ -730,7 +730,7 @@ def main():
     rowsA, rowsB, rowsC, per_task, skipped = run(a.limit, filt)
     res = report(rowsA, rowsB, rowsC, per_task, skipped)
 
-    outdir = Path(a.outdir) if a.outdir else (ROOT / "runs/2026-11-12-test-assertion-probe")
+    outdir = Path(a.outdir) if a.outdir else (ROOT / "runs/early-probes/2026-11-12-test-assertion-probe")
     outdir.mkdir(parents=True, exist_ok=True)
 
     # 逐行样本落盘，便于复核

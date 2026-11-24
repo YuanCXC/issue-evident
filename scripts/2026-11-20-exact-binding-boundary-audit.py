@@ -5,10 +5,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PATHS = {
-    "bindings": ROOT / "runs/073-exact-binding/20261120-pool290/rows.jsonl",
-    "pool": ROOT / "runs/071-intersection-scale/20261120-pool290/rows.jsonl",
+    "bindings": ROOT / "runs/s2-recovery/073-exact-binding/20261120-pool290/rows.jsonl",
+    "pool": ROOT / "runs/s2-recovery/071-intersection-scale/20261120-pool290/rows.jsonl",
 }
-OUT = ROOT / "runs/073-exact-binding/20261120-boundary-audit"
+OUT = ROOT / "runs/s2-recovery/073-exact-binding/20261120-boundary-audit"
 
 
 def read(path):

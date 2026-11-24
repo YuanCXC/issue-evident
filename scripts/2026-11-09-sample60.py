@@ -91,7 +91,7 @@ def main():
 
     if args.dry_run:
         return 0
-    outdir = ROOT / "runs/009-mechanism-library/20261109T2110-sample60"
+    outdir = ROOT / "runs/early-probes/009-mechanism-library/20261109T2110-sample60"
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "sample.json").write_text(json.dumps({
         "seed": SEED, "n_target": N_TARGET, "min_per_repo": MIN_PER_REPO,

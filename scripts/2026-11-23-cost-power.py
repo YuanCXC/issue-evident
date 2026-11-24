@@ -19,9 +19,9 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POP = ROOT / "runs/107-independent-population/20261123-estimate/rows.jsonl"
-GAP = ROOT / "runs/106-independent-shape/20261123-s1gap/s1gap.json"
-OUT = ROOT / "runs/107-independent-population/20261123-estimate"
+POP = ROOT / "runs/s2-recovery/107-independent-population/20261123-estimate/rows.jsonl"
+GAP = ROOT / "runs/s2-recovery/106-independent-shape/20261123-s1gap/s1gap.json"
+OUT = ROOT / "runs/s2-recovery/107-independent-population/20261123-estimate"
 
 R5_PER_TASK = 4059781 / 300
 PICK_PER_TASK = 1450

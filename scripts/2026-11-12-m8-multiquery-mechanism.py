@@ -289,7 +289,7 @@ def main():
     print("  M-2 语义切分相对等长块 >= +2pp 才算有独立价值  [%+.2fpp]" % d_eq)
     print("      -> %s" % ("PASS" if d_eq >= 2 else "FAIL"))
 
-    out = ROOT / "runs/009-mechanism-library/20261112T1010-multiquery-mechanism"
+    out = ROOT / "runs/early-probes/009-mechanism-library/20261112T1010-multiquery-mechanism"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps({
         "tasks": done, "gold": tot, "KS": KS, "res": res,

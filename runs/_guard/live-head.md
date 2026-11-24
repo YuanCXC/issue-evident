@@ -1928,7 +1928,7 @@ Lead 分开测四种量在三个 seed 下的摘要（`scratch/verify_caliber2.py
 
 #### 4.12.8 G0b 门禁读数：三条判据全部通过（2026-11-10 11:45）
 
-12 题 × 3 桩 × R5/R5s，零 API，`PYTHONHASHSEED=0` 同进程配对。脚本 `scripts/2026-11-11-m8-g0b-search-control.py`，产物 `runs/009-mechanism-library/20261110T1140-g0b/`（73 文件 + summary），报告 `docs/design/2026-11-10-G0b搜索控制门禁.md`。
+12 题 × 3 桩 × R5/R5s，零 API，`PYTHONHASHSEED=0` 同进程配对。脚本 `scripts/2026-11-11-m8-g0b-search-control.py`，产物 `runs/early-probes/009-mechanism-library/20261110T1140-g0b/`（73 文件 + summary），报告 `docs/design/2026-11-10-G0b搜索控制门禁.md`。
 
 | 判据 | 门槛 | 实测 | 判定 |
 |---|---|---|---|
@@ -2468,7 +2468,7 @@ Lite 300 的规模（**注意：以下用 BM25 前 6 作首轮读集合的代理
 
 #### 4.15.1 首轮记录实测读数
 
-300 题 A2 首轮记录（仅第 1 次调用）跑完，产物 `runs/009-mechanism-library/20261110T1920-s2a3-firstread300/`。
+300 题 A2 首轮记录（仅第 1 次调用）跑完，产物 `runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300/`。
 
 **先验一条前提**：A2 的**首轮读集合只由第 1 次调用决定**，与判断内容无关。三次换桩实验（全 responsible / 全 unknown / 全 not_responsible）在 5/5 题上给出逐位相同的 `read_keys`。故本记录不含判断带来的波动，可在三臂实验中作为固定输入。
 
@@ -3391,7 +3391,7 @@ C-3 之所以值得再修一次，是因为调用名本身**确实有信号**。
 |---|---|
 | 驱动 | `scripts/2026-11-11-m8-budget-arms.py` |
 | 汇总 | `scripts/2026-11-11-m8-budget-summary.py` |
-| 产物 | `runs/009-mechanism-library/20261111T1605-budget-zero/` |
+| 产物 | `runs/early-probes/009-mechanism-library/20261111T1605-budget-zero/` |
 | 臂 | K = 6 / 8 / 10 / 15 / 20，全部走 `M8A2` 真实代码路径 |
 | 模型调用 | **0**（第 1 次调用桩住，返回首轮记录里已存在的 `start`） |
 | 题数 | 300（有函数级 gold 的全部题） |
@@ -3712,7 +3712,7 @@ for p in files:              # files = 文件级 RRF 序的前 15 个（CAND_F_F
 
 用户要求：**「目标是拆出 beta 真正的核心流程」**，并指出 **「beta 这个实验的完整流程中有很多是不必要的」**。
 
-本节全部读数来自 `E:\Code_Personal\Subject\evident-beta` 的 Lite300 产物（`_tmp/iteration96-b3-gap-report-20261024/results.jsonl`，300 题 / 372 gold）与 `runs/009-mechanism-library/20261112T0815-multiquery-full/`。前者只用于**差距核算**，不作创新论证（§5 边界）。
+本节全部读数来自 `E:\Code_Personal\Subject\evident-beta` 的 Lite300 产物（`_tmp/iteration96-b3-gap-report-20261024/results.jsonl`，300 题 / 372 gold）与 `runs/early-probes/009-mechanism-library/20261112T0815-multiquery-full/`。前者只用于**差距核算**，不作创新论证（§5 边界）。
 
 #### 4.24.1 逐层剥离：50.81% 里每一层值多少
 
@@ -5470,7 +5470,7 @@ files, _seeds, _allf = M.build_candidates(w)
 
 #### 4.34.1 本节要补的是什么
 
-§4.32.5 做完了角色审计后明确写着：「**要证明它必须做同尺寸配对或逐词项反事实移除。本轮未做，不得下此结论。**」本节补这两项。脚本 `scripts/2026-11-12-m8-field-probe.py`，产物 `runs/2026-11-12-field-probe/result.json`，零模型调用。
+§4.32.5 做完了角色审计后明确写着：「**要证明它必须做同尺寸配对或逐词项反事实移除。本轮未做，不得下此结论。**」本节补这两项。脚本 `scripts/2026-11-12-m8-field-probe.py`，产物 `runs/early-probes/2026-11-12-field-probe/result.json`，零模型调用。
 
 **判据在脚本 docstring 里先写死，跑完未改**（`result.json` 的 `criteria_locked_before_run` 字段是锁定快照）：
 
@@ -5572,7 +5572,7 @@ F-2 的两个条件在 n = 57 上**不在同一量级**：
 
 #### 4.35.2 预注册判据与三臂
 
-脚本 `scripts/2026-11-12-m8-semantic-probe.py`，报告 `runs/2026-11-12-semantic-probe/report.md`。判据先写进 docstring，**RRF k=60 写死，未调参**。
+脚本 `scripts/2026-11-12-m8-semantic-probe.py`，报告 `runs/early-probes/2026-11-12-semantic-probe/report.md`。判据先写进 docstring，**RRF k=60 写死，未调参**。
 
 | 编号 | 判据 | 门槛 |
 |---|---|---|
@@ -5736,7 +5736,7 @@ S2 前三次 smoke 全部 `fail:exc:llm`，错误码 **50602 TPM limit reached**
 
 ### 5.1 60 题子集的抽样规则（已执行，可复现）
 
-脚本 [2026-11-09-sample60.py](../../scripts/2026-11-09-sample60.py)，产物 [sample.json](../../runs/009-mechanism-library/20261109T2110-sample60/sample.json)，`seed=20261109` 写死。
+脚本 [2026-11-09-sample60.py](../../scripts/2026-11-09-sample60.py)，产物 [sample.json](../../runs/early-probes/009-mechanism-library/20261109T2110-sample60/sample.json)，`seed=20261109` 写死。
 
 规则：分层键 = repo；**每 repo 保底 3 题**（不足 3 题的 repo 全取）；剩余名额按可用题数比例、最大余数法取整；repo 内 `random.Random(SEED).sample`；抽完排序输出。
 
@@ -6088,7 +6088,7 @@ S2 前三次 smoke 全部 `fail:exc:llm`，错误码 **50602 TPM limit reached**
 | 2026-11-12 19:40 | **pair 构造过程中修掉三个会毁掉实验的缺陷**（都不报错，只让读数变成伪信号）：① 干扰侧抽到**测试函数**（gold 函数落在测试文件的是 0/372，模型只要认出「这是测试」就赢）→ 排除测试文件后重建；② 两侧长度差达 20 倍（gold 侧常是 6 词元的 `__init__`）→ 改为按长度比 [0.5, 2.0] 配对，median 比 1.17，`matched=strong` 58/58；③ 变量名 `cs` 同时是 ContentStore 与候选列表，被 `except Exception` 吞成「异常:AttributeError 44」→ 改名并把前 3 条异常完整打印。 |
 | 2026-11-12 19:40 | **修掉泄漏断言的两次误报**：① `qname` 末段 `path`（4 字符）被判泄漏，可它是候选自己那行 `def path(self, name)` → 改为**只查路径不查 qname**（函数名在代码里就是 `def` 行的一部分，是合法证据）；② `__init__.py` 被判泄漏 → 加 `PY_IDIOM_FILES` 豁免。另修一处**真问题**：issue 正文常自带 traceback（写着真实文件路径），那是任务输入不是泄漏 → 断言范围收窄到**候选代码块**。 |
 | 2026-11-12 19:40 | **dry-run 抓到匿名化会毁掉代码**：第一版把独特函数名替换成「目标」，`def PASSWORD_RESET_TIMEOUT_DAYS` 变成 `def 目标(self)`，且判据是「长度 ≥ 8」，同侧 `def path`（4 字符）不替换——**制造不对称伪影，模型只要选「代码没被写坏的那个」就能作答**。改为**只抹路径、保留函数名**。 |
-| 2026-11-12 19:40 | **产物**：`scripts/2026-11-12-m8-make-responsibility-pairs.py`（配对构造）、`scripts/2026-11-12-m8-responsibility-discriminate.py`（执行骨架，dry-run/mock/real 三模式）、`runs/009-mechanism-library/20261112T1900-resp-pairs/`、`runs/009-mechanism-library/20261112T192754-resp-discriminate/`。 |
+| 2026-11-12 19:40 | **产物**：`scripts/2026-11-12-m8-make-responsibility-pairs.py`（配对构造）、`scripts/2026-11-12-m8-responsibility-discriminate.py`（执行骨架，dry-run/mock/real 三模式）、`runs/early-probes/009-mechanism-library/20261112T1900-resp-pairs/`、`runs/early-probes/009-mechanism-library/20261112T192754-resp-discriminate/`。 |
 | 2026-11-12 18:55 | **用户再纠正一处越界表述，成立。** 原话：「L_bin 在分数分解中占据较大份额，**证明词项覆盖很重要，尚不能证明词面检索已经达到信息上限**」；「各分量的**中位数不能直接相加**作为同一任务的因果贡献比例」。§4.31.9 / 4.31.10 的「已达信息上限」说法**撤回**，已在 §4.31 末尾加修订块。撤回另有反证：§4.32.3 实测生产窗口比文件排序窗口多漏 20 题。 |
 | 2026-11-12 18:55 | **运行后追加，新增 §4.32 候选责任审计**。用户把方向从「调 BM25」收敛为「候选责任辨别」，并要求做「排序错误解释与候选责任审计」而不是词项清单，同时要求同时审计单路得分与融合名次。300 题零模型调用。 |
 | 2026-11-12 18:55 | **最重要新发现：两种候选窗口不是同一件事。** W1 = 四路 RRF 文件序前 15（`s0_paths`），W2 = **全仓函数序首现的 15 个文件**（`build_candidates`，**生产实际用的**）。实测 W1 命中 241 / 漏 59，**W2 命中 221 / 漏 79**；两者都漏 46，仅 W1 命中 33，仅 W2 命中 13，**并集命中 254（只漏 46）**。此前所有 59 都是 W1 口径，**低估了真实漏检 20 题**。 |

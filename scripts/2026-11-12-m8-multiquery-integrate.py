@@ -59,7 +59,7 @@ import p1_access as P1
 import multiquery as MQ
 
 KS = [6, 10, 20, 40]
-OUTDIR = ROOT / "runs/009-mechanism-library/20261112T1230-multiquery-integrate"
+OUTDIR = ROOT / "runs/early-probes/009-mechanism-library/20261112T1230-multiquery-integrate"
 
 
 def is_test(p):

@@ -37,10 +37,10 @@ import statistics
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = ROOT / "runs/110-judgment-rule/20261123-judgment/features.jsonl"
-BASE109 = ROOT / "runs/109-mechanical-baselines/20261123-base299/rows.jsonl"
-ROWS112 = ROOT / "runs/112-dir-import-downstream/20261123-full299/rows.jsonl"
-FROZEN299 = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+FEATURES = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment/features.jsonl"
+BASE109 = ROOT / "runs/s2-recovery/109-mechanical-baselines/20261123-base299/rows.jsonl"
+ROWS112 = ROOT / "runs/s2-recovery/112-dir-import-downstream/20261123-full299/rows.jsonl"
+FROZEN299 = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 
 KS = (3, 5, 6, 7, 8, 9, 10, 12, 15, 19, 29)
 

@@ -67,7 +67,7 @@ spec_b.loader.exec_module(binding)
 EXPERIMENT = "081-seed-neighborhood"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 PICKS = 5
 EDGE_CAP = 4
 GATE_IIDS = 6

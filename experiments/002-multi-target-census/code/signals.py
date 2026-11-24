@@ -6,7 +6,7 @@
     test.jsonl 用 object_pairs_hook 白名单过滤，禁用键根本不进入内存。
   * DB 只读：file:...?mode=ro&immutable=1；查询只走 snapshot_id / file_version_id 索引，
     不对 payload_json 做全库 json_extract 扫描。
-  * 不执行仓库代码、不装依赖、不联网；不触碰 experiments/001-* 与 runs/001/。
+  * 不执行仓库代码、不装依赖、不联网；不触碰 experiments/001-* 与 runs/early-probes/001/。
 
 用法：
   python signals.py --stage text     # features_text.jsonl（T/R/F/M，全量 2294）
@@ -29,7 +29,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
-OUTDIR = f"{WS}/runs/002/20261108T0117-mtcensus"
+OUTDIR = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 
 # ---------------------------------------------------------------------------
 # 白名单：允许从 SWE-bench jsonl 里读的键。其余键（含 patch / test_patch /

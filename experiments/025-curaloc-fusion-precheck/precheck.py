@@ -252,7 +252,7 @@ def main():
         parser.error("Expected a run directory name")
 
     # 题单与 gold 集合来自 021，保证与「106」同源
-    previous = [r for r in rows(ROOT / "runs/021-curaloc-s1-position" / SUMMARY_021 / "rows.jsonl")
+    previous = [r for r in rows(ROOT / "runs/s1-file-selection/021-curaloc-s1-position" / SUMMARY_021 / "rows.jsonl")
                 if r.get("positions")]
     iids = [r["iid"] for r in previous][:args.limit]
     unadmitted = {r["iid"]: {tuple(e["path"] and (e["path"], e["name"]))
@@ -260,7 +260,7 @@ def main():
 
     baseline = {r["iid"]: r for r in rows(ROOT / "baselines/curaloc/runs" / SOURCE / "rows.jsonl")
                 if r.get("outcome") == "ok"}
-    out = ROOT / "runs/025-curaloc-fusion-precheck" / args.run_id
+    out = ROOT / "runs/curaloc-base/025-curaloc-fusion-precheck" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "025-curaloc-fusion-precheck", "source": SOURCE,
                 "model_calls": 0, "embedding_calls": 0, "iids": iids,

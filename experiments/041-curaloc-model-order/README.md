@@ -137,6 +137,6 @@ py -3.12 -W ignore::SyntaxWarning experiments/041-curaloc-model-order/mcnemar.py
 
 ## 9. 产物
 
-- `runs/041-curaloc-model-order/20261118-modelorder300/{summary,mcnemar}.json`
+- `runs/s1-file-selection/041-curaloc-model-order/20261118-modelorder300/{summary,mcnemar}.json`
 - 上游：`baselines/curaloc/runs/20261116T003720-siliconflow-lite300`
 - 前置：`experiments/040-curaloc-consumer-signal/`

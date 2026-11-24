@@ -57,7 +57,7 @@ def body_of(P, f):
 
 
 def main():
-    fr = ROOT / "runs/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl"
+    fr = ROOT / "runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl"
     recs = [json.loads(l) for l in fr.read_text(encoding="utf-8").splitlines() if l.strip()]
     recs = [r for r in recs if r.get("n_read") and r.get("shortlist")]
     gold = E.load_gold(P0.lite_ids())
@@ -116,7 +116,7 @@ def main():
     print()
     print("注：相对分母（%d）固定为 PER_FILE=10 的 gold 覆盖，故该行恒为 100.0%%。"
           % base["gold"])
-    out = ROOT / "runs/009-mechanism-library/perfile-probe.json"
+    out = ROOT / "runs/early-probes/009-mechanism-library/perfile-probe.json"
     out.write_text(json.dumps({"agg": agg, "rows": rows}, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     print("->", out)

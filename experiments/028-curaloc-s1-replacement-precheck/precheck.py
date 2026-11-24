@@ -250,7 +250,7 @@ def main() -> int:
     if args.limit:
         iids = iids[:args.limit]
 
-    out = ROOT / "runs/028-curaloc-s1-replacement-precheck" / args.run_id
+    out = ROOT / "runs/s1-file-selection/028-curaloc-s1-replacement-precheck" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "028-curaloc-s1-replacement-precheck", "source": SOURCE,
                 "model_calls": 0, "embedding_calls": 0, "iids": iids, "ks": list(KS),

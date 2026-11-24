@@ -13,7 +13,7 @@ import os
 import statistics as st
 from collections import Counter
 
-RUN = "E:/Code_Personal/Subject/evident/runs/004/20261108T1159-4c7e1a2b"
+RUN = "E:/Code_Personal/Subject/evident/runs/early-probes/004/20261108T1159-4c7e1a2b"
 BASES = ("B0", "B1", "B2", "B3")
 K = 20
 

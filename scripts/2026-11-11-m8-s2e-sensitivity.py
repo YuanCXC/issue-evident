@@ -17,7 +17,7 @@ S2e 的 8 题 smoke 显示：不完整不是连续分布，而是两极（6 题 
 用法
 ----
     python scripts/2026-11-11-m8-s2e-sensitivity.py <run-dir>
-    python scripts/2026-11-11-m8-s2e-sensitivity.py runs/009-mechanism-library/xxx-S2e-fg40
+    python scripts/2026-11-11-m8-s2e-sensitivity.py runs/early-probes/009-mechanism-library/xxx-S2e-fg40
 """
 from __future__ import annotations
 

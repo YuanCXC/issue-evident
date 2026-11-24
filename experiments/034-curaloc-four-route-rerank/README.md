@@ -224,4 +224,4 @@ py -3.12 experiments/034-curaloc-four-route-rerank/precheck.py --run-id 20261118
 | 项 | 位置 |
 |---|---|
 | 预检脚本 | `experiments/034-curaloc-four-route-rerank/precheck.py` |
-| 逐题读数 | `runs/034-curaloc-four-route-rerank/20261118-rerank300/` |
+| 逐题读数 | `runs/s1-file-selection/034-curaloc-four-route-rerank/20261118-rerank300/` |

@@ -44,7 +44,7 @@ coverage = importlib.util.module_from_spec(cov_spec)
 cov_spec.loader.exec_module(coverage)
 memguard = coverage.memguard
 
-RUN098 = ROOT / "runs/098-candidate-arms/20261122-arms42"
+RUN098 = ROOT / "runs/s2-recovery/098-candidate-arms/20261122-arms42"
 EXPERIMENT = "099-id-output"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"

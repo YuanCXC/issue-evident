@@ -87,6 +87,6 @@ py -3.12 experiments/049-curaloc-function-rank/mcnemar.py --run-id 20261118-fnra
 |---|---|
 | 探测脚本 | `experiments/049-curaloc-function-rank/probe.py` |
 | 配对检验 | `experiments/049-curaloc-function-rank/mcnemar.py` |
-| 逐题读数 | `runs/049-curaloc-function-rank/20261118-fnrank300/rows.jsonl` |
-| 汇总 | `runs/049-curaloc-function-rank/20261118-fnrank300/summary.json` |
-| 检验 | `runs/049-curaloc-function-rank/20261118-fnrank300/mcnemar.json` |
+| 逐题读数 | `runs/curaloc-base/049-curaloc-function-rank/20261118-fnrank300/rows.jsonl` |
+| 汇总 | `runs/curaloc-base/049-curaloc-function-rank/20261118-fnrank300/summary.json` |
+| 检验 | `runs/curaloc-base/049-curaloc-function-rank/20261118-fnrank300/mcnemar.json` |

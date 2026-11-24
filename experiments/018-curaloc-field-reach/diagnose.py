@@ -168,7 +168,7 @@ def main():
                 if row.get("outcome") == "ok"}
     plans = {event["iid"]: event["text"] for event in rows(source / "requests.jsonl")
              if event.get("stage") == "plan" and event.get("status") == "ok"}
-    recorded = {row["iid"] for row in rows(ROOT / "runs/018-curaloc-field-reach" / args.source_run
+    recorded = {row["iid"] for row in rows(ROOT / "runs/s0-preprocess/018-curaloc-field-reach" / args.source_run
                                            / "rows.jsonl")}
     iids = [iid for iid in baseline if iid in plans and iid in recorded][:args.limit]
 
@@ -178,7 +178,7 @@ def main():
     issues = {row["instance_id"]: row for row in rows(PATHS.issues_jsonl)
               if row["instance_id"] in selected}
     gold = load_gold(iids)
-    out = ROOT / "runs/018-curaloc-field-reach" / args.run_id
+    out = ROOT / "runs/s0-preprocess/018-curaloc-field-reach" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
 
     results = []

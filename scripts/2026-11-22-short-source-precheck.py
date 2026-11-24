@@ -29,7 +29,7 @@ import memguard
 from curaloc import Repository
 from src.config.paths import PATHS
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
 ENCODING = tiktoken.get_encoding("o200k_base")
 BUDGET = 128
 

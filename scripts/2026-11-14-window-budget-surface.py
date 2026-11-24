@@ -64,7 +64,7 @@ def run(args):
         iids = iids[: args.limit]
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         (datetime.now().strftime("%Y%m%dT%H%M") + "-window-budget-surface"))
     outdir.mkdir(parents=True, exist_ok=True)
     rows_path = outdir / "rows.jsonl"

@@ -52,12 +52,12 @@ def main():
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
 
-    out = ROOT / "runs/019-curaloc-interface-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/019-curaloc-interface-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     source = ROOT / "baselines/curaloc/runs" / SOURCE
     baseline = {row["iid"]: row for row in rows(source / "rows.jsonl")
                 if row.get("outcome") == "ok"}
-    main_rows = list(rows(ROOT / "runs/019-curaloc-interface-graph"
+    main_rows = list(rows(ROOT / "runs/s0-preprocess/019-curaloc-interface-graph"
                           / args.source_run / "rows.jsonl"))
     if args.all:
         iids = [r["iid"] for r in main_rows if r["iid"] in baseline]
@@ -70,7 +70,7 @@ def main():
     issues = {row["instance_id"]: row for row in rows(PATHS.issues_jsonl)
               if row["instance_id"] in selected}
     gold = load_gold(iids)
-    cache_path = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+    cache_path = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
     direct = []
     kind_counter = Counter()

@@ -21,7 +21,7 @@
 
 ## G3 真模型批次的边界决策（2026-11-15）
 
-beta `exp/reproduction/run.py` 的 `inside()` 强制 `--output` 落在 **beta 仓库内**，`--cohort lite300` 读 beta 自己的名单常量，`--env-file` 默认 beta `.env`。本工作区对 beta 的授权是**只读源码**，产物归位规则要求落在 `runs/010-faithful-baseline/`。二者冲突时：
+beta `exp/reproduction/run.py` 的 `inside()` 强制 `--output` 落在 **beta 仓库内**，`--cohort lite300` 读 beta 自己的名单常量，`--env-file` 默认 beta `.env`。本工作区对 beta 的授权是**只读源码**，产物归位规则要求落在 `runs/early-probes/010-faithful-baseline/`。二者冲突时：
 
 - **不启动** beta `run.py` 真模型批次，不写 beta 工作区，不改其 `inside()`；
 - G3 在 `verdict.json` 中如实记 **NOT_RUN**，`S6_allowed=false`；

@@ -35,7 +35,7 @@ def parent_of(qn):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     tot = 0
@@ -87,7 +87,7 @@ def main():
     print("missed gold total:", tot)
     for k in ("R_file", "R_name", "R_import", "R_body", "ANY"):
         print("  %-9s %3d / %3d = %5.1f%%" % (k, reach[k], tot, 100 * reach[k] / max(1, tot)))
-    dest = ROOT / "runs/009-mechanism-library/20261110T1600-b2-reach"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1600-b2-reach"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.json").write_text(json.dumps(
         {"n_missed_gold": tot, "reach": dict(reach), "per_task": per_task},

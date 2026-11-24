@@ -41,7 +41,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-FUNNEL = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
+FUNNEL = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
 F, T = 10, 3
 BASELINE = "current|F10|T3"
 
@@ -121,7 +121,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    out = ROOT / "runs/046-curaloc-later-stage-audit" / args.run_id
+    out = ROOT / "runs/curaloc-base/046-curaloc-later-stage-audit" / args.run_id
     records = [r for r in rows(out / "rows.jsonl")]
     print(f"tasks {len(records)}  gold {sum(len(r['gold']) for r in records)}")
 

@@ -220,7 +220,7 @@ def main():
             print("未知方案 %r" % s)
             return 2
 
-    cache = json.loads((ROOT / "runs/009-mechanism-library/bodies-cache.json")
+    cache = json.loads((ROOT / "runs/early-probes/009-mechanism-library/bodies-cache.json")
                        .read_text(encoding="utf-8"))
     gold = E.load_gold(P0.lite_ids())
 
@@ -250,7 +250,7 @@ def main():
     idf = {t: (docs / (c + 1)) for t, c in df.items()}
 
     ts = time.strftime("%Y%m%dT%H%M%S")
-    out = ROOT / "runs/009-mechanism-library" / ("%s-%s" % (ts, a.tag))
+    out = ROOT / "runs/early-probes/009-mechanism-library" / ("%s-%s" % (ts, a.tag))
     out.mkdir(parents=True, exist_ok=True)
     store = out / "tasks.jsonl"
     print("-> %s" % out)
@@ -264,7 +264,7 @@ def main():
                 print("[跳过] %s: %s" % (iid, e))
                 continue
             fr = [json.loads(l) for l in
-                  (ROOT / "runs/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl")
+                  (ROOT / "runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl")
                   .read_text(encoding="utf-8").splitlines() if l.strip()]
             cons = next((r.get("constraints") or [] for r in fr if r["iid"] == iid), [])
             sl_set = {(x["path"], x["qname"]) for x in rec.get("shortlist") or []}

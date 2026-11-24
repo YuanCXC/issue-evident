@@ -67,7 +67,7 @@ def render(byf, per_file):
 
 def main():
     ap_arg = int(sys.argv[1]) if len(sys.argv) > 1 else 40
-    cache = json.loads((ROOT / "runs/009-mechanism-library/bodies-cache.json")
+    cache = json.loads((ROOT / "runs/early-probes/009-mechanism-library/bodies-cache.json")
                        .read_text(encoding="utf-8"))
     gold = E.load_gold(P0.lite_ids())
     cache = cache[:ap_arg]
@@ -120,7 +120,7 @@ def main():
             d["hit"], d["den"], 100.0 * d["hit"] / max(1, d["den"]),
             100.0 * d["task_hit"] / max(1, d["n_task"])))
 
-    out = ROOT / "runs/009-mechanism-library/20261111-per-file-sweep.json"
+    out = ROOT / "runs/early-probes/009-mechanism-library/20261111-per-file-sweep.json"
     out.write_text(json.dumps({"n_tasks": len(cache),
                                "rows": [{"per_file": ("inf" if p >= 10 ** 6 else p),
                                          **agg[p]} for p in PER]},

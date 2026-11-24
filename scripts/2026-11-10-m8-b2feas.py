@@ -8,7 +8,7 @@
 同时测「信息分层」：name-only / signature-only / body 三种可见范围在
 同一候选池、同一读预算下的恢复率，给 B1（只看名称签名）一个可比的零调用上界。
 
-产物：runs/009-mechanism-library/20261110T1700-b2feas/summary.json
+产物：runs/early-probes/009-mechanism-library/20261110T1700-b2feas/summary.json
 """
 from __future__ import annotations
 import json, random, sys
@@ -41,7 +41,7 @@ def sig_of(P, f):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     rng = random.Random(20261112)
@@ -156,7 +156,7 @@ def main():
     for r in rows:
         r.pop("_P", None); r.pop("_cand", None)
         r.pop("_missed_window", None); r.pop("_terms", None)
-    dest = ROOT / "runs/009-mechanism-library/20261110T1700-b2feas"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1700-b2feas"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"k": K, "cand_f_files": CAND_F_FILES, "tasks": len(rows),

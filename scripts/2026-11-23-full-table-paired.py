@@ -6,9 +6,9 @@ import glob
 import json
 from math import comb
 
-OUT = "runs/111-full-candidate-table/20261123-full290"
-PRIOR = "runs/109-mechanical-baselines/20261123-base299/rows.jsonl"
-CONTROL = "runs/110-judgment-rule/20261123-judgment/picks.jsonl"
+OUT = "runs/s2-recovery/111-full-candidate-table/20261123-full290"
+PRIOR = "runs/s2-recovery/109-mechanical-baselines/20261123-base299/rows.jsonl"
+CONTROL = "runs/s2-recovery/110-judgment-rule/20261123-judgment/picks.jsonl"
 
 
 def exact_p(a, b):

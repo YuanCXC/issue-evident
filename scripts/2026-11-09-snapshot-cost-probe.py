@@ -15,7 +15,7 @@
 ----
     python scripts/2026-11-09-snapshot-cost-probe.py
 
-前置：`runs/009-mechanism-library/pool_cache.jsonl.gz` 已生成。
+前置：`runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz` 已生成。
 """
 import gzip
 import json
@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(".").resolve()
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
 recs = []
 with gzip.open(CACHE, "rt", encoding="utf-8") as f:

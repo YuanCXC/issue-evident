@@ -698,7 +698,7 @@ def main():
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / ("runs/009-mechanism-library/%s-S2d-%s" % (ts, args.tag)))
+        ROOT / ("runs/early-probes/009-mechanism-library/%s-S2d-%s" % (ts, args.tag)))
     outdir.mkdir(parents=True, exist_ok=True)
 
     gold = E.load_gold(P0.lite_ids())

@@ -163,14 +163,14 @@ def main():
     parser.add_argument("--source-run", default="20261117-lite40b")
     args = parser.parse_args()
 
-    src = ROOT / "runs/020-curaloc-graph-retrieval" / args.source_run / "rows.jsonl"
+    src = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / args.source_run / "rows.jsonl"
     iids = [r["iid"] for r in rows(src) if r.get("unadmitted_gold")]
     if not iids:
         raise SystemExit("No tasks with unadmitted gold")
 
     baseline = {r["iid"]: r for r in rows(ROOT / "baselines/curaloc/runs" / SOURCE / "rows.jsonl")
                 if r.get("outcome") == "ok"}
-    out = ROOT / "runs/020-curaloc-graph-retrieval" / args.run_id
+    out = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     selected = set(iids)
     snapshots = {r["iid"]: r["snapshot_id"] for r in rows(PATHS.derived_snapshot_map)
@@ -178,7 +178,7 @@ def main():
     issues = {r["instance_id"]: r for r in rows(PATHS.issues_jsonl)
               if r["instance_id"] in selected}
     gold = load_gold(iids)
-    cache_path = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+    cache_path = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
     memguard.watch(1800)
     records = []

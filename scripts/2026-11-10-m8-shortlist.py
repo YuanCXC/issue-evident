@@ -31,7 +31,7 @@ def body_of(P, f):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     rows = []
@@ -88,7 +88,7 @@ def main():
             o = sum(min(k, len([x for x in r[name] if x in r["missed"]])) for r in rows)
             line += "%5.1f%% " % (100*o/tot)
         print(line)
-    dest = ROOT/"runs/009-mechanism-library/20261110T1715-shortlist"
+    dest = ROOT/"runs/early-probes/009-mechanism-library/20261110T1715-shortlist"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps({"n_tasks": len(rows), "n_missed": tot,
         "schemes": {n: {"avg_size": sum(len(r[n]) for r in rows)/len(rows),

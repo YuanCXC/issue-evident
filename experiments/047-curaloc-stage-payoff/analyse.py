@@ -55,7 +55,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    out = ROOT / "runs/047-curaloc-stage-payoff" / args.run_id
+    out = ROOT / "runs/curaloc-base/047-curaloc-stage-payoff" / args.run_id
     records = [r for r in rows(out / "rows.jsonl") if "orders" in r]
     print(f"tasks {len(records)}  gold {sum(len(r['gold']) for r in records)}")
 

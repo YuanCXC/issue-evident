@@ -37,8 +37,8 @@ spec.loader.exec_module(coverage)
 analysis = coverage.analysis
 Repository = analysis.Repository
 memguard = coverage.memguard
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
 ARMS = ("pool_order", "import_dist", "seed_clue", "issue_ident", "issue_bm25", "combined")
 KS = (5, 10, 20, 50)
 
@@ -120,7 +120,7 @@ def main():
     iids = sorted(frozen.keys() & singles.keys() & snapshots.keys() & issues.keys())
     if args.limit:
         iids = iids[:args.limit]
-    out = ROOT / "runs/063-pool-locate" / args.run_id
+    out = ROOT / "runs/s2-recovery/063-pool-locate" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     done = {r["iid"]: r for r in coverage.read_rows(target)} if target.exists() else {}

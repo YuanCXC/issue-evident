@@ -484,7 +484,7 @@ def main():
     if not iids:
         raise SystemExit("No task with both an ok outcome and a saved plan reply")
 
-    out = ROOT / "runs/018-curaloc-field-reach" / args.run_id
+    out = ROOT / "runs/s0-preprocess/018-curaloc-field-reach" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "018-curaloc-field-reach", "source": SOURCE,
                 "model_calls": 0, "embedding_calls": 0, "iids": iids,

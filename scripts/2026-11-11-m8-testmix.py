@@ -38,8 +38,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 import evaluate as E
 import pool as P0
 
-FIRSTREAD = ROOT / "runs/009-mechanism-library/20261110T1920-s2a3-firstread300"
-SNAP_CACHE = ROOT / "runs/002/20261108T0117-mtcensus/features_source.jsonl"
+FIRSTREAD = ROOT / "runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300"
+SNAP_CACHE = ROOT / "runs/early-probes/002/20261108T0117-mtcensus/features_source.jsonl"
 CAND_F_FILES = 15
 PER_FILE = 10
 TOPK = 4
@@ -233,7 +233,7 @@ def main():
         if n % 20 == 0:
             print("  %d/%d" % (n, len(iids)), flush=True)
 
-    out = ROOT / "runs/009-mechanism-library" / ("20261111-testmix-%s.json" % a.tag)
+    out = ROOT / "runs/early-probes/009-mechanism-library" / ("20261111-testmix-%s.json" % a.tag)
     out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     NU = sum(r["n_unseen"] for r in rows)
     print()

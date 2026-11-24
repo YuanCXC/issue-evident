@@ -9,7 +9,7 @@
   3. 同预算逐题差异：全仓 G 与文件条件化三族的改善/退化/持平
   4. 候选恢复后的条件损失链：在「被恢复」的函数上，后续是否还有损失
 
-用法：python summarize_xcheck.py --rundir runs/007-预研/<ts>-xcheck
+用法：python summarize_xcheck.py --rundir runs/early-probes/007-预研/<ts>-xcheck
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import os
 import statistics as st
 from collections import Counter, defaultdict
 
-R002 = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+R002 = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 LITE = "E:/Code_Personal/Subject/evident/data/处理数据/公开基准/swebenchlitevalidated.json"
 
 K_OUT = 20

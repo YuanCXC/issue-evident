@@ -285,7 +285,7 @@ def main():
     print(f"D3 成本可行   {'PASS' if d3 else 'FAIL'}")
     print("=" * 60)
 
-    out = ROOT / "runs/009-mechanism-library" / (
+    out = ROOT / "runs/early-probes/009-mechanism-library" / (
         f"{time.strftime('%Y%m%dT%H%M')}-p1-verify")
     out.mkdir(parents=True, exist_ok=True)
     (out / "verify.json").write_text(json.dumps({

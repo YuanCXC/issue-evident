@@ -149,13 +149,13 @@ A1 是「构造推论」的守卫，A5 是「分档完备」的守卫，A6 防�
 ## 6. 样本、成本与运行
 
 - 题集：020 的 `20261117-lite300` 里 `unadmitted_gold > 0` 的题（约 87 题）。
-- 只读：SQLite 快照、`runs/002` 的 snapshot 映射与题面、012 基线的 `rows.jsonl`
+- 只读：SQLite 快照、`runs/early-probes/002` 的 snapshot 映射与题面、012 基线的 `rows.jsonl`
   与 `requests.jsonl`、`runs/009` 的池缓存。gold 只用于分档计数。
 - **成本预估（AGENTS §7 规则 5）**：单题只建 `Repository` + 一遍 `admit()`，
   020 实测同类操作 13.4 s/题 → 87 题约 **20 分钟**。闸门 1800 MiB。
 - 内存纪律：`memguard.watch(1800)`、逐题 `check()`、逐题 `del repo` ＋ `gc.collect()`、
   逐题追加 `rows.jsonl`，可断点续跑，`REQUIRED_FIELDS` 校验。
-- 产物：`runs/021-curaloc-s1-position/<批次名>/`。
+- 产物：`runs/s1-file-selection/021-curaloc-s1-position/<批次名>/`。
 
 ## 7. 运行命令
 

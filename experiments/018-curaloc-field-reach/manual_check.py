@@ -37,7 +37,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    samples = list(rows(ROOT / "runs/018-curaloc-field-reach" / args.run_id / "samples.jsonl"))
+    samples = list(rows(ROOT / "runs/s0-preprocess/018-curaloc-field-reach" / args.run_id / "samples.jsonl"))
     if not samples:
         raise SystemExit("No accepted samples to check")
     wanted = {s["iid"] for s in samples}
@@ -88,7 +88,7 @@ def main():
             finally:
                 del repo
 
-    path = ROOT / "runs/018-curaloc-field-reach" / args.run_id / "manual_check.json"
+    path = ROOT / "runs/s0-preprocess/018-curaloc-field-reach" / args.run_id / "manual_check.json"
     path.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for row in out:
         print(json.dumps({k: row[k] for k in ("iid", "caller", "call", "field", "status",

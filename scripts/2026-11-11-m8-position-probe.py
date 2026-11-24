@@ -274,7 +274,7 @@ def main():
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / ("runs/009-mechanism-library/%s-position-probe" % ts))
+        ROOT / ("runs/early-probes/009-mechanism-library/%s-position-probe" % ts))
     outdir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 78)
@@ -286,7 +286,7 @@ def main():
     gold = E.load_gold(P0.lite_ids())
     # 优先挑「第 1 批里 gold 原本在 F1」的题，最能体现位置效应
     cand = []
-    src = sorted(ROOT.glob("runs/009-mechanism-library/*S2e-real100b"))
+    src = sorted(ROOT.glob("runs/early-probes/009-mechanism-library/*S2e-real100b"))
     if src:
         for line in (src[-1] / "tasks.jsonl").read_text(encoding="utf-8").splitlines():
             if not line.strip():
@@ -315,7 +315,7 @@ def main():
             by_key = {(f["path"], f["qname"]): f for f in w.all_functions()}
             # 取 A2 自然读序作为基准
             base = []
-            for line in (sorted(ROOT.glob("runs/009-mechanism-library/*S2e-real100b"))[-1] / "tasks.jsonl").read_text(encoding="utf-8").splitlines():
+            for line in (sorted(ROOT.glob("runs/early-probes/009-mechanism-library/*S2e-real100b"))[-1] / "tasks.jsonl").read_text(encoding="utf-8").splitlines():
                 if not line.strip():
                     continue
                 r = json.loads(line)

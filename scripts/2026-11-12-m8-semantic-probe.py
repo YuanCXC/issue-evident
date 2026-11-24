@@ -131,7 +131,7 @@ CODE = ROOT / "experiments/009-mechanism-library/code"
 sys.path.insert(0, str(CODE))
 sys.stdout.reconfigure(encoding="utf-8")
 
-RUN = ROOT / "runs/2026-11-12-semantic-probe"
+RUN = ROOT / "runs/early-probes/2026-11-12-semantic-probe"
 ENV = ROOT / ".env"
 
 # ---- 冻结常数（判据的一部分，不得运行时改）----
@@ -470,7 +470,7 @@ def spearman(xs, ys):
 
 
 # ---------------------------------------------------------------- 分层与抽样
-POOL_CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+POOL_CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
 
 def load_pool_cache() -> dict:

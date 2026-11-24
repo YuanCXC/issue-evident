@@ -560,7 +560,7 @@ def main():
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     out = Path(a.outdir) if a.outdir else (
-        ROOT / "runs/009-mechanism-library" / ("%s-b12-%s" % (ts, a.tag)))
+        ROOT / "runs/early-probes/009-mechanism-library" / ("%s-b12-%s" % (ts, a.tag)))
     out.mkdir(parents=True, exist_ok=True)
     lock = out / ".b12.lock"
     if lock.exists():

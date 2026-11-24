@@ -23,7 +23,7 @@ def body_of(P, f):
 
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     rng = random.Random(20261110)
@@ -73,7 +73,7 @@ def main():
     print("gold  R_body: %3d / %3d = %5.1f%%" % (g_hit, g_n, 100*g_hit/max(1,g_n)))
     print("非gold R_body: %3d / %3d = %5.1f%%" % (n_hit, n_n, 100*n_hit/max(1,n_n)))
     print("=> 差值 %.1f pp" % (100*g_hit/max(1,g_n) - 100*n_hit/max(1,n_n)))
-    dest = ROOT / "runs/009-mechanism-library/20261110T1610-rbody-baserate"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1610-rbody-baserate"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"rare_size_median": sorted(sizes)[len(sizes)//2] if sizes else 0,

@@ -30,7 +30,7 @@ def bare(qn):
 
 
 def main():
-    cache = json.loads((ROOT / "runs/009-mechanism-library/bodies-cache.json")
+    cache = json.loads((ROOT / "runs/early-probes/009-mechanism-library/bodies-cache.json")
                        .read_text(encoding="utf-8"))
     gold = E.load_gold(P0.lite_ids())
     print("题数 %d" % len(cache))

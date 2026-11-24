@@ -17,8 +17,8 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/101-rank-diagnostic/20261122-rank42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/101-rank-diagnostic/20261122-rank42"
 ARMS = ("paths", "source")
 PICKS = 5
 

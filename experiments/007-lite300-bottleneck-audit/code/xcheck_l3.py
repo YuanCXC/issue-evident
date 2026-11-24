@@ -8,7 +8,7 @@
   问题4 「候选恢复后」是否还有后续损失（获取 → 深读 → 终端）
 
 红线：
-  * 只读 data/、runs/002；不执行仓库代码、不联网、不用 patch / test_patch。
+  * 只读 data/、runs/early-probes/002；不执行仓库代码、不联网、不用 patch / test_patch。
   * 本脚本**不提出任何算法**。文件条件化三族排序全部是 004/005 已冻结的定义：
       F{N}  = B0 型：把范围限制在 S0 前 N 个文件，再按全仓函数 BM25 分数排序（004 的 B0）
       FF{N} = R4 型：先按文件最高函数分排文件，再逐文件输出（005 的 R4）
@@ -16,7 +16,7 @@
     gold 文件**只**用于 OG（oracle 上界），不进入任何在线方法。
 
 用法：
-  python xcheck_l3.py --outdir runs/007-预研/<ts>-xcheck --workers 10
+  python xcheck_l3.py --outdir runs/early-probes/007-预研/<ts>-xcheck --workers 10
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 cov = SourceFileLoader("coverage004", C004).load_module()

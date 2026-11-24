@@ -19,7 +19,7 @@ import evaluate as E
 import pool as P0
 
 ROOT = Path(__file__).resolve().parents[1]
-p = sorted((ROOT / "runs/009-mechanism-library").glob("*-M4F-real/result.json"))[-1]
+p = sorted((ROOT / "runs/early-probes/009-mechanism-library").glob("*-M4F-real/result.json"))[-1]
 d = json.loads(p.read_text(encoding="utf-8"))
 rows = d["per_task"]
 

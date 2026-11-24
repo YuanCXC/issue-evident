@@ -15,7 +15,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import pool as P
 
 ROOT = Path(__file__).resolve().parents[3]
-R001 = ROOT / "runs/001/20261108T005219-abfa3464/results.jsonl"
+R001 = ROOT / "runs/early-probes/001/20261108T005219-abfa3464/results.jsonl"
 LITE = ROOT / "data/处理数据/公开基准/swebenchlitevalidated.json"
 N = 12
 

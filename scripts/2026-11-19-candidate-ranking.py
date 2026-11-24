@@ -48,8 +48,8 @@ prep_spec = importlib.util.spec_from_file_location(
 prep = importlib.util.module_from_spec(prep_spec)
 prep_spec.loader.exec_module(prep)
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-BASE = ROOT / "runs/066-candidate-ranking"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+BASE = ROOT / "runs/s2-recovery/066-candidate-ranking"
 KS = (5, 10, 20)
 
 

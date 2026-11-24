@@ -1,6 +1,6 @@
 """实验 004：判定与分组报告（读 per_task.jsonl，按预注册 G1–G4 出表）。
 
-用法：python report004.py --rundir runs/004/<ts>-<hash>
+用法：python report004.py --rundir runs/early-probes/004/<ts>-<hash>
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 from collections import Counter, defaultdict
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 
 # 预注册冻结门槛
 K_MAIN = 20

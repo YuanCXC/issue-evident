@@ -89,7 +89,7 @@ py -3.12 experiments/045-curaloc-model-prompt/analyse.py --run-id 20261118-singl
 |---|---|
 | 生成脚本 | `experiments/045-curaloc-model-prompt/run.py` |
 | 分析脚本 | `experiments/045-curaloc-model-prompt/analyse.py` |
-| 逐题回复 | `runs/045-curaloc-model-prompt/20261118-singlelist300/requests.jsonl` |
-| 逐题读数 | `runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl` |
-| 汇总 | `runs/045-curaloc-model-prompt/20261118-singlelist300/summary.json` |
-| 检验 | `runs/045-curaloc-model-prompt/20261118-singlelist300/analysis.json` |
+| 逐题回复 | `runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/requests.jsonl` |
+| 逐题读数 | `runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl` |
+| 汇总 | `runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/summary.json` |
+| 检验 | `runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/analysis.json` |

@@ -32,7 +32,7 @@ coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 Repository = coverage.analysis.Repository
 memguard = coverage.memguard
-PRIOR = ROOT / "runs/054-cross-file-search/20261119-clean-offline299"
+PRIOR = ROOT / "runs/s2-recovery/054-cross-file-search/20261119-clean-offline299"
 ARMS = ("local", "imported")
 KS = (5, 10, 20, 50, 64, 100, 200)
 
@@ -213,7 +213,7 @@ def main():
     warnings.filterwarnings("ignore", category=SyntaxWarning)
     memguard.watch(2400)
     originals = {r["iid"]: r for r in coverage.read_rows(
-        ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl")}
+        ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl")}
     issues = {r["instance_id"]: r for r in coverage.read_rows(coverage.PATHS.issues_jsonl)}
     snapshots = {r["iid"]: r["snapshot_id"] for r in coverage.read_rows(coverage.PATHS.derived_snapshot_map)}
     order = [iid for iid in originals if snapshots.get(iid) and iid in issues]
@@ -222,7 +222,7 @@ def main():
                  if set(originals[iid]["gold_files"]) - set(originals[iid]["files"][:10])]
     if args.limit:
         order = order[:args.limit]
-    out = ROOT / "runs/060-clue-directed" / args.run_id
+    out = ROOT / "runs/s2-recovery/060-clue-directed" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     done = {r["iid"]: r for r in coverage.read_rows(target)} if target.exists() else {}

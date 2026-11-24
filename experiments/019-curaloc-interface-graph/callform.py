@@ -115,7 +115,7 @@ def main():
         finally:
             del repo
 
-    out = ROOT / "runs/019-curaloc-interface-graph/20261116-callform"
+    out = ROOT / "runs/s0-preprocess/019-curaloc-interface-graph/20261116-callform"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{args.iid}.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

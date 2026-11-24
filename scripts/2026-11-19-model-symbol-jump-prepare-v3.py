@@ -49,8 +49,8 @@ S4_CALLS = skeleton.s4_calls
 
 import tiktoken
 ENCODING = tiktoken.get_encoding("o200k_base")
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-BASE = ROOT / "runs/065-model-symbol-jump"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+BASE = ROOT / "runs/s2-recovery/065-model-symbol-jump"
 SYMBOLS_PER_FILE = 40
 PAYLOAD_TARGET = 18000
 

@@ -68,7 +68,7 @@ spec_b.loader.exec_module(binding)
 EXPERIMENT = "089-structural-prior"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 PICKS = 5
 GATE_IIDS = 6
 GATE_MIN_VALID = 4

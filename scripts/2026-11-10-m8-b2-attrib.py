@@ -21,7 +21,7 @@ def body_of(P, f):
     return pool.slice_tokens(rows, f["start"], f["end"]) if rows else []
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     a_hits, f_hits, both, a_only, f_only = set(), set(), 0, 0, 0

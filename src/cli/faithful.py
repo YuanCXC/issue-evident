@@ -90,7 +90,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="src.cli.faithful")
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate")
-    g.add_argument("--outdir", default="runs/010-faithful-baseline/gate")
+    g.add_argument("--outdir", default="runs/early-probes/010-faithful-baseline/gate")
     g.set_defaults(fn=cmd_gate)
     a = sub.add_parser("adapt"); a.add_argument("--outdir", required=True); a.add_argument("--limit", type=int, default=0); a.add_argument("--resume", action="store_true"); a.set_defaults(fn=cmd_adapt)
     m = sub.add_parser("mock"); m.add_argument("--outdir", required=True); m.add_argument("--structures", required=True); m.add_argument("--limit", type=int, default=0); m.add_argument("--resume", action="store_true"); m.set_defaults(fn=cmd_mock)

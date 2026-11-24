@@ -66,15 +66,15 @@ def main():
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
     memguard.watch(2400)
-    source = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage"
+    source = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage"
     all_rows = list(coverage.read_rows(source / "rows.jsonl"))
     missed = [r for r in all_rows if set(r["gold_files"]) - set(r["files"][:10])]
     singles = {r["iid"]: r for r in coverage.read_rows(coverage.SOURCE / "rows.jsonl")}
     functions = {r["iid"]: r for r in coverage.read_rows(
-        ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300/rows.jsonl")}
+        ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300/rows.jsonl")}
     snapshots = {r["iid"]: r["snapshot_id"] for r in coverage.read_rows(coverage.PATHS.derived_snapshot_map)}
     issues = {r["instance_id"]: r for r in coverage.read_rows(coverage.PATHS.issues_jsonl)}
-    out = ROOT / "runs/045-curaloc-model-prompt" / args.run_id
+    out = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     done = {r["iid"]: r for r in coverage.read_rows(target)} if target.exists() else {}

@@ -64,8 +64,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/009-mechanism-library/code"),
 import memguard
 from pool import Pool, _is_test_path, issue_terms, tokenize_text
 
-D031 = ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300"
-D035 = ROOT / "runs/035-curaloc-rule-gate/20261118-gate300"
+D031 = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300"
+D035 = ROOT / "runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300"
 RSS_LIMIT = 2400
 REQUIRED_FIELDS = {"iid", "gold", "rows"}
 RARE_DF = 0.002          # 与 037 同一口径：df ≤ max(2, 0.2% · 文档数)
@@ -150,7 +150,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/039-curaloc-query-expansion-ceiling" / args.run_id
+    out = ROOT / "runs/curaloc-base/039-curaloc-query-expansion-ceiling" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     d031 = {r["iid"]: r for r in rows(D031 / "rows.jsonl")}
     d035 = {r["iid"]: r for r in rows(D035 / "rows.jsonl")}

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 _m = SourceFileLoader("ma_reach", str(ROOT / "scripts/2026-11-09-ma-reach-probe.py")).load_module()
 
-OUT = ROOT / "runs/007-预研/20261109T1620-ma-budget"
+OUT = ROOT / "runs/early-probes/007-预研/20261109T1620-ma-budget"
 OUT.mkdir(parents=True, exist_ok=True)
 BUDGETS = (50, 100, 200, 500, 1000, 2000)
 warnings.filterwarnings("ignore", category=SyntaxWarning)

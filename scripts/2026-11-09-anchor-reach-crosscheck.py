@@ -91,7 +91,7 @@ def main():
     print("题数 %d" % len(tasks), flush=True)
 
     out = Path(a.outdir) if a.outdir else ROOT / (
-        "runs/009-mechanism-library/%s-constraint-reach-crosscheck"
+        "runs/early-probes/009-mechanism-library/%s-constraint-reach-crosscheck"
         % time.strftime("%Y%m%dT%H%M"))
     out.mkdir(parents=True, exist_ok=True)
 

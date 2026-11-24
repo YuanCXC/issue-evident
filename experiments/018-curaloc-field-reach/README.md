@@ -140,14 +140,14 @@ A4／A5 是防「闸门恒真」的对照，与 017 的 A4 同源纪律。
 
 - 题集：Lite 300 前 40 题，`baselines/curaloc/runs/20261116T003720-siliconflow-lite300`。
   只取 `outcome=ok` 且 `stage=plan` 回复已落盘的题，保证 `S`／`E` 是模型真实产出。
-- 只读：`data/原始数据/repository_runtime_benchmark.sqlite3`、`runs/002/...` 的 snapshot 映射与题面。
+- 只读：`data/原始数据/repository_runtime_benchmark.sqlite3`、`runs/early-probes/002/...` 的 snapshot 映射与题面。
   gold 只在 D 阶段读取，不参与任何解析。
 - **成本预估（运行前报告，AGENTS §7 规则 5）**：单题需载入整个仓库快照并全量解析，
   017 实测同量级工作 22 s／题（建图）＋ ~20 s（快照加载），本轮另加一次全仓调用点扫描（G），
   估 **40–45 s／题**，40 题约 **28–30 分钟**；单题峰值 RSS 与 017 同量级（**~600 MiB**）。
 - 内存纪律：`memguard.watch(1800)` ＋ `memguard.check()`；逐题 `del repo` ＋ `gc.collect()`；
   逐题追加 `rows.jsonl`，可断点续跑。
-- 产物：`runs/018-curaloc-field-reach/<时间戳>/`（`rows.jsonl`、`samples.jsonl`、`summary.json`）。
+- 产物：`runs/s0-preprocess/018-curaloc-field-reach/<时间戳>/`（`rows.jsonl`、`samples.jsonl`、`summary.json`）。
 
 ## 7. 运行命令
 

@@ -51,7 +51,7 @@ import pool as P0
 import p1_access as P1
 
 WINDOW = 15
-RUN = ROOT / "runs/009-mechanism-library/20261112T1620-bm25-decomposition"
+RUN = ROOT / "runs/early-probes/009-mechanism-library/20261112T1620-bm25-decomposition"
 
 K1 = 1.2
 
@@ -103,7 +103,7 @@ def rank_with_b(p0, terms, b):
 
 def main():
     gold = E.load_gold(P0.lite_ids())
-    d = json.load(open(ROOT / "runs/009-mechanism-library/"
+    d = json.load(open(ROOT / "runs/early-probes/009-mechanism-library/"
                        "20261112T1540-miss-file-diagnosis/summary.json",
                        encoding="utf-8"))
     outside = [r["iid"] for r in d["outside"]]

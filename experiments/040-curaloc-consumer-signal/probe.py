@@ -63,7 +63,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/012-curaloc/code"),
 from curaloc import PERSPECTIVES
 
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-D034 = ROOT / "runs/034-curaloc-four-route-rerank/20261118-rerank300"
+D034 = ROOT / "runs/s1-file-selection/034-curaloc-four-route-rerank/20261118-rerank300"
 DEFINE_WORDS = ("defin", "implement", "declar", "enforc", "responsible",
                 "owns", "controls", "specif", "govern")
 
@@ -247,7 +247,7 @@ def main() -> int:
     print(f"  top-15 变化率 {changed_tasks / max(1, len(per_task)):.1%} "
           f"→ {'tie-break 动得动排序' if changed_tasks / max(1, len(per_task)) >= 0.05 else 'tie-break 基本动不了排序'}")
 
-    out = ROOT / "runs/040-curaloc-consumer-signal" / args.run_id
+    out = ROOT / "runs/curaloc-base/040-curaloc-consumer-signal" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps({
         "tasks": len(per_task),

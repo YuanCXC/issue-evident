@@ -10,7 +10,7 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("d", ROOT/"scripts/2026-11-10-m8-b12-driver.py")
 d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 
-fr = [json.loads(l) for l in (ROOT/"runs/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+fr = [json.loads(l) for l in (ROOT/"runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300/tasks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
 fr = [r for r in fr if r.get("n_read")]
 print("候选题", len(fr), flush=True)
 out=[]
@@ -26,6 +26,6 @@ for i,r in enumerate(fr, 1):
                 "shortlist": [{"path":x["path"],"qname":x["qname"]} for x in (r.get("shortlist") or [])],
                 "bodies": [{"path":k[0],"qname":k[1],"start":s,"end":e,"text":t} for k,t,s,e in bodies]})
     if i % 10 == 0: print("  %d/%d" % (i,len(fr)), flush=True)
-p = ROOT/"runs/009-mechanism-library/bodies-cache.json"
+p = ROOT/"runs/early-probes/009-mechanism-library/bodies-cache.json"
 p.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
 print("saved", len(out), "tasks ->", p)

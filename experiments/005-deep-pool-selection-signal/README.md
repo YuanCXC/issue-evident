@@ -3,7 +3,7 @@
 - 状态：**v3，用户已裁定并批准执行（2026-11-08）；已跑完，结果见 §17**
 - 创建日期：2026-11-08
 - 版本说明：v1 → v2 按用户五条修订重写；**v3 落实用户的三个裁定与四项附加要求**（见 §14），并新增执行记录 §17
-- 上游：`experiments/004-full-coverage-necessity/`（候选池可达性）、`runs/004/20261108T1159-4c7e1a2b/AUDIT_004A.md`（口径审计）、`experiments/001-cross-granularity-complementarity/`（同池强对照的教训）
+- 上游：`experiments/004-full-coverage-necessity/`（候选池可达性）、`runs/early-probes/004/20261108T1159-4c7e1a2b/AUDIT_004A.md`（口径审计）、`experiments/001-cross-granularity-complementarity/`（同池强对照的教训）
 - 定位：**必要性验证**。不命名新算法、不开发检索器、不训练模型、不做参数搜索
 - 结论一句话：**待填**
 
@@ -377,13 +377,13 @@ P1 过、P2 过、P3 点估计 ≥0 → 「信号存在性通过」，可进入�
 
 | 产物 | 位置 |
 |---|---|
-| 逐题候选池 + 6 类评分视角 + 12 方法 × 4 个 L 的选择 | `runs/005/20261108T1504-17693f1/per_task.jsonl`（2,219 题，**143.8 MB，只留本地不入库**；重跑 `pool005.py` 约 30 min 可重建） |
-| **逐题判定表（入库件）** | `runs/005/20261108T1504-17693f1/per_task_slim.jsonl`（**2.80 MB**，逐题×方法×L 的 `(完整覆盖, 命中数)` + 分层 + oracle 标记；已验证可逐位复算 `verdict.json` 全部判定数字） |
-| 冻结配置（常量、池规则、方法清单） | `runs/005/20261108T1504-17693f1/frozen_config.json` |
-| P1–P4 / Q1–Q4 判定 + 全部配对 CI | `runs/005/20261108T1504-17693f1/verdict.json` |
-| 完整判定报告（stdout 存档） | `runs/005/20261108T1504-17693f1/report_stdout.txt` |
-| 事后诊断（不属预注册） | `runs/005/20261108T1504-17693f1/audit005_posthoc.json`、`audit005_stdout.txt` |
-| 人类可读记录 | `runs/005/20261108T1504-17693f1/NOTES.md` |
+| 逐题候选池 + 6 类评分视角 + 12 方法 × 4 个 L 的选择 | `runs/early-probes/005/20261108T1504-17693f1/per_task.jsonl`（2,219 题，**143.8 MB，只留本地不入库**；重跑 `pool005.py` 约 30 min 可重建） |
+| **逐题判定表（入库件）** | `runs/early-probes/005/20261108T1504-17693f1/per_task_slim.jsonl`（**2.80 MB**，逐题×方法×L 的 `(完整覆盖, 命中数)` + 分层 + oracle 标记；已验证可逐位复算 `verdict.json` 全部判定数字） |
+| 冻结配置（常量、池规则、方法清单） | `runs/early-probes/005/20261108T1504-17693f1/frozen_config.json` |
+| P1–P4 / Q1–Q4 判定 + 全部配对 CI | `runs/early-probes/005/20261108T1504-17693f1/verdict.json` |
+| 完整判定报告（stdout 存档） | `runs/early-probes/005/20261108T1504-17693f1/report_stdout.txt` |
+| 事后诊断（不属预注册） | `runs/early-probes/005/20261108T1504-17693f1/audit005_posthoc.json`、`audit005_stdout.txt` |
+| 人类可读记录 | `runs/early-probes/005/20261108T1504-17693f1/NOTES.md` |
 | 方向文档 | `docs/design/2026-11-07-候选晋级方向研究记录.md` §14 |
 | 代码 | `code/pool005.py`（池构造 + 12 方法）、`code/eval005.py`（判定 + 精简表）、`code/audit005.py`（事后诊断） |
 
@@ -534,7 +534,7 @@ P1 过、P2 过、P3 点估计 ≥0 → 「信号存在性通过」，可进入�
 
 用户决定主实验集改为 **SWE-bench Lite 300**，故补跑本实验的 Lite 300 口径。**候选池构造、12 个方法、全部参数与判据门槛完全未改**，只换评测集。
 
-运行：`runs/005-lite300/20261108T1645-b5c3836/`；代码 `code/eval005_lite.py`（判定）、`code/slim_lite300.py`（精简表）；294 题、**0 异常**、4.7 min、**0 次生成式调用**。
+运行：`runs/early-probes/005-lite300/20261108T1645-b5c3836/`；代码 `code/eval005_lite.py`（判定）、`code/slim_lite300.py`（精简表）；294 题、**0 异常**、4.7 min、**0 次生成式调用**。
 
 **口径声明（必读）：**
 

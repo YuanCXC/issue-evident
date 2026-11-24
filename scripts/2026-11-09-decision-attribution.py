@@ -102,7 +102,7 @@ failure_reason 写明），再以退出码 2 结束。不留空目录。
     python scripts/2026-11-09-decision-attribution.py --help
     python scripts/2026-11-09-decision-attribution.py --read-budgets 1,2,3,5,10,20,50
     python scripts/2026-11-09-decision-attribution.py --no-seed-layer
-    python scripts/2026-11-09-decision-attribution.py --outdir runs/009-mechanism-library/20261109T2100-decision-attr
+    python scripts/2026-11-09-decision-attribution.py --outdir runs/early-probes/009-mechanism-library/20261109T2100-decision-attr
 """
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ import m4_curaloc             # noqa: F401,E402
 import m4f_curaloc_body       # noqa: F401,E402
 import m4f_ablation           # noqa: F401,E402
 
-RUNS = ROOT / "runs/009-mechanism-library"
+RUNS = ROOT / "runs/early-probes/009-mechanism-library"
 POOL_CACHE = RUNS / "pool_cache.jsonl.gz"
 ENABLE = ("open_pool", "structure", "source")
 
@@ -162,7 +162,7 @@ def m_bucket(m):
 def latest(folder, filename=""):
     hits = sorted(RUNS.glob(folder))
     if not hits:
-        raise SystemExit("找不到产物 runs/009-mechanism-library/" + folder)
+        raise SystemExit("找不到产物 runs/early-probes/009-mechanism-library/" + folder)
     return hits[-1] / filename if filename else hits[-1]
 
 
@@ -838,7 +838,7 @@ def main():
     ap = argparse.ArgumentParser(
         description="零调用决策级归因：F0-F5（含 F1a/F1b 拆分）+ §3.2 同预算上界 SB")
     ap.add_argument("--outdir", default=None,
-                    help="产物目录（默认 runs/009-mechanism-library/<时间戳>-decision-attr）")
+                    help="产物目录（默认 runs/early-probes/009-mechanism-library/<时间戳>-decision-attr）")
     ap.add_argument("--m0-run", default=None, help="M0 产物目录（默认最新 *-M0）")
     ap.add_argument("--m4f-abl", default=None,
                     help="M4F 消融 result.json（默认最新 *-M4F-ablation）")

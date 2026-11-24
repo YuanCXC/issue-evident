@@ -41,7 +41,7 @@ import memguard
 import p1_access as P1
 import pool as P0
 
-OUT = ROOT / "runs/009-mechanism-library/20261113T1625-a4-fusion-full"
+OUT = ROOT / "runs/early-probes/009-mechanism-library/20261113T1625-a4-fusion-full"
 RSS_LIMIT_MB = 5000
 GOLD_ALL = 372
 

@@ -34,7 +34,7 @@ import flowgraph
 from src.config.paths import PATHS
 from src.evaluation.gold import load_gold
 
-RUNS = ROOT / "runs/017-curaloc-flow-graph"
+RUNS = ROOT / "runs/s0-preprocess/017-curaloc-flow-graph"
 RSS_LIMIT = 1800
 SAMPLE_SEED = 20261116
 SAMPLE_SIZE = 60

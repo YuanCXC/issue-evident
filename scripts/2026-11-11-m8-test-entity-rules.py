@@ -58,7 +58,7 @@ def main():
     import evaluate as E
     import pool as P0
 
-    c = json.load(open("runs/009-mechanism-library/bodies-cache.json", encoding="utf-8"))
+    c = json.load(open("runs/early-probes/009-mechanism-library/bodies-cache.json", encoding="utf-8"))
     gold = E.load_gold(P0.lite_ids())
 
     allg = []

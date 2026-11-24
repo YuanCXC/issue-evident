@@ -108,6 +108,6 @@ py -3.12 -W ignore::SyntaxWarning experiments/037-curaloc-issue-target/precheck.
 
 ## 9. 产物
 
-- `runs/037-curaloc-issue-target/20261118-target300r2/{rows,summary}.jsonl/json`
-- 作废：`runs/037-curaloc-issue-target/20261118-target300/`（停用词未剔，全部落 ≥3 档）
-- 上游：`runs/035-curaloc-rule-gate/20261118-gate300`
+- `runs/curaloc-base/037-curaloc-issue-target/20261118-target300r2/{rows,summary}.jsonl/json`
+- 作废：`runs/curaloc-base/037-curaloc-issue-target/20261118-target300/`（停用词未剔，全部落 ≥3 档）
+- 上游：`runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300`

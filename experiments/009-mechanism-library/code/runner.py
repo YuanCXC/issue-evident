@@ -5,7 +5,7 @@
     python runner.py --mech M3 --limit 30
     python runner.py --mech M3 --limit 30 --also M3nogroup   # 做互补性对比
 
-产物写入 runs/009-mechanism-library/<ts>-<mech>/。
+产物写入 runs/early-probes/009-mechanism-library/<ts>-<mech>/。
 """
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def main():
         print(f"  并集命中 {comp['union_hits']}  Jaccard {comp['jaccard']}")
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-{args.mech}")
     outdir.mkdir(parents=True, exist_ok=True)
     # 可达性拆分：A0 读数必须报「池内可达 / 池内不可达」两档，否则会被误读

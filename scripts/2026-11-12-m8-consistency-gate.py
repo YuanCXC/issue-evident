@@ -42,7 +42,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.stdout.reconfigure(encoding="utf-8")
 
-RUN = ROOT / "runs/009-mechanism-library/20261112T192754-resp-discriminate"
+RUN = ROOT / "runs/early-probes/009-mechanism-library/20261112T192754-resp-discriminate"
 
 # 用户指定的门控门槛：覆盖率与条件准确率都要达到才有资格进主流程。
 MIN_COVERAGE = 0.60

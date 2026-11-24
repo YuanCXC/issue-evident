@@ -3,7 +3,7 @@ import json
 import statistics as st
 from collections import Counter, defaultdict
 
-P = r"E:/Code_Personal/Subject/evident/runs/006-预研/20261108T1555-attr/attr006.jsonl"
+P = r"E:/Code_Personal/Subject/evident/runs/early-probes/006-预研/20261108T1555-attr/attr006.jsonl"
 rows = [json.loads(l) for l in open(P, encoding="utf-8")]
 items = [it for r in rows for it in r["items"]]
 

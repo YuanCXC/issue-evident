@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location("dual056_for057", ROOT / "scripts/
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 m, r = d.m, d.r
-BASE = ROOT / "runs/057-action-interface"
+BASE = ROOT / "runs/s2-recovery/057-action-interface"
 PRIOR = d.BASE / "20261119-dual36"
 PROTOCOL = ROOT / "experiments/057-action-interface/README.md"
 DEPENDENCIES = [Path(__file__).resolve()] + d.DEPENDENCIES

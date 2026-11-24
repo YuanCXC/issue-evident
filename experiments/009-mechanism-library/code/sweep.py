@@ -132,7 +132,7 @@ def main():
               + f"   跨度 {(hi-lo)*100:.2f}pp")
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-sweep-{args.mech}")
     outdir.mkdir(parents=True, exist_ok=True)
     with (outdir / "sweep.json").open("w", encoding="utf-8", newline="\n") as f:

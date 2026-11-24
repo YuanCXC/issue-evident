@@ -14,7 +14,7 @@
 
 ## 3. 执行
 
-脚本：`scripts/2026-11-20-cached-union-audit.py`。产物：`runs/073-cached-union-audit/20261120-cached42/`。预计 10 秒内、RSS 低于 300 MiB，内存闸门 2,400 MiB，无后台任务。
+脚本：`scripts/2026-11-20-cached-union-audit.py`。产物：`runs/s2-recovery/073-cached-union-audit/20261120-cached42/`。预计 10 秒内、RSS 低于 300 MiB，内存闸门 2,400 MiB，无后台任务。
 
 ## 4. 解释边界
 

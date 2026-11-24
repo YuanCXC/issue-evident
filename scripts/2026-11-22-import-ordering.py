@@ -65,10 +65,10 @@ spec_b = importlib.util.spec_from_file_location("bind094", ROOT / "scripts/2026-
 binding = importlib.util.module_from_spec(spec_b)
 spec_b.loader.exec_module(binding)
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-STATS = ROOT / "runs/080-centrality-baseline/20261121-seeds42/stats-cache.sqlite3"
-OUT = ROOT / "runs/094-import-ordering/20261122-order42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+STATS = ROOT / "runs/s2-recovery/080-centrality-baseline/20261121-seeds42/stats-cache.sqlite3"
+OUT = ROOT / "runs/s2-recovery/094-import-ordering/20261122-order42"
 TOPK = 5
 S1_POOL = 300
 POOLS = ("full", "pool300")

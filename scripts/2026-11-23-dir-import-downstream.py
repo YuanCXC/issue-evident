@@ -78,8 +78,8 @@ KS = (6, 8, 10, 20)
 SEEDS = 10
 POOL_END = 300
 PICKS = 5
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-OUT_DEFAULT = ROOT / "runs/112-dir-import-downstream/20261123-full299"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+OUT_DEFAULT = ROOT / "runs/s2-recovery/112-dir-import-downstream/20261123-full299"
 
 
 def window_files(allf, k=WINDOW):

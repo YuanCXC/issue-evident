@@ -25,7 +25,7 @@ def body_of(P, f):
     return pool.slice_tokens(rows, f["start"], f["end"]) if rows else []
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     rows = []
@@ -72,7 +72,7 @@ def main():
     for k in (4, 6, 8, 12):
         o = sum(min(k, len(r["missed"])) for r in rows)
         print("  K=%-3d oracle %3d/%d = %5.1f%%" % (k, o, tot, 100*o/tot))
-    dest = ROOT/"runs/009-mechanism-library/20261110T1705-design"
+    dest = ROOT/"runs/early-probes/009-mechanism-library/20261110T1705-design"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"n_tasks": len(rows), "n_missed": tot, "k": K, "shortlists": list(MS)},

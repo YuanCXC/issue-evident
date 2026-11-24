@@ -32,8 +32,8 @@ paired = module_from_spec(paired_spec)
 paired_spec.loader.exec_module(paired)
 
 ARMS = ('A_original', 'B_evidence', 'C_files', 'D_admission', 'E_combined')
-PAIR_RUN = ROOT / 'runs/013-curaloc-evidence/20261116T100133-siliconflow-paired24'
-OUT = ROOT / 'runs/014-curaloc-stage-ablation'
+PAIR_RUN = ROOT / 'runs/curaloc-base/013-curaloc-evidence/20261116T100133-siliconflow-paired24'
+OUT = ROOT / 'runs/curaloc-base/014-curaloc-stage-ablation'
 
 
 def variants(repo, issue, cache, baseline, requests, fits):

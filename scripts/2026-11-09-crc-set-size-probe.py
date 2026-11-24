@@ -1,5 +1,5 @@
 import json, random, statistics as st
-R=[json.loads(l) for l in open("runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl",encoding="utf-8")]
+R=[json.loads(l) for l in open("runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl",encoding="utf-8")]
 def fnr_flat(r,k): g=r["per_gf"]; return sum(x["global_rank"]>k for x in g)/len(g)
 def fnr_h(r,tf,tg): g=r["per_gf"]; return sum(not(x["file_rank"]<=tf and x["in_file_rank"]<=tg) for x in g)/len(g)
 print("tasks",len(R),"multi",sum(r["n_gold"]>=2 for r in R))

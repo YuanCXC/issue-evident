@@ -42,9 +42,9 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-D027 = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
-D031 = ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300"
-D035 = ROOT / "runs/035-curaloc-rule-gate/20261118-gate300"
+D027 = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
+D031 = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300"
+D035 = ROOT / "runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300"
 KS = (10, 20, 50, 100, 200)
 
 
@@ -151,7 +151,7 @@ def main() -> int:
     print(f"  分布在 {len(bytask)} 道题上；"
           f"其中 {sum(1 for v in bytask.values() if v == 1)} 道题只靠它补 1 个")
 
-    out = ROOT / "runs/038-curaloc-gate-ceiling" / args.run_id
+    out = ROOT / "runs/curaloc-base/038-curaloc-gate-ceiling" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(
         {"tasks": len(iids), "gold": total, "ks": list(KS), "table": table,

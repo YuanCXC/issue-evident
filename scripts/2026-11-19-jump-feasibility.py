@@ -28,8 +28,8 @@ coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 Repository = coverage.analysis.Repository
 memguard = coverage.memguard
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-FULL = ROOT / "runs/061-coverage-width/20261119-full299/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+FULL = ROOT / "runs/s2-recovery/061-coverage-width/20261119-full299/rows.jsonl"
 
 
 def hops(seeds, adjacent, limit=4):
@@ -61,7 +61,7 @@ def main():
     iids = sorted(frozen.keys() & full.keys() & snapshots.keys() & issues.keys())
     if args.limit:
         iids = iids[:args.limit]
-    out = ROOT / "runs/062-jump-feasibility" / args.run_id
+    out = ROOT / "runs/s2-recovery/062-jump-feasibility" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     target = out / "rows.jsonl"
     done = {r["iid"]: r for r in coverage.read_rows(target)} if target.exists() else {}

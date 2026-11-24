@@ -389,7 +389,7 @@ def run(args):
                         if head_files[s][k] else None) for k in KS}
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library"
+        ROOT / "runs/early-probes/009-mechanism-library"
         / ("%s-check-strategies" % time.strftime("%Y%m%dT%H%M%S")))
     outdir.mkdir(parents=True, exist_ok=True)
     with (outdir / "per_task.jsonl").open("w", encoding="utf-8") as f:

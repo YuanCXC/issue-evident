@@ -76,14 +76,14 @@ def main():
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
 
-    source = ROOT / "runs/017-curaloc-flow-graph" / args.run_id
+    source = ROOT / "runs/s0-preprocess/017-curaloc-flow-graph" / args.run_id
     completed = [r["iid"] for r in rows(source / "rows.jsonl")]
     if args.limit:
         completed = completed[:args.limit]
     if not completed:
         raise SystemExit("No completed rows in the source run")
 
-    out = ROOT / "runs/017-curaloc-flow-graph" / f"{args.run_id}-q3"
+    out = ROOT / "runs/s0-preprocess/017-curaloc-flow-graph" / f"{args.run_id}-q3"
     out.mkdir(parents=True, exist_ok=True)
 
     gold = load_gold(completed)

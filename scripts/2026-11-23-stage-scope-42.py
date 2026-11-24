@@ -19,10 +19,10 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCOPE = ROOT / "runs/108-stage-scope/20261123-scope/scope.json"
-GAP = ROOT / "runs/106-independent-shape/20261123-s1gap/s1gap.json"
-DESIGN = ROOT / "runs/100-short-source/20261122-source42/inputs"
-OUT = ROOT / "runs/108-stage-scope/20261123-scope"
+SCOPE = ROOT / "runs/s2-recovery/108-stage-scope/20261123-scope/scope.json"
+GAP = ROOT / "runs/s2-recovery/106-independent-shape/20261123-s1gap/s1gap.json"
+DESIGN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42/inputs"
+OUT = ROOT / "runs/s2-recovery/108-stage-scope/20261123-scope"
 
 
 def main():

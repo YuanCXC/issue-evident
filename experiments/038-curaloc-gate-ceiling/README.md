@@ -127,7 +127,7 @@ py -3.12 -W ignore::SyntaxWarning experiments/038-curaloc-gate-ceiling/probe.py 
 
 ## 9. 产物
 
-- `runs/038-curaloc-gate-ceiling/20261118-ceiling300/summary.json`
-- 上游：`runs/027-curaloc-vs-beta-decompose/20261117-lite300`、
-  `runs/031-curaloc-sync-retrieval/20261118-sync300`、
-  `runs/035-curaloc-rule-gate/20261118-gate300`
+- `runs/curaloc-base/038-curaloc-gate-ceiling/20261118-ceiling300/summary.json`
+- 上游：`runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300`、
+  `runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300`、
+  `runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300`

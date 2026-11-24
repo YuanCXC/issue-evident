@@ -3,9 +3,9 @@
 import json, math, statistics as st
 from pathlib import Path
 ROOT = Path(r'E:/Code_Personal/Subject/evident')
-OUT = ROOT/'runs/009-mechanism-library/20261114-five-arms-power'
+OUT = ROOT/'runs/early-probes/009-mechanism-library/20261114-five-arms-power'
 OUT.mkdir(parents=True, exist_ok=True)
-m4f = json.loads((ROOT/'runs/009-mechanism-library/20261109T1726-M4F-real/result.json').read_text(encoding='utf-8'))
+m4f = json.loads((ROOT/'runs/early-probes/009-mechanism-library/20261109T1726-M4F-real/result.json').read_text(encoding='utf-8'))
 per = m4f['per_task']
 # 既有 M4F-real：M4/M4F/M4R 三臂 recall 全同、逐题差 0
 def _rec(t, arm):

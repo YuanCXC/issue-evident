@@ -36,7 +36,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FUNNEL = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
+FUNNEL = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
 
 
 def rows(path):
@@ -75,7 +75,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
 
-    out = ROOT / "runs/048-curaloc-window-anchor" / args.run_id
+    out = ROOT / "runs/curaloc-base/048-curaloc-window-anchor" / args.run_id
     records = [r for r in rows(out / "rows.jsonl") if "detail" in r]
     anchors = edit_anchors()
 

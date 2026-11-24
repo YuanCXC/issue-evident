@@ -299,7 +299,7 @@ def main():
             print(f"未注册 {args.mech}；已注册 {sorted(M.REGISTRY)}")
             return 1
         mech = cls()
-        outdir = ROOT / "runs/009-mechanism-library" / "trace-verify"
+        outdir = ROOT / "runs/early-probes/009-mechanism-library" / "trace-verify"
         outdir.mkdir(parents=True, exist_ok=True)
         traces, preds = [], {}
         print(f"跑 {len(iids)} 题并落盘轨迹 ...")

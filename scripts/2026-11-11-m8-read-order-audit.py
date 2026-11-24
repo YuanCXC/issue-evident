@@ -9,7 +9,7 @@
   python scripts/2026-11-11-m8-read-order-audit.py --rebuild    # 重建 order-cache
 
 依赖：
-  runs/009-mechanism-library/20261111T1605-budget-zero/
+  runs/early-probes/009-mechanism-library/20261111T1605-budget-zero/
     tasks.jsonl    预算实验逐题记录（K=6/8/10/15/20，走 M8A2 真实代码路径）
     order-cache.json  每题的文件序与三种候选序（--rebuild 生成）
 
@@ -27,7 +27,7 @@ import evaluate as E
 import pool as P0
 import p1_access as P1
 
-RUN = ROOT / "runs/009-mechanism-library/20261111T1605-budget-zero"
+RUN = ROOT / "runs/early-probes/009-mechanism-library/20261111T1605-budget-zero"
 TASKS = RUN / "tasks.jsonl"
 CACHE = RUN / "order-cache.json"
 FR = RUN.parent / "20261110T1920-s2a3-firstread300/tasks.jsonl"

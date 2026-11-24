@@ -226,7 +226,7 @@ def main():
         print(f"\n异常 {len(errs)} 题: {list(errs)[:5]}")
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-{args.mech}-p1")
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "result.json").write_text(json.dumps({

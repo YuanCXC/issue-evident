@@ -52,7 +52,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--firstread",
-                    default="runs/009-mechanism-library/20261110T1920-s2a3-firstread300",
+                    default="runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300",
                     help="首轮记录目录，用于回退读取 read_keys")
     a = ap.parse_args()
     fr_rk = _firstread_readkeys(a.firstread)

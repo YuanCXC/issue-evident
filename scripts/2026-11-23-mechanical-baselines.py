@@ -59,9 +59,9 @@ try:
 except Exception:
     BINDING = False
 
-OUT = ROOT / "runs/109-mechanical-baselines/20261123-base299"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/109-mechanical-baselines/20261123-base299"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 STATS = OUT / "stats-cache.sqlite3"
 SEEDS = 10
 POOL_END = 300

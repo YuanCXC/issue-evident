@@ -23,7 +23,7 @@ py -3.12 scripts/2026-11-17-curaloc-fill-budget.py --run-id 20261117-fill300
 
 前者落盘每题的池/取证序/beta 三层，后者测「取证序读完后按池序回填」的反事实。约 9.5 s/题，300 题各约 47 min，峰值 RSS < 1.5 GiB。两个脚本都逐题落盘，中断可按 `rows.jsonl` 续跑。
 
-运行产物在 `runs/027-curaloc-vs-beta-decompose/<批次名>/`。
+运行产物在 `runs/curaloc-base/027-curaloc-vs-beta-decompose/<批次名>/`。
 
 ## 3. 读数
 
@@ -102,6 +102,6 @@ py -3.12 scripts/2026-11-17-curaloc-fill-budget.py --run-id 20261117-fill300
 |---|---|
 | 差距分解脚本 | `scripts/2026-11-17-curaloc-vs-beta-decompose.py` |
 | 回填预算脚本 | `scripts/2026-11-17-curaloc-fill-budget.py` |
-| 三层逐题读数 | `runs/027-curaloc-vs-beta-decompose/20261117-lite300/` |
-| 回填实测 | `runs/027-curaloc-vs-beta-decompose/20261117-fill300/` |
+| 三层逐题读数 | `runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300/` |
+| 回填实测 | `runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-fill300/` |
 | 授权 | 用户 2026-11-17 明确「beta 是我自己设计的流程，完全不用担心抄袭」，已记入 `AGENTS.md` §5 |

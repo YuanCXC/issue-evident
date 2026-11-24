@@ -9,7 +9,7 @@
 
 patch 只作**评测标签**，不作方法输入；test_patch / FAIL_TO_PASS / PASS_TO_PASS 一律不读取。
 
-产物（默认 --outdir runs/002/20261108T0117-mtcensus）：
+产物（默认 --outdir runs/early-probes/002/20261108T0117-mtcensus）：
   labels_lite300.jsonl, labels_full2294.jsonl, q1_summary.json
 
 口径（预注册 §2.2 / §2.3，冻结，不得在本脚本内改动）：

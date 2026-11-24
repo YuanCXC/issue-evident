@@ -12,7 +12,7 @@
 判定口径与 001/004/005/007 完全一致，不引入新检索器。
 
 用法：
-  python probe_l3.py --outdir runs/007-预研/<ts>-l3probe --workers 10
+  python probe_l3.py --outdir runs/early-probes/007-预研/<ts>-l3probe --workers 10
 """
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
-R007 = f"{WS}/runs/007-预研/20261108T1651-bottleneck"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
+R007 = f"{WS}/runs/early-probes/007-预研/20261108T1651-bottleneck"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 cov = SourceFileLoader("coverage004", C004).load_module()

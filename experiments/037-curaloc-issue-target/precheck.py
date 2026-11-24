@@ -57,7 +57,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/009-mechanism-library/code"),
 import memguard
 from pool import Pool, _is_test_path, issue_terms, tokenize_text
 
-GATE = ROOT / "runs/035-curaloc-rule-gate/20261118-gate300/rows.jsonl"
+GATE = ROOT / "runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300/rows.jsonl"
 RSS_LIMIT = 2400
 REQUIRED_FIELDS = {"iid", "hit_ident", "hit_path", "hit_ratio", "n_q"}
 
@@ -148,7 +148,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/037-curaloc-issue-target" / args.run_id
+    out = ROOT / "runs/curaloc-base/037-curaloc-issue-target" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     gate = {row["iid"]: row for row in rows(GATE)}
     iids = sorted(gate)

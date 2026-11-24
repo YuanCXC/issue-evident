@@ -102,7 +102,7 @@ def wfiles(funcs, k):
 
 def load_cache():
     out = {}
-    with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz",
+    with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz",
                    "rt", encoding="utf-8") as f:
         for line in f:
             if line.strip():
@@ -194,7 +194,7 @@ def main():
     cache = load_cache()
 
     # 目标题集：文件已命中、函数未命中@10（零调用准备给出的 84 题）
-    prep = json.loads((ROOT / "runs/009-mechanism-library/"
+    prep = json.loads((ROOT / "runs/early-probes/009-mechanism-library/"
                        "20261113T1240-llm-funcprep/summary.json").read_text(
         encoding="utf-8"))
     need = set(prep["need_iids"])
@@ -348,7 +348,7 @@ def main():
            "skipped": skipped, "samples": samples}
     from datetime import datetime
     ts = datetime.now().strftime("%Y%m%dT%H%M")
-    dst = ROOT / ("runs/009-mechanism-library/%s-llm-funcrank" % ts)
+    dst = ROOT / ("runs/early-probes/009-mechanism-library/%s-llm-funcrank" % ts)
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "summary.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

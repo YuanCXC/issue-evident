@@ -9,7 +9,7 @@
 | `data/` | 只读原料：SWE-bench test/dev 任务定义、test 侧修复前代码快照、Lite 300 / Verified 500 官方名单 |
 | `src/` | 定位器正式源码 |
 | `experiments/` | 实验定义：一个实验一个目录，含预注册、`config/`、`code/` |
-| `runs/` | 自有方法的运行结果，键为实验编号 |
+| `runs/` | 自有方法的运行结果，结构为 `runs/<阶段>/<实验编号>/<时间戳>/`，见 [runs/README.md](runs/README.md) |
 | `docs/design/` | 活文档：架构、形式化定义、接口约定 |
 | `docs/archive/` | 冻结文档：按日期的实验报告与审查结论（**实验报告一律放这里**） |
 | `baselines/` | 外部基线：按方法名组织的冻结源码、复现配置与该方法的复现批次 |
@@ -22,7 +22,7 @@
 ## 分工约定
 
 - `data/` 只读，任何运行不得回写。
-- 实验的定义在 `experiments/<id>/`，该实验的运行产物在 `runs/<id>/<时间戳>/`，用同一个 `<id>` 关联。
+- 实验的定义在 `experiments/<id>/`，该实验的运行产物在 `runs/<阶段>/<id>/<时间戳>/`，用同一个 `<id>` 关联。
 - 顶层 `runs/` 只放自有方法；外部方法的复现批次放 `baselines/<方法名>/runs/`，两边 manifest 独立，不混算指标。
 - `scratch/` 不存放任何需要留档的证据。
 

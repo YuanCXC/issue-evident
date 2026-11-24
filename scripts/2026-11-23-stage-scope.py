@@ -39,9 +39,9 @@ spec = importlib.util.spec_from_file_location(
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 
-OUT = ROOT / "runs/108-stage-scope/20261123-scope"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/108-stage-scope/20261123-scope"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 STATS = OUT / "stats-cache.sqlite3"
 SEEDS = 10
 POOL_END = 300

@@ -49,8 +49,8 @@ spec_b = importlib.util.spec_from_file_location("bind087", ROOT / "scripts/2026-
 binding = importlib.util.module_from_spec(spec_b)
 spec_b.loader.exec_module(binding)
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-OUT = ROOT / "runs/087-callee-count-check/20261121-checks42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/087-callee-count-check/20261121-checks42"
 TOPK = 5
 
 

@@ -3,7 +3,7 @@
 - 状态：**已结题（负结果，2026-11-08）**
 - 创建日期：2026-11-08
 - 代码：`code/complementarity.py`、`code/analyze.py`、`code/analyze_supp.py`
-- 产物：`runs/001/20261108T005219-abfa3464/`（`results.jsonl`、`analysis.md`、`analysis_supp.md`）
+- 产物：`runs/early-probes/001/20261108T005219-abfa3464/`（`results.jsonl`、`analysis.md`、`analysis_supp.md`）
 - 结论一句话：**R2 未通过（增量 13 题 < 门槛 15），且补充分析显示这部分增量与「仅放宽文件候选范围」几乎重合，全仓函数检索没有提供 S0 之外的独立信息 → 停止跨粒度候选方向。**
 - **结题口径（2026-11-08，用户裁定）：** 本实验否定的是**当前检索器组合下的跨粒度互补收益**，**不是**否定多目标定位，**也不否定**所有联合定位算法。不得由本实验推出「文件—函数联合推断无效」。文件—函数双向联合推断路线状态为**暂停**（等待新的独立增量证据），不是永久关闭。
 
@@ -28,7 +28,7 @@
 | 任务数 | 300（Lite validated） | `data/处理数据/公开基准/swebenchlitevalidated.json` |
 | 每任务金标准文件数 | **1**（300/300） | 金补丁 `--- a/` 路径统计 |
 | 可测函数级目标 | **294/300**（6 题无函数级 span） | 金补丁 hunk → `evidence_units` 行区间映射 |
-| 金标准函数数分布（S1，本实验实际口径） | 0 个 6 题、1 个 **231** 题、2 个 **50** 题、3 个 11 题、4 个 2 题 | `runs/001/20261108T005219-abfa3464/results.jsonl` 的 `gold_fn_count` |
+| 金标准函数数分布（S1，本实验实际口径） | 0 个 6 题、1 个 **231** 题、2 个 **50** 题、3 个 11 题、4 个 2 题 | `runs/early-probes/001/20261108T005219-abfa3464/results.jsonl` 的 `gold_fn_count` |
 | 多函数题占比（S1） | **21.0%（63/300）** | 同上 |
 | 每任务 py 文件数 | 中位 1376、均值 1581 | `snapshot_file_memberships` |
 | 每任务 function/method 单元数 | 中位 24229、均值 20787、最大 42560 | `evidence_units` |
@@ -38,7 +38,7 @@
 > 原先那张表对应 **`S4_from_S1`**（每文件只取最外层函数），与本实验代码不符，是文档笔误。
 > 两者差的 4 题是「外层函数与其内嵌函数被 S1 同时选中」的嵌套场景：`SQLCompiler.get_related_selections` + 内嵌 `remote_setter`、`Mod.eval` + 内嵌 `doit`、`tree_cse` + `_find_repeated`、`PrettyPrinter._print_Sum` + 内嵌 `asum`。
 > **本实验全程以 S1 为准，下文 §6 的全部结果不受此订正影响**（结果来自实际运行，与 `results.jsonl` 一致）。S4 只在需要与旧记录对齐时作敏感性标注。
-> 交叉核对出处：`runs/002/20261108T0117-mtcensus/q3_coverage.json` → `label_alignment.rule_vs_001_readme_frozen_table`。
+> 交叉核对出处：`runs/early-probes/002/20261108T0117-mtcensus/q3_coverage.json` → `label_alignment.rule_vs_001_readme_frozen_table`。
 
 **推论（直接决定本实验上限）：** 若金标准文件本就排在 S0 前 10，则「用函数证据救回文件」在该题上**不可能**有增益；本实验的文件侧收益上限 = 1 − S0 `Hit@10`。
 
@@ -87,7 +87,7 @@
 
 ## 6. 运行结果（2026-11-08，300 题全跑完，0 异常）
 
-运行：`runs/001/20261108T005219-abfa3464/`，总墙钟 21.6 min，单题中位 4.2 s。
+运行：`runs/early-probes/001/20261108T005219-abfa3464/`，总墙钟 21.6 min，单题中位 4.2 s。
 
 ### 6.1 R1 文件级重建等价性：通过
 
@@ -179,4 +179,4 @@ B 命中的 185 题里，名次中位 6、均值 19.9；但分布是双峰：`1�
 | 数据 | `data/原始数据/repository_runtime_benchmark.sqlite3`，`mode=ro&immutable=1` |
 | 任务表 | `data/处理数据/公开基准/swebenchlitevalidated.json`（300）+ `SWE-bench/jsonl/test.jsonl` |
 | 网络 | 全程未联网 |
-| 写盘 | 仅 `runs/001/<时间戳>-<短哈希>/` |
+| 写盘 | 仅 `runs/early-probes/001/<时间戳>-<短哈希>/` |

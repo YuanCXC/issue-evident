@@ -33,8 +33,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN081 = ROOT / "runs/081-seed-neighborhood/20261121-run42"
-OUT = ROOT / "runs/083-issue-edge/20261121-signal42"
+RUN081 = ROOT / "runs/s2-recovery/081-seed-neighborhood/20261121-run42"
+OUT = ROOT / "runs/s2-recovery/083-issue-edge/20261121-signal42"
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 STOP = {

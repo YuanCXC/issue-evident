@@ -24,9 +24,9 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-D027 = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
-D030 = ROOT / "runs/030-curaloc-gold-funnel/20261117-funnel300"
-D031 = ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300"
+D027 = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
+D030 = ROOT / "runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300"
+D031 = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300"
 KS = (10, 20, 50, 100, 200)
 
 
@@ -100,7 +100,7 @@ def main():
         print(f"  K={k:<3d} CuraLoc 独有 {row['curaloc_only']:3d} {dict(stage_c)}")
         print(f"       函数序独有 {row['functions_only']:3d} {dict(stage_f)}")
 
-    out = ROOT / "runs/032-function-fusion" / "20261118-union300"
+    out = ROOT / "runs/curaloc-base/032-function-fusion" / "20261118-union300"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(
         {"tasks": len(iids), "gold": total, "ks": list(KS), "table": table,

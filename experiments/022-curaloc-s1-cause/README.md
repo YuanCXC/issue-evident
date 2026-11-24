@@ -161,7 +161,7 @@ BM25 用的是**函数级全文**（含函数体），S1 的清单只有**目录
 | 路径 | 内容 |
 |---|---|
 | `experiments/022-curaloc-s1-cause/diagnose.py` | 归因脚本 |
-| `runs/022-curaloc-s1-cause/20261117-cause/` | 106 条 gold 的逐条归因 |
+| `runs/s1-file-selection/022-curaloc-s1-cause/20261117-cause/` | 106 条 gold 的逐条归因 |
 
 本轮修掉的一个口径缺陷：`pool_rank` 记录的是「该文件在函数级池里首次出现的名次」，
 **不是「文件级检索名次」**。两者含义不同，已在 §3.1 写明，不得混用。

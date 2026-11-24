@@ -53,8 +53,8 @@ coverage = importlib.util.module_from_spec(coverage_spec)
 coverage_spec.loader.exec_module(coverage)
 memguard = coverage.memguard
 
-RUN074 = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
-PRECHECK = ROOT / "runs/097-candidate-replacement/20261122-precheck42/rows.jsonl"
+RUN074 = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
+PRECHECK = ROOT / "runs/s2-recovery/097-candidate-replacement/20261122-precheck42/rows.jsonl"
 EXPERIMENT = "098-candidate-arms"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"

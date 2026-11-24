@@ -22,7 +22,7 @@ from pool import _is_test_path
 
 SOURCE = '20261116T003720-siliconflow-lite300'
 EXPERIMENT = '013-curaloc-evidence'
-CACHE = ROOT / 'runs/009-mechanism-library/pool_cache.jsonl.gz'
+CACHE = ROOT / 'runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz'
 
 
 def stable_rows(path):

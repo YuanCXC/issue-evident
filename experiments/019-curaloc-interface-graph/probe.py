@@ -265,7 +265,7 @@ def main():
     ordered = args.iids or [iid for iid in lite if iid in baseline]
     iids = ordered[:args.limit]
 
-    out = ROOT / "runs/019-curaloc-interface-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/019-curaloc-interface-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "019-curaloc-interface-graph", "source": SOURCE,
                 "model_calls": 0, "embedding_calls": 0, "iids": iids,
@@ -294,7 +294,7 @@ def main():
             stale.append(row.get("iid"))
     if stale:
         print(f"Ignoring {len(stale)} stale rows (schema mismatch): {stale[:5]}", flush=True)
-    cache_path = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+    cache_path = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
     with sqlite3.connect(PATHS.db, uri=True) as connection:
         for index, iid in enumerate(iids, 1):

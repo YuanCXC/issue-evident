@@ -147,7 +147,7 @@ class P1World:
     # ---------- 快照定位（复用 P0 的 002 缓存口径）----------
     @staticmethod
     def _lookup(iid):
-        cache = ROOT / "runs/002/20261108T0117-mtcensus/features_source.jsonl"
+        cache = ROOT / "runs/early-probes/002/20261108T0117-mtcensus/features_source.jsonl"
         with cache.open(encoding="utf-8") as f:
             for line in f:
                 d = json.loads(line)

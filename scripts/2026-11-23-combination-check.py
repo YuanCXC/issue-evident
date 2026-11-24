@@ -40,8 +40,8 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = ROOT / "runs/110-judgment-rule/20261123-judgment/features.jsonl"
-OUT = ROOT / "runs/114-combination-check/20261123-comb"
+FEATURES = ROOT / "runs/s2-recovery/110-judgment-rule/20261123-judgment/features.jsonl"
+OUT = ROOT / "runs/s2-recovery/114-combination-check/20261123-comb"
 KS = (5, 7, 10, 12, 15, 20, 25, 30)
 K_GRID = list(range(1, 301, 10)) + [60, 100, 120]
 FIXED_K = 60  # the workspace convention, chosen before any number here

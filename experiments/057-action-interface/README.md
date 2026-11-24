@@ -34,7 +34,7 @@
 
 ## 5. 实现与执行
 
-入口为 `scripts/2026-11-19-action-interface.py`，产物归 `runs/057-action-interface/`。`prepare` 复用 056 已完成的输入及源码见证核对，并按文件哈希确认复用依据；执行动作键、初始文件排除、重复键、非法响应和分配边界的离线测试，冻结无标签提示、协议与源码依赖。
+入口为 `scripts/2026-11-19-action-interface.py`，产物归 `runs/s2-recovery/057-action-interface/`。`prepare` 复用 056 已完成的输入及源码见证核对，并按文件哈希确认复用依据；执行动作键、初始文件排除、重复键、非法响应和分配边界的离线测试，冻结无标签提示、协议与源码依赖。
 
 后台 `run` 自动执行闸门和主比较，逐题及逐臂落盘。数据只读；索引逐题 `close()`、`del`、`gc.collect()`；脚本使用 `memguard.watch(2400)` 并记录 RSS 与 `Pool._cache`。仅派生缓存写在自有运行目录，成功核对后删除。结束生成 `summary.json`、`verification.json`、`interface-audit.json` 和 `completion.json`；失败保留账本和停止原因。
 

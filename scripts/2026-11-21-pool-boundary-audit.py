@@ -42,11 +42,11 @@ coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 memguard = coverage.memguard
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-RUN081 = ROOT / "runs/081-seed-neighborhood/20261121-run42"
-STATS = ROOT / "runs/080-centrality-baseline/20261121-seeds42/stats-cache.sqlite3"
-OUT = ROOT / "runs/082-pool-boundary/20261121-audit42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+RUN081 = ROOT / "runs/s2-recovery/081-seed-neighborhood/20261121-run42"
+STATS = ROOT / "runs/s2-recovery/080-centrality-baseline/20261121-seeds42/stats-cache.sqlite3"
+OUT = ROOT / "runs/s2-recovery/082-pool-boundary/20261121-audit42"
 POOL_FROM, POOL_TO = 11, 300
 
 

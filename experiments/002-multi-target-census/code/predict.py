@@ -6,13 +6,13 @@
 experiments/002-multi-target-census/README.md §5，冻结，本脚本内**不得**调整。
 
 输入（只读）：
-  runs/002/20261108T0117-mtcensus/labels_lite300.jsonl   m["S1"] 为主标签
-  runs/002/20261108T0117-mtcensus/labels_full2294.jsonl  仅用于 n_gold_files × m 诊断
-  runs/002/20261108T0117-mtcensus/features_text.jsonl    T/R/F/M 四族
-  runs/002/20261108T0117-mtcensus/features_source.jsonl  C/H 两族（+ M 快照比对分支）
+  runs/early-probes/002/20261108T0117-mtcensus/labels_lite300.jsonl   m["S1"] 为主标签
+  runs/early-probes/002/20261108T0117-mtcensus/labels_full2294.jsonl  仅用于 n_gold_files × m 诊断
+  runs/early-probes/002/20261108T0117-mtcensus/features_text.jsonl    T/R/F/M 四族
+  runs/early-probes/002/20261108T0117-mtcensus/features_source.jsonl  C/H 两族（+ M 快照比对分支）
 
 产物：
-  runs/002/20261108T0117-mtcensus/q2_predict.json
+  runs/early-probes/002/20261108T0117-mtcensus/q2_predict.json
 
 跑前写死、跑后不改的实现常量（§5 未写死之处，见 q2_NOTES.md 的声明段）：
   REP_SIGNALS        每族代表量：1 主 + 至多 1 次（选择规则见 notes，非按结果挑）
@@ -573,10 +573,10 @@ def main() -> int:
         "generated_by": "experiments/002-multi-target-census/code/predict.py",
         "prereg": "experiments/002-multi-target-census/README.md §5（判据/门槛/seed/超参冻结，未改动）",
         "inputs": {
-            "labels": "runs/002/20261108T0117-mtcensus/labels_lite300.jsonl",
-            "labels_full": "runs/002/20261108T0117-mtcensus/labels_full2294.jsonl (仅 n_gold_files×m 诊断)",
-            "features_text": "runs/002/20261108T0117-mtcensus/features_text.jsonl",
-            "features_source": "runs/002/20261108T0117-mtcensus/features_source.jsonl",
+            "labels": "runs/early-probes/002/20261108T0117-mtcensus/labels_lite300.jsonl",
+            "labels_full": "runs/early-probes/002/20261108T0117-mtcensus/labels_full2294.jsonl (仅 n_gold_files×m 诊断)",
+            "features_text": "runs/early-probes/002/20261108T0117-mtcensus/features_text.jsonl",
+            "features_source": "runs/early-probes/002/20261108T0117-mtcensus/features_source.jsonl",
             "label_field": "m['S1']",
         },
         "frozen_constants": {

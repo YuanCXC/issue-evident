@@ -153,7 +153,7 @@ def run_one(iid, budget, use_real_llm, forced_start=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--firstread",
-                    default="runs/009-mechanism-library/20261110T1920-s2a3-firstread300")
+                    default="runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300")
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-tasks", type=int, default=20)
     ap.add_argument("--budgets", default="6,8,15")

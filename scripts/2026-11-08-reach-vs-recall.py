@@ -19,13 +19,13 @@ recall   mean_over_tasks( 实际命中数 / m )         ← 真实选择结果
 
 数据源
 ------
-runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl（294 题，逐题逐方法结果）
+runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl（294 题，逐题逐方法结果）
 data/处理数据/公开基准/swebenchlitevalidated.json（Lite 300 id）
 零 API 调用。
 
 注意
 ----
-runs/007-预研/20261108T1651-bottleneck/bottleneck_lite300.jsonl 的
+runs/early-probes/007-预研/20261108T1651-bottleneck/bottleneck_lite300.jsonl 的
 file_ranks 与 per_file_index 字段已损坏（294 行全部只剩单条垃圾键
 "a\\u0000s"），任何基于该文件的文件规模计算一律作废。
 
@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-XCHECK = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+XCHECK = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
 LITE = ROOT / "data/处理数据/公开基准/swebenchlitevalidated.json"
 
 NB = (1, 3, 5, 10, 20)

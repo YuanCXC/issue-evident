@@ -49,8 +49,8 @@ import memguard
 from curaloc import Repository
 from src.config.paths import PATHS
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/104-literal-message/20261122-precheck42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/104-literal-message/20261122-precheck42"
 SLOTS = 50
 MAX_FILES = 8
 

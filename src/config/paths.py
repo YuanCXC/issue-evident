@@ -11,7 +11,7 @@
 ## 数据来源分三类（必须区分，不得混为一谈）
 
 1. data/ 只读原料 —— 任务定义与仓库快照 SQLite。任何运行不得回写。
-2. runs/002 派生资产 —— 快照映射、Gold 标签。**由历史实验产出，不是原始数据**，
+2. runs/early-probes/002 派生资产 —— 快照映射、Gold 标签。**由历史实验产出，不是原始数据**，
    但当前无法从 data/ 独立重建，故必须显式声明为外部依赖并在 README 标注。
 3. 运行产物 —— 由本系统写出，位置由调用方指定，不在本模块写死。
 
@@ -64,7 +64,7 @@ class Paths:
     def verified_json(self) -> Path:
         return self.data / "处理数据" / "公开基准" / "swebenchverified.json"
 
-    # ---- 派生资产（runs/002，实验产物，不可由 data/ 独立重建）----
+    # ---- 派生资产（runs/early-probes/002，实验产物，不可由 data/ 独立重建）----
     @property
     def derived_snapshot_map(self) -> Path:
         """iid -> snapshot_id / repo 的映射。**不含 Gold**，Online 可用。"""

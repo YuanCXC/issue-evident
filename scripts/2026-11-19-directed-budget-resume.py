@@ -17,8 +17,8 @@ spec = importlib.util.spec_from_file_location("budget058_for059", ROOT/"scripts/
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 m, r, d = b.m, b.r, b.d
-SOURCE = ROOT/"runs/058-directed-budget/20261119-budget36"
-BASE = ROOT/"runs/059-directed-budget-resume"
+SOURCE = ROOT/"runs/s2-recovery/058-directed-budget/20261119-budget36"
+BASE = ROOT/"runs/s2-recovery/059-directed-budget-resume"
 PROTOCOL = ROOT/"experiments/059-directed-budget-resume/README.md"
 OLD_REGISTRY, OLD_SUMMARIZE = b.registry, b.summarize
 TRANSIENT = {500, 502, 503, 504}

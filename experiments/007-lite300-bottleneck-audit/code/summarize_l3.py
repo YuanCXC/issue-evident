@@ -2,7 +2,7 @@
 
 只做归因与分层，不提出算法、不设门槛。
 
-用法：python summarize_l3.py --rundir runs/007-预研/<ts>-l3probe
+用法：python summarize_l3.py --rundir runs/early-probes/007-预研/<ts>-l3probe
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import os
 import statistics as st
 from collections import Counter, defaultdict
 
-R002 = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+R002 = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 
 def pct(a, b):

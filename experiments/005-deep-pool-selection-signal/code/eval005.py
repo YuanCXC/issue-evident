@@ -1,9 +1,9 @@
 """实验 005：开发集定 B*、验证集一次判定，出 P1–P4 / Q1–Q4 与成本表。
 
-读 runs/005/<ts>/per_task.jsonl（由 pool005.py 产出），不重跑检索、不重新生成候选。
+读 runs/early-probes/005/<ts>/per_task.jsonl（由 pool005.py 产出），不重跑检索、不重新生成候选。
 
 用法：
-  python eval005.py --rundir runs/005/<ts>-<hash>
+  python eval005.py --rundir runs/early-probes/005/<ts>-<hash>
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import random
 from collections import Counter, defaultdict
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 
 # ---- 预注册冻结判据（跑前写死，不得因结果调整）----
 K_OUT = 20

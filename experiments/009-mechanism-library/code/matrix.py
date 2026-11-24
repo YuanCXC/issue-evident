@@ -36,7 +36,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import evaluate as E
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNS = ROOT / "runs/009-mechanism-library"
+RUNS = ROOT / "runs/early-probes/009-mechanism-library"
 MODULES = ("m0_baseline", "m3_reponav", "m5_rivet")
 
 

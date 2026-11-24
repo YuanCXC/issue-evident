@@ -50,8 +50,8 @@ spec = importlib.util.spec_from_file_location(
 sel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sel)
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/103-anchor-attribution/20261122-attribution42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/103-anchor-attribution/20261122-attribution42"
 SLOTS = 50
 
 TARGETS = [
@@ -89,7 +89,7 @@ def fallback_positions(text):
 
 def main():
     memguard.watch(2400)
-    pre = json.loads((ROOT / "runs/102-selective-evidence/20261122-precheck42/precheck.json")
+    pre = json.loads((ROOT / "runs/s2-recovery/102-selective-evidence/20261122-precheck42/precheck.json")
                      .read_text(encoding="utf-8"))
     pre_by = {r["iid"]: r for r in pre["detail"]}
 

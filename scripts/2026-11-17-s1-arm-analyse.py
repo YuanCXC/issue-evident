@@ -19,7 +19,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/009-mechanism-library/code"),
 
 from pool import tokenize_text
 
-RUN = ROOT / "runs/028-curaloc-s1-replacement-precheck/20261117-s1replace300"
+RUN = ROOT / "runs/s1-file-selection/028-curaloc-s1-replacement-precheck/20261117-s1replace300"
 REQ = ROOT / "baselines/beta-localizer/inputs/requirements_merged.jsonl"
 KS = (1, 3, 5, 10, 15)
 

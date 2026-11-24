@@ -50,8 +50,8 @@ import memguard
 import p1_access as P1
 import pool as P0
 
-PREP = ROOT / "runs/009-mechanism-library/20261113T1305-funcprep-v2/rows.jsonl"
-OUT = ROOT / "runs/009-mechanism-library/20261113T1530-a3-fusion"
+PREP = ROOT / "runs/early-probes/009-mechanism-library/20261113T1305-funcprep-v2/rows.jsonl"
+OUT = ROOT / "runs/early-probes/009-mechanism-library/20261113T1530-a3-fusion"
 NFILE = 3
 RSS_LIMIT_MB = 5000
 GOLD_ALL = 372

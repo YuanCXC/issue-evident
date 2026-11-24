@@ -249,6 +249,6 @@ py -3.12 -W ignore::SyntaxWarning experiments/033-curaloc-perspective-fusion/mcn
 
 ## 12. 产物
 
-- `runs/033-curaloc-perspective-fusion/20261118-perspective300/{rows,summary,mcnemar}.jsonl/json`
+- `runs/s1-file-selection/033-curaloc-perspective-fusion/20261118-perspective300/{rows,summary,mcnemar}.jsonl/json`
 - 前置：`experiments/040-curaloc-consumer-signal/`（`consumer` 语义）
 - 后续：`docs/design/2026-11-18-S1检索方案.md`

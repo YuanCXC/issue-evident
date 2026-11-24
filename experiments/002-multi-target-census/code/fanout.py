@@ -17,7 +17,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-RUN = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+RUN = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 
 def split_name(qual):

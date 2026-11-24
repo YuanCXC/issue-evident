@@ -22,7 +22,7 @@
 
 ## 4. 实现与执行
 
-入口 scripts/2026-11-19-directed-budget-resume.py。产物归 runs/059-directed-budget-resume/20261119-budget36/，不改 058 脚本、协议或归档报告。准备阶段直接复制冻结输入和可重建缓存，校验源批次哈希、SQLite 完整性及 5 条成功评分的解码；验证补发仅用于允许的服务错误、未知结果不补发、成功结果不重复发送。
+入口 scripts/2026-11-19-directed-budget-resume.py。产物归 runs/s2-recovery/059-directed-budget-resume/20261119-budget36/，不改 058 脚本、协议或归档报告。准备阶段直接复制冻结输入和可重建缓存，校验源批次哈希、SQLite 完整性及 5 条成功评分的解码；验证补发仅用于允许的服务错误、未知结果不补发、成功结果不重复发送。
 
 独立排序、联合预算和机械方法调用 058 的原函数，源码快照与完整依赖另存。后台逐题落盘、索引 close() 后 del 和 gc.collect()、memguard.watch(2400)、RSS 与 Pool._cache 记录均沿用；停止或完成时核对所有请求、复用与补发链、闸门、预算、最终解码及费用。数据只读。
 

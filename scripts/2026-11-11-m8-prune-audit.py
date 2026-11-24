@@ -12,9 +12,9 @@
 
 用法：
   python scripts/2026-11-11-m8-prune-audit.py \
-      --run runs/009-mechanism-library/20261110T2300-b12-elig114 \
-      --firstread runs/009-mechanism-library/20261110T1920-s2a3-firstread300 \
-      --bodies runs/009-mechanism-library/bodies-cache.json
+      --run runs/early-probes/009-mechanism-library/20261110T2300-b12-elig114 \
+      --firstread runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300 \
+      --bodies runs/early-probes/009-mechanism-library/bodies-cache.json
 
 全部零模型调用。
 """

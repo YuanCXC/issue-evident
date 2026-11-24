@@ -26,8 +26,8 @@ from src.config.paths import PATHS
 
 DEV = ROOT / "data/原始数据/SWE-bench/jsonl/dev.jsonl"
 LITE = ROOT / "data/处理数据/公开基准/swebenchlitevalidated.json"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-DESIGN42 = ROOT / "runs/100-short-source/20261122-source42/inputs"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+DESIGN42 = ROOT / "runs/s2-recovery/100-short-source/20261122-source42/inputs"
 
 
 def main():
@@ -83,7 +83,7 @@ def main():
         "dev_usable_not_in_design": len(dev_usable - design),
     })
 
-    out = ROOT / "runs/105-independent-pool/20261123-pool"
+    out = ROOT / "runs/s2-recovery/105-independent-pool/20261123-pool"
     out.mkdir(parents=True, exist_ok=True)
     (out / "pool.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

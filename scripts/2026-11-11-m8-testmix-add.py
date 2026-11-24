@@ -117,7 +117,7 @@ def main():
         if n % 40 == 0:
             print("  %d/%d" % (n, len(iids)), flush=True)
 
-    out = ROOT / "runs/009-mechanism-library" / ("20261111-testmix-%s.json" % a.tag)
+    out = ROOT / "runs/early-probes/009-mechanism-library" / ("20261111-testmix-%s.json" % a.tag)
     out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     NU = sum(r["n_unseen"] for r in rows)
     print()

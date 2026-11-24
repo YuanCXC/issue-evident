@@ -184,7 +184,7 @@ def main():
               flush=True)
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-M4F-ablation")
     outdir.mkdir(parents=True, exist_ok=True)
 

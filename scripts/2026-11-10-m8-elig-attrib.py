@@ -9,7 +9,7 @@ spec = importlib.util.spec_from_file_location("d", ROOT/"scripts/2026-11-10-m8-b
 d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 import pool as P0
 
-recs = d.load_firstread(ROOT/"runs/009-mechanism-library/20261110T1920-s2a3-firstread300")
+recs = d.load_firstread(ROOT/"runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300")
 gold = d.gold_map()
 
 n_task_gold=0; inwin_task=0; inwin_gold=0; sl_task=0; sl_gold=0

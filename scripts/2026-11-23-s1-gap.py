@@ -37,9 +37,9 @@ spec = importlib.util.spec_from_file_location(
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 
-OUT = ROOT / "runs/106-independent-shape/20261123-s1gap"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/106-independent-shape/20261123-s1gap"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
 # own cache: never write into an archived run's cache, that corpus is frozen
 STATS = OUT / "stats-cache.sqlite3"
 
@@ -117,7 +117,7 @@ def main():
     # gold derivation on the independent pool
     test = [json.loads(l) for l in open(ROOT / "data/原始数据/SWE-bench/jsonl/test.jsonl",
                                        encoding="utf-8")]
-    mapping = json.loads((ROOT / "runs/105-independent-pool/20261123-pool/mapping.json")
+    mapping = json.loads((ROOT / "runs/s2-recovery/105-independent-pool/20261123-pool/mapping.json")
                          .read_text(encoding="utf-8"))
     ind = set(mapping["test_independent_ids"])
     gold_counts = []

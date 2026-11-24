@@ -65,9 +65,9 @@ G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt
 - `run_agentless()` 依次调用 `localize()` → `localize_irrelevant()` → `EmbeddingIndex` → `combine(top_n=5)` → `localize_function_from_compressed_files(files[:3], temp 0→1, keep_old_order=False)` 最多 5 次 → `locations()`；**不执行行定位 / 修复**。
 - `native.py` 依赖 `infra` / `src/repository` / `exp.common` 等 beta 自有基础设施，`run.py:22` 把 `ROOT/src`、`ROOT`、vendored deps 加入 `sys.path` 才能导入。
 
-据此 G3 执行器**只读调用 beta 的 `run.py run --methods agentless` 协议运行**，不迁移、不改写其框架，不把 beta 历史性能数字带进本工作区作判据。边界：调用范围仅限本次 G3 忠实复现；凭据读本工作区 `.env`；产物落 `runs/010-faithful-baseline/<时间戳>/`；完成后按本工作区 S1 口径由 `compare.py` 重评。若 beta 协议运行在本环境不可导入，则 G3 记 NOT_RUN 并停止，不自行重写作者算法。
+据此 G3 执行器**只读调用 beta 的 `run.py run --methods agentless` 协议运行**，不迁移、不改写其框架，不把 beta 历史性能数字带进本工作区作判据。边界：调用范围仅限本次 G3 忠实复现；凭据读本工作区 `.env`；产物落 `runs/early-probes/010-faithful-baseline/<时间戳>/`；完成后按本工作区 S1 口径由 `compare.py` 重评。若 beta 协议运行在本环境不可导入，则 G3 记 NOT_RUN 并停止，不自行重写作者算法。
 
-**修订（2026-11-15，实测边界冲突，覆盖上段 G3 执行决策）**：实测 beta `exp/reproduction/upstream.py:31-35` 的 `inside()` 要求 `--output` 必须位于 **beta 仓库内**，`run.py:97/284/511/558` 均调用它；`--cohort lite300` 读 beta 自己的 `LITE300` 常量（`run.py:48`），`--env-file` 默认 beta `.env`（`run.py:657`）。本工作区对 beta 的授权是**只读源码**，且产物归位规则要求落在 `runs/010-faithful-baseline/`。因此**不启动 beta `run.py` 真模型批次**：不写 beta 工作区、不改其 `inside()`、不迁移其框架。G3 在 `verdict.json` 如实记 **NOT_RUN**，`S6_allowed=false`。G0 / S2 / G1 / S5 桥均为零 API，不受此限。真模型批次须在「跨工作区产物边界」明确后另立批次，不借本次授权放宽。上段「产物落本工作区」的设想作废，作历史快照保留。
+**修订（2026-11-15，实测边界冲突，覆盖上段 G3 执行决策）**：实测 beta `exp/reproduction/upstream.py:31-35` 的 `inside()` 要求 `--output` 必须位于 **beta 仓库内**，`run.py:97/284/511/558` 均调用它；`--cohort lite300` 读 beta 自己的 `LITE300` 常量（`run.py:48`），`--env-file` 默认 beta `.env`（`run.py:657`）。本工作区对 beta 的授权是**只读源码**，且产物归位规则要求落在 `runs/early-probes/010-faithful-baseline/`。因此**不启动 beta `run.py` 真模型批次**：不写 beta 工作区、不改其 `inside()`、不迁移其框架。G3 在 `verdict.json` 如实记 **NOT_RUN**，`S6_allowed=false`。G0 / S2 / G1 / S5 桥均为零 API，不受此限。真模型批次须在「跨工作区产物边界」明确后另立批次，不借本次授权放宽。上段「产物落本工作区」的设想作废，作历史快照保留。
 
 **修订（2026-11-15，用户纠正「源码已放本工作区，为什么还跨工作区」，覆盖上两段 G3 决策）**：用户指出作者源码已冻结在 `baselines/agentless/upstream/`，`data/`、`.env`、`runs/` 均在本工作区，「跨工作区」不是客观边界，而是我错误地把 beta 的 `run.py` 选作执行器所致。据此改为**本工作区自足执行**：
 
@@ -92,7 +92,7 @@ G1 的 `--mock` 定义来自作者 `FL.py`：跳过模型调用但仍写 `prompt
 |---|---|---|---|
 | S0 | 既有评价协议 | 本文件 | 口径有争议即停 |
 | S1 | beta 冻结源码 | `baselines/agentless/upstream/<commit>/` + hash 记录 | hash 不符即停 |
-| S2 | `data/` 只读 SQLite 7823.2 MB + `runs/002` 派生映射 | `runs/010-faithful-baseline/<时间戳>/structures/{iid}.json` | 任一题结构缺失即停 |
+| S2 | `data/` 只读 SQLite 7823.2 MB + `runs/early-probes/002` 派生映射 | `runs/early-probes/010-faithful-baseline/<时间戳>/structures/{iid}.json` | 任一题结构缺失即停 |
 | S3 | S1 源码 + S2 结构 | 三阶段 `loc_outputs.jsonl`、`rows.jsonl`、`run.log` | 内存越闸或错误率超阈即停 |
 | S4 | S1–S3 产物 | `verdict.json`（G0–G3 逐项 PASS / FAIL + 证据路径） | **任一 FAIL 即停，不进入 S6** |
 | S5 | S3 预测 + 既有 gold | `metrics.json` / `metrics.txt` / `per_task.jsonl` | 口径不一致即停 |

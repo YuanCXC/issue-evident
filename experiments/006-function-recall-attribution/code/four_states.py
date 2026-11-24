@@ -6,17 +6,17 @@
   C  真实文件全部可达，但函数没召回全    403  37.98%
   D  至少一个真实文件不可达              148  13.95%
 
-读 runs/005 的逐题候选与选择结果，写 runs/006-预研/<ts>-attr/tasks403.jsonl。
+读 runs/early-probes/005 的逐题候选与选择结果，写 runs/early-probes/006-预研/<ts>-attr/tasks403.jsonl。
 
 用法：
-  python four_states.py --rundir runs/006-预研/<ts>-attr
+  python four_states.py --rundir runs/early-probes/006-预研/<ts>-attr
 """
 import argparse
 import json
 import os
 
-R005 = r"E:/Code_Personal/Subject/evident/runs/005/20261108T1504-17693f1"
-R002 = r"E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+R005 = r"E:/Code_Personal/Subject/evident/runs/early-probes/005/20261108T1504-17693f1"
+R002 = r"E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 K = 20
 L = 200
 
@@ -29,7 +29,7 @@ def pool_of(r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rundir", required=True, help="输出目录，如 runs/006-预研/<ts>-attr")
+    ap.add_argument("--rundir", required=True, help="输出目录，如 runs/early-probes/006-预研/<ts>-attr")
     ap.add_argument("--run005", default=R005, help="005 运行目录（逐题候选与选择结果）")
     args = ap.parse_args()
     os.makedirs(args.rundir, exist_ok=True)

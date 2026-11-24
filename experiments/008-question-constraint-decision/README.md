@@ -47,7 +47,7 @@ A2 规则要求每条 claim 携带 `source_span`，且**必须是 `problem_state
 
 ### 第 1 关 A：要求模型逐字抄写原文片段（`probe_constraint.py`）
 
-20 题，`Qwen/Qwen3-8B`，`enable_thinking=false`。运行 `runs/008-预研/20261108T2116-constraint/`。
+20 题，`Qwen/Qwen3-8B`，`enable_thinking=false`。运行 `runs/early-probes/008-预研/20261108T2116-constraint/`。
 
 | 指标 | 实测 | 门槛 | 判定 |
 |---|---:|---:|---|
@@ -65,7 +65,7 @@ A2 规则要求每条 claim 携带 `source_span`，且**必须是 `problem_state
 
 ### 第 1 关 B：改为引用句子编号（`probe_sentid.py`）
 
-把 issue 切成编号句子，要求模型**只输出编号、不抄文本**，`source_span` 由编号机械还原。14 题，运行 `runs/008-预研/20261108T2136-sentid/`。
+把 issue 切成编号句子，要求模型**只输出编号、不抄文本**，`source_span` 由编号机械还原。14 题，运行 `runs/early-probes/008-预研/20261108T2136-sentid/`。
 
 | 指标 | 实测 | 门槛 | 判定 |
 |---|---:|---:|---|

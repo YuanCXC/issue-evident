@@ -209,4 +209,4 @@ py -3.12 experiments/035-curaloc-rule-gate/precheck.py --run-id 20261118-gate300
 | 项 | 位置 |
 |---|---|
 | 预检脚本 | `experiments/035-curaloc-rule-gate/precheck.py` |
-| 逐题读数 | `runs/035-curaloc-rule-gate/20261118-gate300/` |
+| 逐题读数 | `runs/curaloc-base/035-curaloc-rule-gate/20261118-gate300/` |

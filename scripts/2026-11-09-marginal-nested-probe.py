@@ -12,9 +12,9 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PC = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
-XC = ROOT / "runs/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
-OUT = ROOT / "runs/007-预研/20261109T1620-marginal-nested"
+PC = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
+XC = ROOT / "runs/early-probes/007-预研/20261108T1838-xcheck/xcheck_l3.jsonl"
+OUT = ROOT / "runs/early-probes/007-预研/20261109T1620-marginal-nested"
 OUT.mkdir(parents=True, exist_ok=True)
 BUCKETS = ((1, 5), (6, 20), (21, 50), (51, 100), (101, 200))
 

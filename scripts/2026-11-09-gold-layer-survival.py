@@ -20,13 +20,13 @@ import m4_curaloc, m4f_curaloc_body
 
 gold = E.load_gold(P0.lite_ids())
 cache = {}
-with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz", "rt", encoding="utf-8") as f:
+with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz", "rt", encoding="utf-8") as f:
     for line in f:
         if line.strip():
             r = json.loads(line)
             cache[r["iid"]] = r
 
-AB = json.load(open(ROOT / "runs/009-mechanism-library/20261109T1823-M4F-ablation/result.json", encoding="utf-8"))
+AB = json.load(open(ROOT / "runs/early-probes/009-mechanism-library/20261109T1823-M4F-ablation/result.json", encoding="utf-8"))
 mech = M.REGISTRY["M4F"]()
 cnt = {k: 0 for k in ("L0", "L1", "L2", "L3", "L4", "L5", "L6")}
 rows = []

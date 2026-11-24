@@ -119,6 +119,6 @@ py -3.12 -W ignore::SyntaxWarning experiments/040-curaloc-consumer-signal/probe.
 
 ## 9. 产物
 
-- `runs/040-curaloc-consumer-signal/20261118-consumer300/{summary.json,rows.jsonl}`
+- `runs/curaloc-base/040-curaloc-consumer-signal/20261118-consumer300/{summary.json,rows.jsonl}`
 - 上游：`baselines/curaloc/runs/20261116T003720-siliconflow-lite300`（S1 原始回复）
 - 后续：`experiments/041-curaloc-model-order/`（模型顺序值不值）

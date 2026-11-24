@@ -15,9 +15,9 @@ import random
 import statistics
 
 ROOT = Path(__file__).resolve().parents[1]
-ROWS = ROOT / "runs/072-exact-identifier/20261120-pool290/rows.jsonl"
-POOLROWS = ROOT / "runs/071-intersection-scale/20261120-pool290/rows.jsonl"
-OUT = ROOT / "runs/072-exact-identifier/20261120-pool290"
+ROWS = ROOT / "runs/s2-recovery/072-exact-identifier/20261120-pool290/rows.jsonl"
+POOLROWS = ROOT / "runs/s2-recovery/071-intersection-scale/20261120-pool290/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/072-exact-identifier/20261120-pool290"
 RNG = random.Random(20261120)
 
 
@@ -83,7 +83,7 @@ def main():
         [r["pool_files_with_reference"] / r["pool"] for r in rows])
     # Compare against 070's word-frequency channel on the same tasks.
     try:
-        old = json.loads((ROOT / "runs/070-test-signal/20261120-pool290/summary.json").read_text(encoding="utf-8"))
+        old = json.loads((ROOT / "runs/s2-recovery/070-test-signal/20261120-pool290/summary.json").read_text(encoding="utf-8"))
         result["word_frequency_channel"] = {str(k): old["arms"]["test_mention"][str(k)] for k in (5, 10, 20, 50)}
         result["word_frequency_pool_files_median"] = statistics.median(
             [r["pool_files_imported_by_mentioning_tests"] for r in old["details"]])

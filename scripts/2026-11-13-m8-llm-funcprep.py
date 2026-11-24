@@ -54,7 +54,7 @@ def wfiles(funcs, k):
 
 def load_cache():
     out = {}
-    with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz",
+    with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz",
                    "rt", encoding="utf-8") as f:
         for line in f:
             if line.strip():
@@ -203,7 +203,7 @@ def main():
            "gold_in_win_need": g_need, "gold_deep_need": g_deep,
            "need_iids": [r["iid"] for r in need],
            "rows": rows}
-    dst = ROOT / "runs/009-mechanism-library/20261113T1240-llm-funcprep"
+    dst = ROOT / "runs/early-probes/009-mechanism-library/20261113T1240-llm-funcprep"
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "summary.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

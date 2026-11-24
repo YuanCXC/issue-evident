@@ -17,11 +17,11 @@
         每题的命中个数 ∈ [1, m]，故最多可能遗漏的目标数可精确上界。
 
 口径（冻结）：
-    真值 = Q1 的 S1 主口径标签（runs/002/.../labels_lite300.jsonl 的 m.S1 与 targets.S1），
+    真值 = Q1 的 S1 主口径标签（runs/early-probes/002/.../labels_lite300.jsonl 的 m.S1 与 targets.S1），
     与 001 results.jsonl 的 gold_fn_count 逐题一致（本脚本断言 300/300）。
 
 只读约束：
-    本脚本只 open(..., "r") 读取 runs/001 与 runs/002 的既有产物，不写、不改、不删、不重跑；
+    本脚本只 open(..., "r") 读取 runs/early-probes/001 与 runs/early-probes/002 的既有产物，不写、不改、不删、不重跑；
     不 import 001 的代码、不连数据库、不联网、不执行仓库代码。
 
 用法：
@@ -690,7 +690,7 @@ def main():
                  "n_rows": len(label_rows), "mode": "read-only"},
             ],
             "ground_truth": "Q1 S1 主口径（labels_lite300.jsonl 的 m.S1 / targets.S1）",
-            "no_rerun": "未重跑 001、未写 runs/001、未运行或终止任何 Python 进程",
+            "no_rerun": "未重跑 001、未写 runs/early-probes/001、未运行或终止任何 Python 进程",
             "no_network_or_deps": "仅标准库",
             "patch_never_a_feature": "patch 仅经 Q1 标签间接使用，作为真值",
         },

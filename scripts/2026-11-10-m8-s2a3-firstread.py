@@ -13,7 +13,7 @@
   - 短名单 F_10x15（逐题冻结）
   - gold join（仅评测端）
 
-产物：runs/009-mechanism-library/<ts>-s2a3-firstread/
+产物：runs/early-probes/009-mechanism-library/<ts>-s2a3-firstread/
   tasks.jsonl   每题一行
   blocks/       每题的短名单单独落盘（三臂必须读同一份）
 """
@@ -179,7 +179,7 @@ def main():
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     out = Path(a.outdir) if a.outdir else (
-        ROOT / "runs/009-mechanism-library" / ("%s-s2a3-%s" % (ts, a.tag)))
+        ROOT / "runs/early-probes/009-mechanism-library" / ("%s-s2a3-%s" % (ts, a.tag)))
     out.mkdir(parents=True, exist_ok=True)
     (out / "blocks").mkdir(exist_ok=True)
 

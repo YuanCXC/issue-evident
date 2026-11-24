@@ -54,9 +54,9 @@ spec_b = importlib.util.spec_from_file_location("bind097", ROOT / "scripts/2026-
 binding = importlib.util.module_from_spec(spec_b)
 spec_b.loader.exec_module(binding)
 
-RUN074 = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-OUT = ROOT / "runs/097-candidate-replacement/20261122-precheck42"
+RUN074 = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/097-candidate-replacement/20261122-precheck42"
 MAX_NEW = 10
 FIXED_PREFIX = 40
 SLOTS = 50

@@ -580,7 +580,7 @@ def main():
 
     ts = time.strftime("%Y%m%dT%H%M%S")
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / ("runs/009-mechanism-library/%s-S2-responsible-%s"
+        ROOT / ("runs/early-probes/009-mechanism-library/%s-S2-responsible-%s"
                 % (ts, args.tag)))
     outdir.mkdir(parents=True, exist_ok=True)
 

@@ -10,7 +10,7 @@
 本脚本是那次修正的回归测试：
 
 1. `evaluate.load_gold` 的 gold 函数总数必须是 **372**（S1）；
-2. 与 `runs/001/.../results.jsonl` 的 `gold_fn_count` 必须 **300/300 一致**；
+2. 与 `runs/early-probes/001/.../results.jsonl` 的 `gold_fn_count` 必须 **300/300 一致**；
 3. 重算 M0，召回必须是 **34.16%**（若变回 35.37% 说明口径又偏了）。
 
 用法
@@ -37,7 +37,7 @@ print(f"  函数级 {sum(1 for g in gold.values() if g['function_level'])}")
 print(f"  gold 函数总数 {sum(g['m'] for g in gold.values())}")
 
 # 与 001 落盘的 gold_fn_count 逐题比对
-R001 = ROOT / "runs/001/20261108T005219-abfa3464/results.jsonl"
+R001 = ROOT / "runs/early-probes/001/20261108T005219-abfa3464/results.jsonl"
 c001 = {}
 with R001.open(encoding="utf-8") as f:
     for line in f:

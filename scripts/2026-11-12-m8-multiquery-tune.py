@@ -356,7 +356,7 @@ def main():
         100 * res["rrf_coarse"][10] / tot, 100 * res["maxnorm_coarse"][10] / tot,
         100 * res["union_coarse"][10] / tot))
 
-    out = ROOT / "runs/009-mechanism-library/20261112T0900-multiquery-tune"
+    out = ROOT / "runs/early-probes/009-mechanism-library/20261112T0900-multiquery-tune"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps({
         "tasks": done, "gold": tot, "KS": KS, "res": res,

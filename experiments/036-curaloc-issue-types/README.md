@@ -115,10 +115,10 @@
 ## 8. 复现
 
 分析脚本未独立成文件（当时以临时脚本运行）。数据可从
-`runs/036-curaloc-issue-types/20261118-types300/summary.json` 的
+`runs/curaloc-base/036-curaloc-issue-types/20261118-types300/summary.json` 的
 `per_task` 字段完整重建。
 
 ## 9. 产物
 
-- `runs/036-curaloc-issue-types/20261118-types300/summary.json`
+- `runs/curaloc-base/036-curaloc-issue-types/20261118-types300/summary.json`
   （含 `groups`、`features`（三组均值）、`per_task`（逐题全部特征与 gold 读数））

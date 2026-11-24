@@ -63,8 +63,8 @@ base = d.m
 EXPERIMENT = "100-short-source"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"
-RUN099 = ROOT / "runs/099-id-output/20261122-id42"
-RUN074 = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
+RUN099 = ROOT / "runs/s2-recovery/099-id-output/20261122-id42"
+RUN074 = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
 
 ARMS = ("paths", "source")
 PICKS = 5

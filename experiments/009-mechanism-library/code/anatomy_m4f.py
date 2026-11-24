@@ -5,14 +5,14 @@
   2. 若集合没变，是顺序变好（NDCG 上升）还是变坏
   3. M4F 独有命中 / M4 独有命中 分别是几题
 
-数据：runs/009-mechanism-library/*-M4F-real/result.json
+数据：runs/early-probes/009-mechanism-library/*-M4F-real/result.json
 """
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-p = sorted((ROOT / "runs/009-mechanism-library").glob("*-M4F-real/result.json"))[-1]
+p = sorted((ROOT / "runs/early-probes/009-mechanism-library").glob("*-M4F-real/result.json"))[-1]
 d = json.loads(p.read_text(encoding="utf-8"))
 
 rows = d["per_task"]

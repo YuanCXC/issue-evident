@@ -19,7 +19,7 @@ Frozen definitions (declared before reading the numbers):
     flip      hit in exactly one round
   Paired differences are computed per task, then reported per round.
 
-Read-only against runs/100-short-source/20261122-source42/.
+Read-only against runs/s2-recovery/100-short-source/20261122-source42/.
 """
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/101-rank-diagnostic/20261122-rank42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/101-rank-diagnostic/20261122-rank42"
 ARMS = ("paths", "source")
 PICKS = 5
 BOOTSTRAP = 5000

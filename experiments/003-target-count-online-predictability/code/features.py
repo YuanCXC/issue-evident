@@ -7,7 +7,7 @@
   * **严禁读取 n_gold_files / n_hunks / targets**：这些是标签侧信息。
     加载 labels 只用于「事后加标签」，不参与特征计算；代码里有断言。
   * DB 只读：mode=ro&immutable=1；不执行仓库代码、不装依赖、不联网。
-  * 不写 experiments/001-*、runs/001/、experiments/002-*、runs/002/。
+  * 不写 experiments/001-*、runs/early-probes/001/、experiments/002-*、runs/early-probes/002/。
 
 用法：
   python features.py --stage text --outdir <dir>
@@ -30,7 +30,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 
 ALLOWED_KEYS = frozenset(
     {"instance_id", "repo", "base_commit", "version", "problem_statement", "hints_text"}

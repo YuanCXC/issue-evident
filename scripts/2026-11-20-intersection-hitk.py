@@ -12,8 +12,8 @@ from pathlib import Path
 import statistics
 
 ROOT = Path(__file__).resolve().parents[1]
-ROWS = ROOT / "runs/071-intersection-scale/20261120-pool290/rows.jsonl"
-OUT = ROOT / "runs/071-intersection-scale/20261120-pool290"
+ROWS = ROOT / "runs/s2-recovery/071-intersection-scale/20261120-pool290/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/071-intersection-scale/20261120-pool290"
 
 
 def hit(rank, k):

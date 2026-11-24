@@ -50,8 +50,8 @@ spec_b = importlib.util.spec_from_file_location("bind085", ROOT / "scripts/2026-
 binding = importlib.util.module_from_spec(spec_b)
 spec_b.loader.exec_module(binding)
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-OUT = ROOT / "runs/085-hop-depth/20261121-hops42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+OUT = ROOT / "runs/s2-recovery/085-hop-depth/20261121-hops42"
 DEPTHS = (1, 2, 3)
 TOPK = 5
 INPUT_CAP = 22000

@@ -10,7 +10,7 @@
   R4 函数身份匹配不一致        —— 限定名、嵌套定义、gold 标注口径
   R5 问题文本无目标函数线索    —— 函数名 / 函数体与 issue 的词面重合
 
-红线：只读 data/、runs/002、runs/005；不执行仓库代码、不联网、不用补丁内容。
+红线：只读 data/、runs/early-probes/002、runs/early-probes/005；不执行仓库代码、不联网、不用补丁内容。
 
 用法：
   python attr006.py --outdir runs/006/<ts>-<hash> --workers 10
@@ -29,8 +29,8 @@ from multiprocessing import Pool
 
 WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
-R005 = f"{WS}/runs/005/20261108T1504-17693f1"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
+R005 = f"{WS}/runs/early-probes/005/20261108T1504-17693f1"
 C004 = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 cov = SourceFileLoader("coverage004", C004).load_module()

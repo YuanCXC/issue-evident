@@ -7,7 +7,7 @@ Splits the 299 tasks three ways:
 """
 import json
 
-OUT = "runs/112-dir-import-downstream/20261123-full299"
+OUT = "runs/s2-recovery/112-dir-import-downstream/20261123-full299"
 rows = [json.loads(l) for l in open(f"{OUT}/rows.jsonl", encoding="utf-8") if l.strip()]
 print("tasks", len(rows))
 

@@ -6,7 +6,7 @@ HERE = Path(r'E:/Code_Personal/Subject/evident/experiments/009-mechanism-library
 sys.path.insert(0, str(HERE))
 import pool as P0, evaluate as E
 ROOT = Path(r'E:/Code_Personal/Subject/evident')
-OUT = ROOT/'runs/009-mechanism-library/20261115T0032-five-arms-batch54'
+OUT = ROOT/'runs/early-probes/009-mechanism-library/20261115T0032-five-arms-batch54'
 OUT.mkdir(parents=True, exist_ok=True)
 gold = E.load_gold(P0.lite_ids())
 by_repo = {}

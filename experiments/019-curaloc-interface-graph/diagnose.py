@@ -103,7 +103,7 @@ def main():
             finally:
                 del repo
 
-    out = ROOT / "runs/019-curaloc-interface-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/019-curaloc-interface-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     (out / "diagnose.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

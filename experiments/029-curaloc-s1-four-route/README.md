@@ -320,5 +320,5 @@ py -3.12 scripts/2026-11-17-four-route-analyse.py
 |---|---|
 | 预检脚本 | `experiments/029-curaloc-s1-four-route/precheck.py` |
 | 读数分析脚本 | `scripts/2026-11-17-four-route-analyse.py` |
-| 逐题读数 | `runs/029-curaloc-s1-four-route/20261117-fourroute300/` |
+| 逐题读数 | `runs/s1-file-selection/029-curaloc-s1-four-route/20261117-fourroute300/` |
 | 前置实验 | [028](../028-curaloc-s1-replacement-precheck/README.md) |

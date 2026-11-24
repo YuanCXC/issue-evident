@@ -112,6 +112,6 @@ py -3.12 experiments/044-curaloc-route-equivalence/equivalence.py --run-id 20261
 |---|---|
 | 预检脚本 | `experiments/044-curaloc-route-equivalence/precheck.py` |
 | 等效性检验 | `experiments/044-curaloc-route-equivalence/equivalence.py` |
-| 逐题读数 | `runs/044-curaloc-route-equivalence/20261118-equivalence300/rows.jsonl` |
-| 汇总 | `runs/044-curaloc-route-equivalence/20261118-equivalence300/summary.json` |
-| 检验 | `runs/044-curaloc-route-equivalence/20261118-equivalence300/equivalence.json` |
+| 逐题读数 | `runs/s1-file-selection/044-curaloc-route-equivalence/20261118-equivalence300/rows.jsonl` |
+| 汇总 | `runs/s1-file-selection/044-curaloc-route-equivalence/20261118-equivalence300/summary.json` |
+| 检验 | `runs/s1-file-selection/044-curaloc-route-equivalence/20261118-equivalence300/equivalence.json` |

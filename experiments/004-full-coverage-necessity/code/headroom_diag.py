@@ -11,7 +11,7 @@
   * 题目级：`G` 中最差那个目标的名次（决定完整覆盖所需预算）；
   * 分级上界：若预算放到 K=50/100/200，完整覆盖能到多少。
 
-用法：python headroom_diag.py --rundir runs/004/<ts>-<hash> --workers 10
+用法：python headroom_diag.py --rundir runs/early-probes/004/<ts>-<hash> --workers 10
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 COV = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 import importlib.util

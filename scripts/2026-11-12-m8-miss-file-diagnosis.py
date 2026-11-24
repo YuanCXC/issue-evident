@@ -188,7 +188,7 @@ def main():
         print("  gold 文件 token  中位 %d" % gsz[len(gsz)//2])
         print("  top1 文件 token  中位 %d" % tsz[len(tsz)//2])
 
-    out = ROOT / "runs/009-mechanism-library/20261112T1540-miss-file-diagnosis"
+    out = ROOT / "runs/early-probes/009-mechanism-library/20261112T1540-miss-file-diagnosis"
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps({
         "tasks": len(iids), "window": WINDOW,

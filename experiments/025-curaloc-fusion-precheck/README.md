@@ -30,7 +30,7 @@
 
 ### 2.1 分母：021 的 106 个准入集外 gold
 
-直接复用 `runs/021-curaloc-s1-position/20261117-s1pos/` 的题单与 gold key，
+直接复用 `runs/s1-file-selection/021-curaloc-s1-position/20261117-s1pos/` 的题单与 gold key，
 **不重新定义**。任何与 021 的 106 不一致都判实现缺陷（A2）。
 
 ### 2.2 全仓函数级索引（本轮自建，不 import beta）
@@ -111,13 +111,13 @@ A4／A5 是本项目的既有纪律（019／020 各抓过一次同类缺陷）�
 ## 6. 样本、成本与运行
 
 - 题集：021 的 87 题（有准入集外 gold 的题），gold 共 106。
-- 只读：SQLite 快照、`runs/002` 的映射与题面、021 的分档结果。
+- 只读：SQLite 快照、`runs/early-probes/002` 的映射与题面、021 的分档结果。
 - **成本预估（AGENTS §7 规则 5）**：单题建 `Repository` + 一次全仓分词，
   023 实测同类操作约 6–9 s/题 → 87 题约 **12–15 分钟**。
   峰值 RSS 参照 020 的 507 MiB，闸门 1800 MiB。
 - 内存纪律：`memguard.watch(1800)`、逐题 `check()`、`del repo` ＋ `gc.collect()`、
   逐题追加 `rows.jsonl`，可断点续跑，`REQUIRED_FIELDS` 校验。
-- 产物：`runs/025-curaloc-fusion-precheck/<批次名>/`。
+- 产物：`runs/curaloc-base/025-curaloc-fusion-precheck/<批次名>/`。
 
 ## 7. 运行命令
 

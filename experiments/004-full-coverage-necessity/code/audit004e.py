@@ -5,7 +5,7 @@
 
 本脚本只测 `|U_L|` 的分布，不重算覆盖率、不写候选列表。
 
-用法：python audit004e.py --rundir runs/004/<ts>-<hash> --workers 10
+用法：python audit004e.py --rundir runs/early-probes/004/<ts>-<hash> --workers 10
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import importlib.util
 WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 COV = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 _spec = importlib.util.spec_from_file_location("cov004", COV)

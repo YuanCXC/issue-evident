@@ -39,15 +39,15 @@ spec = importlib.util.spec_from_file_location(
 sel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sel)
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/102-selective-evidence/20261122-headroom42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/102-selective-evidence/20261122-headroom42"
 SLOTS = 50
 MAX_FILES = 8
 
 
 def main():
     memguard.watch(2400)
-    pre = json.loads((ROOT / "runs/102-selective-evidence/20261122-precheck42/precheck.json")
+    pre = json.loads((ROOT / "runs/s2-recovery/102-selective-evidence/20261122-precheck42/precheck.json")
                      .read_text(encoding="utf-8"))
     missed = {r["iid"] for r in pre["detail"] if r["target_in_table"] and not r["a_hit"]}
 

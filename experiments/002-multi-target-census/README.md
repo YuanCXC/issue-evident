@@ -3,7 +3,7 @@
 - 状态：**预注册已写（运行前）**
 - 创建日期：2026-11-08
 - 代码：`code/census.py`（统计）、`code/predict.py`（可预测性）、`code/report.py`（汇总）
-- 产物：`runs/002/20261108T0117-mtcensus/`
+- 产物：`runs/early-probes/002/20261108T0117-mtcensus/`
 - 结论一句话：**待填**
 
 ---
@@ -71,7 +71,7 @@ Q2 的意义是决定后续路线：若存在可利用关系，才谈得上「�
 - 不把 `test_patch`、`FAIL_TO_PASS`、`PASS_TO_PASS` 作为目标来源（那是测试改动，不是修复目标；且会构成预言机污染）。
 - 不执行仓库代码、不装依赖、不联网。
 - 不训练或调用任何生成式模型来「预测 m」。Q2 只用**可复核的机械信号**（见 §4）。
-- 不改 `experiments/001-*`、`runs/001/` 及其进程（另一个窗口在跑）。
+- 不改 `experiments/001-*`、`runs/early-probes/001/` 及其进程（另一个窗口在跑）。
 
 ---
 
@@ -158,7 +158,7 @@ Q2 的判据是**「是否存在可利用关系」**，不是「能不能做到�
 - Lite 300 金标准文件全为 1、多文件题 0，**本样本无法检验多文件多目标**；多文件结论只来自全量 2,294 的分布统计，且这些题在 `repository_runtime_benchmark.sqlite3` 中的快照可得性需实测报告。
 - Q2 的信号是文本词面与静态统计量，不含语义理解；「没发现关系」只对这套机械信号成立。
 - 预测模型输入不含任何执行 / 测试信息；即使 P2 通过也不代表在线可用，只是「先验可用」。
-- 全程 `data/` 只读，不执行仓库代码，不联网，不写 `experiments/001-*` 与 `runs/001/`。
+- 全程 `data/` 只读，不执行仓库代码，不联网，不写 `experiments/001-*` 与 `runs/early-probes/001/`。
 
 ---
 
@@ -166,14 +166,14 @@ Q2 的判据是**「是否存在可利用关系」**，不是「能不能做到�
 
 | 产物 | 位置 |
 |---|---|
-| 逐题标签 Lite 300（含 S1–S4 口径、无法映射计数） | `runs/002/20261108T0117-mtcensus/labels_lite300.jsonl` |
-| 逐题标签 test 全量 2,294 | `runs/002/20261108T0117-mtcensus/labels_full2294.jsonl` |
-| 汇总统计（Q1） | `runs/002/20261108T0117-mtcensus/q1_summary.json` |
-| 目标集合形态与机制扩散（Q1 结构） | `runs/002/20261108T0117-mtcensus/q1_structure.json`、`q1_fanout.json`、`q1_fanout_sensitivity.json` |
-| 信号特征（Q2 输入） | `runs/002/20261108T0117-mtcensus/features_text.jsonl`、`features_source.jsonl` |
-| 可预测性结果（Q2） | `runs/002/20261108T0117-mtcensus/q2_predict.json` |
-| 覆盖率区间（Q3） | `runs/002/20261108T0117-mtcensus/q3_coverage.json` |
-| 各级运行记录 | `runs/002/20261108T0117-mtcensus/` 下的 `q1_NOTES.md`、`q2_features_NOTES.md`、`q2_NOTES.md`、`q3_NOTES.md` |
+| 逐题标签 Lite 300（含 S1–S4 口径、无法映射计数） | `runs/early-probes/002/20261108T0117-mtcensus/labels_lite300.jsonl` |
+| 逐题标签 test 全量 2,294 | `runs/early-probes/002/20261108T0117-mtcensus/labels_full2294.jsonl` |
+| 汇总统计（Q1） | `runs/early-probes/002/20261108T0117-mtcensus/q1_summary.json` |
+| 目标集合形态与机制扩散（Q1 结构） | `runs/early-probes/002/20261108T0117-mtcensus/q1_structure.json`、`q1_fanout.json`、`q1_fanout_sensitivity.json` |
+| 信号特征（Q2 输入） | `runs/early-probes/002/20261108T0117-mtcensus/features_text.jsonl`、`features_source.jsonl` |
+| 可预测性结果（Q2） | `runs/early-probes/002/20261108T0117-mtcensus/q2_predict.json` |
+| 覆盖率区间（Q3） | `runs/early-probes/002/20261108T0117-mtcensus/q3_coverage.json` |
+| 各级运行记录 | `runs/early-probes/002/20261108T0117-mtcensus/` 下的 `q1_NOTES.md`、`q2_features_NOTES.md`、`q2_NOTES.md`、`q3_NOTES.md` |
 | 人类可读报告 | `docs/archive/2026-11-08-多目标定位普查报告.md` |
 | 方向文档续写 | `docs/design/2026-11-07-候选晋级方向研究记录.md` §7（研究推进记录）追加一节 |
 

@@ -256,4 +256,4 @@ py -3.12 scripts/2026-11-18-sync-uncovered-analyse.py
 | 预检脚本 | `experiments/031-curaloc-sync-retrieval/precheck.py` |
 | 交叉分析 | `scripts/2026-11-18-sync-retrieval-analyse.py` |
 | 未覆盖归因 | `scripts/2026-11-18-sync-uncovered-analyse.py` |
-| 逐题读数 | `runs/031-curaloc-sync-retrieval/20261118-sync300/` |
+| 逐题读数 | `runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300/` |

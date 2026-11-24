@@ -2,7 +2,7 @@
 
 只做统计与分层，不提出算法、不设判据门槛。
 
-用法：python scratch/summary006.py --rundir runs/006-预研/<ts>-attr
+用法：python scratch/summary006.py --rundir runs/early-probes/006-预研/<ts>-attr
 """
 import argparse
 import json
@@ -10,7 +10,7 @@ import os
 import statistics as st
 from collections import Counter, defaultdict
 
-R002 = r"E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+R002 = r"E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 
 def pct(a, b):

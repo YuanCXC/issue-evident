@@ -157,7 +157,7 @@ from run import PATHS, SYSTEM, issue_batch
 from src.evaluation.gold import load_gold
 
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-FUNNEL = ROOT / "runs/027-curaloc-vs-beta-decompose/20261117-lite300"
+FUNNEL = ROOT / "runs/curaloc-base/027-curaloc-vs-beta-decompose/20261117-lite300"
 F, T, L = 10, 3, 60
 CONTEXT, MAX_OUTPUT = 28672, 384
 FUNCTIONS = {"function", "method"}
@@ -516,7 +516,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
-    out = ROOT / "runs/052-curaloc-three-tier" / args.run_id
+    out = ROOT / "runs/curaloc-base/052-curaloc-three-tier" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
 
     baseline = {r["iid"]: r for r in rows(SOURCE / "rows.jsonl") if r.get("outcome") == "ok"}

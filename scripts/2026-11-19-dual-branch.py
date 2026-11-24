@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location("relation055_for056", ROOT / "scri
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 m = r.m
-BASE = ROOT / "runs/056-dual-branch"
+BASE = ROOT / "runs/s2-recovery/056-dual-branch"
 PROTOCOL = ROOT / "experiments/056-dual-branch/README.md"
 OLD_PRIMARY = r.BASE / "20261119-qwen36"
 OLD_MECHANICAL = r.BASE / "20261119-mechanical36"

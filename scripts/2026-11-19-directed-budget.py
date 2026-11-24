@@ -19,9 +19,9 @@ spec = importlib.util.spec_from_file_location("dual056_for058", ROOT / "scripts/
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 r, m = d.r, d.m
-BASE = ROOT / "runs/058-directed-budget"
+BASE = ROOT / "runs/s2-recovery/058-directed-budget"
 PRIOR = d.BASE / "20261119-dual36"
-KEY_PRIOR = ROOT / "runs/057-action-interface/20261119-key36"
+KEY_PRIOR = ROOT / "runs/s2-recovery/057-action-interface/20261119-key36"
 PROTOCOL = ROOT / "experiments/058-directed-budget/README.md"
 DEPENDENCIES = [Path(__file__).resolve()] + d.DEPENDENCIES
 ARMS = ("independent", "merged", "mechanical")

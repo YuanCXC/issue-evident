@@ -8,7 +8,7 @@
   L2 函数排序层：该函数在四路里最有利的名次 —— 决定它能否进 U_200
   L3 词面证据层：issue 与该函数是否有任何词面重合 —— 决定「换排序」是否有望
 
-用法：python scratch/levels006.py --rundir runs/006-预研/<ts>-attr
+用法：python scratch/levels006.py --rundir runs/early-probes/006-预研/<ts>-attr
 """
 import argparse
 import json
@@ -16,7 +16,7 @@ import os
 import statistics as st
 from collections import Counter, defaultdict
 
-P_DEFAULT = r"E:/Code_Personal/Subject/evident/runs/006-预研/20261108T1555-attr"
+P_DEFAULT = r"E:/Code_Personal/Subject/evident/runs/early-probes/006-预研/20261108T1555-attr"
 
 
 def pct(a, b):

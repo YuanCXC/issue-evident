@@ -354,5 +354,5 @@ py -3.12 experiments/028-curaloc-s1-replacement-precheck/precheck.py --run-id 20
 | 项 | 位置 |
 |---|---|
 | 预检脚本 | `experiments/028-curaloc-s1-replacement-precheck/precheck.py` |
-| 逐题读数 | `runs/028-curaloc-s1-replacement-precheck/20261117-s1replace300/` |
+| 逐题读数 | `runs/s1-file-selection/028-curaloc-s1-replacement-precheck/20261117-s1replace300/` |
 | 输入（外部） | `baselines/beta-localizer/inputs/requirements_merged.jsonl` |

@@ -9,7 +9,7 @@
   2. 对 53 题重跑候选生成（与主跑同代码、同冻结参数）；
   3. 与主跑的 S1 结果对比，输出 `s4_sensitivity.json`。
 
-用法：python s4_sensitivity.py --rundir runs/004/<ts>-<hash> --workers 8
+用法：python s4_sensitivity.py --rundir runs/early-probes/004/<ts>-<hash> --workers 8
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import importlib.util
 
 WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
 COV = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 

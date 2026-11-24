@@ -43,7 +43,7 @@ from pool import Pool, _is_test_path, issue_terms
 from src.evaluation.gold import load_gold
 
 SOURCE = ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300"
-FUNNEL = ROOT / "runs/030-curaloc-gold-funnel/20261117-funnel300"
+FUNNEL = ROOT / "runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300"
 KS = (10, 20, 50, 100, 200, 400)
 WINDOW = 15
 RSS_LIMIT = 2400
@@ -134,7 +134,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/031-curaloc-sync-retrieval" / args.run_id
+    out = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     baseline = {row["iid"]: row for row in rows(SOURCE / "rows.jsonl")
                 if row.get("outcome") == "ok"}

@@ -57,8 +57,8 @@ base = d.m
 
 EXPERIMENT = "075-same-function-budget"
 OUT = ROOT / "runs" / EXPERIMENT / "20261120-budget42"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
 CANDIDATES = 50
 INPUT_CAP = 22000
 ARMS = ("skeleton", "full_body")

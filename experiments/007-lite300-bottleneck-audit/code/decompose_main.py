@@ -10,8 +10,8 @@ from collections import Counter
 
 WS = "E:/Code_Personal/Subject/evident"
 RD = os.environ.get("XCHECK_RD",
-                    os.path.join(WS, "runs/007-预研/20261108T1838-xcheck"))
-R002 = os.path.join(WS, "runs/002/20261108T0117-mtcensus")
+                    os.path.join(WS, "runs/early-probes/007-预研/20261108T1838-xcheck"))
+R002 = os.path.join(WS, "runs/early-probes/002/20261108T0117-mtcensus")
 
 rows = []
 for line in open(os.path.join(RD, "xcheck_l3.jsonl"), encoding="utf-8"):

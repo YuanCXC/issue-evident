@@ -50,7 +50,7 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUN = ROOT / "runs/044-curaloc-route-equivalence"
+RUN = ROOT / "runs/s1-file-selection/044-curaloc-route-equivalence"
 KS = (1, 3, 5, 10)
 BASE = "A0_four"
 ARMS = ("A1_no_content", "A2_no_path", "A3_no_symbol", "A4_no_prf",

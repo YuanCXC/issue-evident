@@ -178,7 +178,7 @@ def main():
                       f"命中 {r['base_hits']}→{r['mech_hits']}")
 
     outdir = Path(args.outdir) if args.outdir else (
-        ROOT / "runs/009-mechanism-library" /
+        ROOT / "runs/early-probes/009-mechanism-library" /
         f"{time.strftime('%Y%m%dT%H%M')}-migrate")
     outdir.mkdir(parents=True, exist_ok=True)
     with (outdir / "migrate.json").open("w", encoding="utf-8", newline="\n") as f:

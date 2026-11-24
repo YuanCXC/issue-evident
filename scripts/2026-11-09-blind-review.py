@@ -3,9 +3,9 @@
 
 独立复核员使用。**刻意不读** scripts/2026-11-09-decision-attribution.py 的实现，
 也不读它产物里的类别标签。全部事实自行重建自：
-  · runs/009-mechanism-library/pool_cache.jsonl.gz          池内名次
-  · runs/009-mechanism-library/*-M4F-ablation/result.json   三臂 pred 与 judgments
-  · runs/009-mechanism-library/*-M4F-real/trace-M4F.jsonl.gz 真实读取记录（交叉核对）
+  · runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz          池内名次
+  · runs/early-probes/009-mechanism-library/*-M4F-ablation/result.json   三臂 pred 与 judgments
+  · runs/early-probes/009-mechanism-library/*-M4F-real/trace-M4F.jsonl.gz 真实读取记录（交叉核对）
   · 数据库快照（经 p1_access.P1World，与机制同一实现）
 
 判据来源：docs/design/2026-11-09-决策级失败归因协议.md §2（F0–F5）。
@@ -67,7 +67,7 @@ import pool as P0
 import p1_access as P1
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNS = ROOT / "runs/009-mechanism-library"
+RUNS = ROOT / "runs/early-probes/009-mechanism-library"
 
 ARMS = {
     "A": {"mechanism": "M4", "evidence": "none", "tier": "P1",

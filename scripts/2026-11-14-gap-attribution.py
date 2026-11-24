@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 from src.evaluation import gold as G
 from src.index.file_index import is_test_path
 
-SURF = ROOT / "runs/009-mechanism-library/20261114T1900-window-budget-surface"
+SURF = ROOT / "runs/early-probes/009-mechanism-library/20261114T1900-window-budget-surface"
 OUT = ROOT / "runs/locator/20261114T1530-p1-int2/budget-scan"
 NL = chr(10)
 KS = (6, 10, 20)

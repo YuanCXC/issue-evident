@@ -467,7 +467,7 @@ def main():
     ordered = args.iids or [iid for iid in lite if iid in baseline]
     iids = ordered[:args.limit]
 
-    out = ROOT / "runs/020-curaloc-graph-retrieval" / args.run_id
+    out = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "020-curaloc-graph-retrieval", "source": SOURCE,
                 "model_calls": 0, "embedding_calls": 0, "iids": iids,
@@ -484,7 +484,7 @@ def main():
     issues = {row["instance_id"]: row for row in rows(PATHS.issues_jsonl)
               if row["instance_id"] in selected}
     gold = load_gold(iids)
-    cache_path = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+    cache_path = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 
     done, stale = {}, []
     for row in rows(out / "rows.jsonl"):

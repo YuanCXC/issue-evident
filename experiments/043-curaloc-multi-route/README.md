@@ -124,6 +124,6 @@ py -3.12 experiments/043-curaloc-multi-route/mcnemar.py --run-id 20261118-multir
 |---|---|
 | 预检脚本 | `experiments/043-curaloc-multi-route/precheck.py` |
 | 配对检验 | `experiments/043-curaloc-multi-route/mcnemar.py` |
-| 逐题读数 | `runs/043-curaloc-multi-route/20261118-multiroute300/rows.jsonl` |
-| 汇总 | `runs/043-curaloc-multi-route/20261118-multiroute300/summary.json` |
-| 检验 | `runs/043-curaloc-multi-route/20261118-multiroute300/mcnemar.json` |
+| 逐题读数 | `runs/s1-file-selection/043-curaloc-multi-route/20261118-multiroute300/rows.jsonl` |
+| 汇总 | `runs/s1-file-selection/043-curaloc-multi-route/20261118-multiroute300/summary.json` |
+| 检验 | `runs/s1-file-selection/043-curaloc-multi-route/20261118-multiroute300/mcnemar.json` |

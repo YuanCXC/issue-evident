@@ -577,7 +577,7 @@ def render(layers, n_params):
 
     add("<section id=\"footer\"><h2>来源与纪律</h2><ul>")
     for s in [
-        "本页数据逐项取自 2026-11-14 对 src/ 49 个 .py 文件的只读核对；权威 2x2 基线取自 runs/009-mechanism-library/20261113T2039-locator-2x2/summary.json 与 V-2 核验（300 题 / 372 gold）。",
+        "本页数据逐项取自 2026-11-14 对 src/ 49 个 .py 文件的只读核对；权威 2x2 基线取自 runs/early-probes/009-mechanism-library/20261113T2039-locator-2x2/summary.json 与 V-2 核验（300 题 / 372 gold）。",
         "data/ 全程只读；不读 patch / test_patch / FAIL_TO_PASS。",
         "AGENTS.md §7：逐题 close() + del + gc.collect()，脚本自带 memguard.watch()，逐题落盘可断点续跑。",
         "run.log 打印的是去重前的 311 题 / 385 gold，与 summary.json 的 300 / 372 不符；权威值是后者，日志那几行不可引用（已列入修复清单）。",

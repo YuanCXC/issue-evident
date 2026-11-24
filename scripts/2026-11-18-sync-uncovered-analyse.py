@@ -22,8 +22,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "experiments/009-mechanism-library/code"),
 import memguard
 from pool import Pool, _is_test_path, issue_terms
 
-RUN = ROOT / "runs/031-curaloc-sync-retrieval/20261118-sync300"
-FUNNEL = ROOT / "runs/030-curaloc-gold-funnel/20261117-funnel300"
+RUN = ROOT / "runs/s1-file-selection/031-curaloc-sync-retrieval/20261118-sync300"
+FUNNEL = ROOT / "runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300"
 RSS_LIMIT = 2400
 
 

@@ -8,7 +8,7 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("d", ROOT/"scripts/2026-11-10-m8-b12-driver.py")
 d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 
-recs = d.load_firstread(ROOT/"runs/009-mechanism-library/20261110T1920-s2a3-firstread300")
+recs = d.load_firstread(ROOT/"runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300")
 gold = d.gold_map()
 ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 def bare(qn): return qn.split(".")[-1]
@@ -41,4 +41,4 @@ print("B2lite = %d/%d = %.1f%%" % (sum(x["bl_hit"] for x in rows), D, 100.0*sum(
 w=sum(1 for x in rows if x["bl_hit"]>x["b0_hit"]); l=sum(1 for x in rows if x["bl_hit"]<x["b0_hit"])
 print("B2lite 赢 %d 输 %d 平 %d  McNemar p=%.4f" % (w,l,N-w-l,d.mcnemar_p(l,w)))
 print("inbody 候选数为 0 的题: %d/%d" % (sum(1 for x in rows if x["n_inbody"]==0), N))
-json.dump(rows, open(ROOT/"runs/009-mechanism-library/b2lite-probe.json","w"), ensure_ascii=False)
+json.dump(rows, open(ROOT/"runs/early-probes/009-mechanism-library/b2lite-probe.json","w"), ensure_ascii=False)

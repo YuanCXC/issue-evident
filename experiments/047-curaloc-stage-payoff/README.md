@@ -170,5 +170,5 @@ py -3.12 experiments/047-curaloc-stage-payoff/analyse.py --run-id 20261118-payof
 |---|---|
 | 探测脚本 | `experiments/047-curaloc-stage-payoff/probe.py` |
 | 分析脚本 | `experiments/047-curaloc-stage-payoff/analyse.py` |
-| 逐题读数 | `runs/047-curaloc-stage-payoff/20261118-payoff300/rows.jsonl` |
-| 汇总 | `runs/047-curaloc-stage-payoff/20261118-payoff300/analysis.json` |
+| 逐题读数 | `runs/curaloc-base/047-curaloc-stage-payoff/20261118-payoff300/rows.jsonl` |
+| 汇总 | `runs/curaloc-base/047-curaloc-stage-payoff/20261118-payoff300/analysis.json` |

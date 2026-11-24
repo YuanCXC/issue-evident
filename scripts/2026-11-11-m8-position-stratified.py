@@ -124,7 +124,7 @@ def main():
     if len(sys.argv) >= 2:
         d = Path(sys.argv[1])
     else:
-        d = sorted(ROOT.glob("runs/009-mechanism-library/*S2e-real100b"))[-1]
+        d = sorted(ROOT.glob("runs/early-probes/009-mechanism-library/*S2e-real100b"))[-1]
     recs = load_records(d)
     eff = [r for r in recs if r.get("effective")]
     print("目录 %s" % d.name)

@@ -30,8 +30,8 @@ import psutil
 
 
 SOURCE = "20261116T003720-siliconflow-lite300"
-OUT = ROOT / "runs/013-curaloc-evidence"
-CACHE = ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz"
+OUT = ROOT / "runs/curaloc-base/013-curaloc-evidence"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz"
 ARMS = ("A_original", "B_bm25_plus2", "C_relations", "D_groups", "E_groups_plus2")
 PLAN_EXTRA = """
 Also provide 1 to 4 entries in a "checks" list. Each entry names a concrete source question

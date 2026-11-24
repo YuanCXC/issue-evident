@@ -256,7 +256,7 @@ def main():
 
     stamp = time.strftime("%Y%m%dT%H%M")
     outdir = Path(args.out) if args.out else (
-        ROOT / "runs/009-mechanism-library" / (stamp + "-resp-audit"))
+        ROOT / "runs/early-probes/009-mechanism-library" / (stamp + "-resp-audit"))
     outdir.mkdir(parents=True, exist_ok=True)
 
     gold = E.load_gold(P0.lite_ids())

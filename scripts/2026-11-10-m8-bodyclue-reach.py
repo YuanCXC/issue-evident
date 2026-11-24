@@ -6,7 +6,7 @@
   真正在「读源码之前不存在」的信息只有一类：**函数体里出现、issue 里从未出现的标识符**。
   本探针直接测这一类信息的上界——零模型调用。
 
-产物：runs/009-mechanism-library/<ts>-bodyclue-reach/summary.json
+产物：runs/early-probes/009-mechanism-library/<ts>-bodyclue-reach/summary.json
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ func_vectors._cache = {}
 
 def run(iids, topn, tag):
     tasks = {}
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     if tp.exists():
         for line in tp.open(encoding="utf-8"):
             if line.strip():
@@ -133,7 +133,7 @@ def run(iids, topn, tag):
               flush=True)
         P.close()
 
-    out = ROOT / "runs/009-mechanism-library" / tag
+    out = ROOT / "runs/early-probes/009-mechanism-library" / tag
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(
         json.dumps({"tag": tag, "topn": topn, "rows": rows}, ensure_ascii=False, indent=1),

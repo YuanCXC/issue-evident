@@ -42,7 +42,7 @@ import p1_access as P1
 
 KS = [6, 8, 10, 20]
 WINDOW = 15
-RUN = ROOT / "runs/009-mechanism-library/20261112T1650-file-granularity"
+RUN = ROOT / "runs/early-probes/009-mechanism-library/20261112T1650-file-granularity"
 
 
 def is_test(p):

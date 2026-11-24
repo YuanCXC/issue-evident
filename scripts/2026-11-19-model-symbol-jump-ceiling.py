@@ -34,8 +34,8 @@ spec.loader.exec_module(coverage)
 analysis = coverage.analysis
 Repository = analysis.Repository
 memguard = coverage.memguard
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-BASE = ROOT / "runs/065-model-symbol-jump"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+BASE = ROOT / "runs/s2-recovery/065-model-symbol-jump"
 
 
 def module_index(paths):

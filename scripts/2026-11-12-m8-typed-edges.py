@@ -289,7 +289,7 @@ def main():
     ap.add_argument("--bootstrap", type=int, default=BOOTSTRAP_N)
     a = ap.parse_args()
 
-    out = Path(a.outdir) if a.outdir else ROOT / "runs/2026-11-12-typed-edges"
+    out = Path(a.outdir) if a.outdir else ROOT / "runs/early-probes/2026-11-12-typed-edges"
     out.mkdir(parents=True, exist_ok=True)
 
     gold_all = E.load_gold(P0.lite_ids())

@@ -19,7 +19,7 @@
     python scripts/2026-11-09-stage-attribution.py
     python scripts/2026-11-09-stage-attribution.py --counterfactual
 
-依赖：runs/009-mechanism-library/20261109T1823-M4F-ablation/result.json
+依赖：runs/early-probes/009-mechanism-library/20261109T1823-M4F-ablation/result.json
       （提供每题的固定 plan start 与 B 臂命中，避免重跑模型）
 零模型调用。
 """
@@ -42,7 +42,7 @@ import mechanism as M
 import m4_curaloc          # noqa: F401,E402
 import m4f_curaloc_body    # noqa: F401,E402
 
-ABL = ROOT / "runs/009-mechanism-library/20261109T1823-M4F-ablation/result.json"
+ABL = ROOT / "runs/early-probes/009-mechanism-library/20261109T1823-M4F-ablation/result.json"
 ENABLE = ("open_pool", "structure", "source")
 
 ST0 = "① 文件不在前 10（S3 文件选择）"

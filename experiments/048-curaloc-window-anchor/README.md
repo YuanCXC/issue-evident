@@ -136,6 +136,6 @@ py -3.12 experiments/048-curaloc-window-anchor/refine.py --run-id 20261118-windo
 |---|---|
 | 探测脚本 | `experiments/048-curaloc-window-anchor/probe.py` |
 | 归属修正脚本 | `experiments/048-curaloc-window-anchor/refine.py` |
-| 逐题读数 | `runs/048-curaloc-window-anchor/20261118-window300/rows.jsonl` |
-| 汇总（初版，含作废的 50.3%） | `runs/048-curaloc-window-anchor/20261118-window300/summary.json` |
-| 汇总（修正口径，以此为准） | `runs/048-curaloc-window-anchor/20261118-window300/refine.json` |
+| 逐题读数 | `runs/curaloc-base/048-curaloc-window-anchor/20261118-window300/rows.jsonl` |
+| 汇总（初版，含作废的 50.3%） | `runs/curaloc-base/048-curaloc-window-anchor/20261118-window300/summary.json` |
+| 汇总（修正口径，以此为准） | `runs/curaloc-base/048-curaloc-window-anchor/20261118-window300/refine.json` |

@@ -24,8 +24,8 @@ import memguard
 from curaloc import Repository
 from src.config.paths import PATHS
 
-RUN = ROOT / "runs/100-short-source/20261122-source42"
-OUT = ROOT / "runs/103-anchor-attribution/20261122-attribution42"
+RUN = ROOT / "runs/s2-recovery/100-short-source/20261122-source42"
+OUT = ROOT / "runs/s2-recovery/103-anchor-attribution/20261122-attribution42"
 
 CASES = {
     "django__django-11630": {"literal": "E028", "label": "check code E028"},

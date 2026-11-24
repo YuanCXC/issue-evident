@@ -282,7 +282,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    out = ROOT / "runs/033-curaloc-perspective-fusion" / args.run_id
+    out = ROOT / "runs/s1-file-selection/033-curaloc-perspective-fusion" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     baseline = {row["iid"]: row for row in rows(SOURCE / "rows.jsonl")
                 if row.get("outcome") == "ok"}

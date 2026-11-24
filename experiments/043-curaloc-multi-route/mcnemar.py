@@ -40,7 +40,7 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUN = ROOT / "runs/043-curaloc-multi-route"
+RUN = ROOT / "runs/s1-file-selection/043-curaloc-multi-route"
 KS = (1, 3, 5, 10)
 BASE = "M0_four"
 ARMS = ("M1_nom_union", "M2_nom_three", "M3_nom_votes", "M4_nom_ownership",

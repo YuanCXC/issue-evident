@@ -7,7 +7,7 @@ what extending the table bought, without comparing across batches.
 import glob
 import json
 
-OUT = "runs/111-full-candidate-table/20261123-full290"
+OUT = "runs/s2-recovery/111-full-candidate-table/20261123-full290"
 
 
 def main():

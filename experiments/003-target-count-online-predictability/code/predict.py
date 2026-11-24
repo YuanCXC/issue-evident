@@ -4,7 +4,7 @@
 预注册判据、划分、超参、门槛执行。跑后不改。
 
 用法：
-  python predict.py --rundir runs/003/<ts>-<hash>
+  python predict.py --rundir runs/early-probes/003/<ts>-<hash>
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from itertools import combinations
 import numpy as np
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 LITE = f"{WS}/data/处理数据/公开基准/swebenchlitevalidated.json"
 
 SEED = 20261108

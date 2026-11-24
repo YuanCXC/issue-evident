@@ -1,6 +1,6 @@
 """Lite 300 定位瓶颈审计汇总：回答用户的四个问题，不加别的东西。
 
-用法：python summarize_bottleneck.py --rundir runs/007-预研/<ts>-bottleneck
+用法：python summarize_bottleneck.py --rundir runs/early-probes/007-预研/<ts>-bottleneck
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 import statistics as st
 from collections import Counter, defaultdict
 
-R002 = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+R002 = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 
 def pct(a, b):

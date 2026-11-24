@@ -227,4 +227,4 @@ py -3.12 scripts/2026-11-17-gold-funnel-analyse.py
 |---|---|
 | 漏斗脚本 | `experiments/030-curaloc-gold-funnel/funnel.py` |
 | 分析脚本 | `scripts/2026-11-17-gold-funnel-analyse.py` |
-| 逐 gold 读数 | `runs/030-curaloc-gold-funnel/20261117-funnel300/` |
+| 逐 gold 读数 | `runs/curaloc-base/030-curaloc-gold-funnel/20261117-funnel300/` |

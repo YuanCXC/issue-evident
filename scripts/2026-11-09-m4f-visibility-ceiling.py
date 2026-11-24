@@ -18,7 +18,7 @@ B. 天花板（不看模型，只算集合）
    比较没有可动区间，C1 无法据此判定。
 
 用法：python scripts/2026-11-09-m4f-visibility-ceiling.py
-产物：runs/009-mechanism-library/<新时间戳>-M4F-visibility/
+产物：runs/early-probes/009-mechanism-library/<新时间戳>-M4F-visibility/
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ import mechanism as M
 import m4_curaloc          # noqa: F401
 import m4f_curaloc_body    # noqa: F401
 
-ABL = (ROOT / "runs/009-mechanism-library/20261109T1823-M4F-ablation/result.json")
+ABL = (ROOT / "runs/early-probes/009-mechanism-library/20261109T1823-M4F-ablation/result.json")
 
 
 def gold_set(g):
@@ -191,7 +191,7 @@ def main():
     print("      C1 的「相等」不能解读为「函数体无独立贡献」，")
     print("      只能解读为「该实验无法测定函数体的贡献」。")
 
-    outdir = (ROOT / "runs/009-mechanism-library" /
+    outdir = (ROOT / "runs/early-probes/009-mechanism-library" /
               f"{time.strftime('%Y%m%dT%H%M')}-M4F-visibility")
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "visibility.json").write_text(

@@ -138,7 +138,7 @@ d = 100*(res["rrf_coarse"][10]-res["title_only"][10])/tot
 print("  rrf_coarse %.2f%% vs title_only %.2f%%  差 %+.2fpp" % (
     100*res["rrf_coarse"][10]/tot, 100*res["title_only"][10]/tot, d))
 print("  -> 若差接近 0，机制应改名为「标题单独查一次」，不是「多变体拆解」")
-out = ROOT/"runs/009-mechanism-library/20261112T0930-title-test"
+out = ROOT/"runs/early-probes/009-mechanism-library/20261112T0930-title-test"
 out.mkdir(parents=True, exist_ok=True)
 (out/"summary.json").write_text(json.dumps({"tasks":done,"gold":tot,"res":res,
     "per_task_at10":per,"arms":ARMS}, ensure_ascii=False), encoding="utf-8")

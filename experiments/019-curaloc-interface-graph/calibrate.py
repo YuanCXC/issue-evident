@@ -48,7 +48,7 @@ def main():
     issues = {row["instance_id"]: row for row in rows(PATHS.issues_jsonl)
               if row["instance_id"] in selected}
 
-    out = ROOT / "runs/019-curaloc-interface-graph" / args.run_id
+    out = ROOT / "runs/s0-preprocess/019-curaloc-interface-graph" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     report = {}
     with sqlite3.connect(PATHS.db, uri=True) as connection:

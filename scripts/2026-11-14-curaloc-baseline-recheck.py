@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 ROOT = Path('E:/Code_Personal/Subject/evident')
-RUNS = ROOT/'runs/009-mechanism-library'
-OUT = ROOT/'runs/009-mechanism-library/20261114-curaloc-stage-diff'
+RUNS = ROOT/'runs/early-probes/009-mechanism-library'
+OUT = ROOT/'runs/early-probes/009-mechanism-library/20261114-curaloc-stage-diff'
 OUT.mkdir(parents=True, exist_ok=True)
 NL = chr(10)
 def load(p): return json.loads(Path(p).read_text(encoding='utf-8'))

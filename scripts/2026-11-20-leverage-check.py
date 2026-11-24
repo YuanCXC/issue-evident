@@ -28,10 +28,10 @@ coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 memguard = coverage.memguard
 
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
-E074 = ROOT / "runs/074-candidate-evidence/20261120-evidence42"
-OUT = ROOT / "runs/076-leverage-check/20261120-cost42"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+E074 = ROOT / "runs/s2-recovery/074-candidate-evidence/20261120-evidence42"
+OUT = ROOT / "runs/s2-recovery/076-leverage-check/20261120-cost42"
 
 
 def main():

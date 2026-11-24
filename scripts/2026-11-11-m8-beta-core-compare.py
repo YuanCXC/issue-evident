@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import evaluate as E, pool as P0
 
 gold = E.load_gold(P0.lite_ids())
-oc = json.loads((ROOT/"runs/009-mechanism-library/20261111T1605-budget-zero/order-cache.json").read_text(encoding="utf-8"))
+oc = json.loads((ROOT/"runs/early-probes/009-mechanism-library/20261111T1605-budget-zero/order-cache.json").read_text(encoding="utf-8"))
 
 beta = {}
 p = Path(r"E:/Code_Personal/Subject/evident-beta/_tmp/iteration96-b3-gap-report-20261024/results.jsonl")

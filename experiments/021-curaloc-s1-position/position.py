@@ -145,7 +145,7 @@ def analyse(connection, iid, snapshot, issue, targets, row, plan_files):
 
         picked = nominated(plan_files) if plan_files else None
         pool_keys = set()
-        with gzip.open(ROOT / "runs/009-mechanism-library/pool_cache.jsonl.gz",
+        with gzip.open(ROOT / "runs/early-probes/009-mechanism-library/pool_cache.jsonl.gz",
                        "rt", encoding="utf-8") as stream:
             for line in stream:
                 if not line.strip():
@@ -218,7 +218,7 @@ def main():
         parser.error("Expected a run directory name")
 
     # 题单来自 020，保证与「106」同源
-    source_rows = ROOT / "runs/020-curaloc-graph-retrieval" / SOURCE_RUN / "rows.jsonl"
+    source_rows = ROOT / "runs/s1-file-selection/020-curaloc-graph-retrieval" / SOURCE_RUN / "rows.jsonl"
     previous = [r for r in rows(source_rows) if r.get("unadmitted_gold")]
     expected_total = sum(r["unadmitted_gold"] for r in previous)
     iids = args.iids or [r["iid"] for r in previous][:args.limit]
@@ -232,7 +232,7 @@ def main():
                   if e.get("stage") == "files" and e.get("status") == "ok"
                   and isinstance(e.get("text"), str)}
 
-    out = ROOT / "runs/021-curaloc-s1-position" / args.run_id
+    out = ROOT / "runs/s1-file-selection/021-curaloc-s1-position" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"experiment": "021-curaloc-s1-position", "source": SOURCE,
                 "source_run": SOURCE_RUN, "model_calls": 0, "embedding_calls": 0,

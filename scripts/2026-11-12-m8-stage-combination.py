@@ -62,7 +62,7 @@ KS = [6, 8, 10, 20]
 ARMS = ["A_single_block", "B_multi_block", "C_single_rank", "D_multi_rank"]
 ARM_ALIAS = {("single", "block"): "A_single_block", ("multi", "block"): "B_multi_block",
              ("single", "rank"): "C_single_rank", ("multi", "rank"): "D_multi_rank"}
-OUTDIR = ROOT / "runs/009-mechanism-library/20261112T1500-stage-combination"
+OUTDIR = ROOT / "runs/early-probes/009-mechanism-library/20261112T1500-stage-combination"
 
 
 def order_block(world, files):

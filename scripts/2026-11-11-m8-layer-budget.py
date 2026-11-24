@@ -22,9 +22,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 import evaluate as E
 import pool as P0
 
-FIRSTREAD = ROOT / "runs/009-mechanism-library/20261110T1920-s2a3-firstread300"
-SKEL40 = ROOT / "runs/009-mechanism-library/20261111T010540-skel40"
-CACHE = ROOT / "runs/009-mechanism-library/bodies-cache.json"
+FIRSTREAD = ROOT / "runs/early-probes/009-mechanism-library/20261110T1920-s2a3-firstread300"
+SKEL40 = ROOT / "runs/early-probes/009-mechanism-library/20261111T010540-skel40"
+CACHE = ROOT / "runs/early-probes/009-mechanism-library/bodies-cache.json"
 NL = chr(10)
 
 
@@ -113,7 +113,7 @@ def main():
     saved = [real[i] for i in real]
     s4 = {r["iid"]: r["tokens"]["prompt"] for r in runs if r["scheme"] == "S4_calls"}
     diffs = [real[i] - s4[i] for i in real if i in s4]
-    sweep = json.loads((ROOT / "runs/009-mechanism-library/20261111-per-file-sweep.json")
+    sweep = json.loads((ROOT / "runs/early-probes/009-mechanism-library/20261111-per-file-sweep.json")
                        .read_text(encoding="utf-8"))
     r10 = next(x for x in sweep["rows"] if x["per_file"] == 10)
     r20 = next(x for x in sweep["rows"] if x["per_file"] == 20)

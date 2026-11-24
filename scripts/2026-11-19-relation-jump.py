@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("search054_for055", ROOT / "scripts/2026-11-19-cross-file-search.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-BASE = ROOT / "runs/055-relation-jump"
+BASE = ROOT / "runs/s2-recovery/055-relation-jump"
 FROZEN = m.BASE / "20261119-clean-offline299"
 PREVIOUS = m.BASE / "20261119-clean-qwen-pilot"
 ACTION_CAP = 64

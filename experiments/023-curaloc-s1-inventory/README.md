@@ -84,4 +84,4 @@
 | 路径 | 内容 |
 |---|---|
 | `experiments/023-curaloc-s1-inventory/inventory.py` | 清单规模估算脚本 |
-| `runs/023-curaloc-s1-inventory/20261117-inv/` | 87 题逐题的五种清单规模 |
+| `runs/s1-file-selection/023-curaloc-s1-inventory/20261117-inv/` | 87 题逐题的五种清单规模 |

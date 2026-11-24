@@ -199,7 +199,7 @@ def main() -> int:
     if Path(args.run_id).name != args.run_id or args.run_id in (".", ".."):
         parser.error("Expected a run directory name")
 
-    out = ROOT / "runs/045-curaloc-model-prompt" / args.run_id
+    out = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     baseline = {row["iid"]: row for row in
                 rows(ROOT / "baselines/curaloc/runs/20261116T003720-siliconflow-lite300/rows.jsonl")

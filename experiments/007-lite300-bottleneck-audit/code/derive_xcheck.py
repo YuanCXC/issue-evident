@@ -14,11 +14,11 @@ import statistics as st
 from collections import Counter
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = os.path.join(WS, "runs/002/20261108T0117-mtcensus")
+R002 = os.path.join(WS, "runs/early-probes/002/20261108T0117-mtcensus")
 
 # 默认指向本节所用运行目录；换运行目录请改这一行或用环境变量 XCHECK_RD
 RD = os.environ.get("XCHECK_RD",
-                    os.path.join(WS, "runs/007-预研/20261108T1838-xcheck"))
+                    os.path.join(WS, "runs/early-probes/007-预研/20261108T1838-xcheck"))
 
 K_OUT = 20
 MB = (1, 3, 5, 10, 20)

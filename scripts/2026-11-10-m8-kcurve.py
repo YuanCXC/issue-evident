@@ -22,7 +22,7 @@ def body_of(P, f):
     return pool.slice_tokens(rows, f["start"], f["end"]) if rows else []
 
 def main():
-    tp = ROOT / "runs/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
+    tp = ROOT / "runs/early-probes/009-mechanism-library/20261110T045418-S2e-real100b/tasks.jsonl"
     recs = [json.loads(l) for l in tp.open(encoding="utf-8") if l.strip()]
     gold = E.load_gold(pool.lite_ids())
     arms = ("A_issue", "B_body_rare", "C_body_symbol")
@@ -86,7 +86,7 @@ def main():
     print("%-14s" % "arm", "".join("%8s" % ("k=%d" % k) for k in KS))
     for a in arms:
         print("%-14s" % a, "".join("%7.1f%%" % (100*acc[a][k]/max(1,tot)) for k in KS))
-    dest = ROOT / "runs/009-mechanism-library/20261110T1615-kcurve"
+    dest = ROOT / "runs/early-probes/009-mechanism-library/20261110T1615-kcurve"
     dest.mkdir(parents=True, exist_ok=True)
     (dest/"summary.json").write_text(json.dumps(
         {"n_tasks": n_task, "n_missed": tot, "ks": list(KS),

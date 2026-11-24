@@ -13,10 +13,10 @@ sys.path.insert(0, str(ROOT / "experiments/009-mechanism-library/code"))
 import memguard
 
 INPUTS = {
-    "071": ROOT / "runs/071-intersection-scale/20261120-pool290/rows.jsonl",
-    "072": ROOT / "runs/072-exact-identifier/20261120-pool290/rows.jsonl",
+    "071": ROOT / "runs/s2-recovery/071-intersection-scale/20261120-pool290/rows.jsonl",
+    "072": ROOT / "runs/s2-recovery/072-exact-identifier/20261120-pool290/rows.jsonl",
 }
-OUT = ROOT / "runs/073-cached-union-audit/20261120-cached42"
+OUT = ROOT / "runs/s2-recovery/073-cached-union-audit/20261120-cached42"
 
 
 def read(path):

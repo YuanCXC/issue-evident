@@ -7,7 +7,7 @@
   - 跨文件
 用于判断「每增加一个目标是否需要独立的修复责任证据」，而不是简单同族扩展。
 
-只读：runs/002 的 labels + test.jsonl 的 problem_statement。不读 patch。
+只读：runs/early-probes/002 的 labels + test.jsonl 的 problem_statement。不读 patch。
 """
 import json
 import re
@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 
 LITE = "E:/Code_Personal/Subject/evident/data/处理数据/公开基准/swebenchlitevalidated.json"
 TEST = "E:/Code_Personal/Subject/evident/data/原始数据/SWE-bench/jsonl/test.jsonl"
-RUN = "E:/Code_Personal/Subject/evident/runs/002/20261108T0117-mtcensus"
+RUN = "E:/Code_Personal/Subject/evident/runs/early-probes/002/20261108T0117-mtcensus"
 
 # 命名族模式：把「同一套机制的不同变体」归到一族
 FAMILY_PATTERNS = [

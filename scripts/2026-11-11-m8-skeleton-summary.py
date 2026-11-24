@@ -7,7 +7,7 @@ import json, statistics as st
 from collections import defaultdict
 from math import comb
 
-d = 'runs/009-mechanism-library/20261111T091832-skel114/tasks.jsonl'
+d = 'runs/early-probes/009-mechanism-library/20261111T091832-skel114/tasks.jsonl'
 rows = [json.loads(l) for l in open(d, encoding='utf-8') if l.strip()]
 by = defaultdict(dict)
 for r in rows:

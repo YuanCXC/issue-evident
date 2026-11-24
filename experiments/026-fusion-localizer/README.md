@@ -18,4 +18,4 @@ py -3.12 experiments/026-fusion-localizer/run_experiment.py --run-id 20261117-re
 py -3.12 experiments/026-fusion-localizer/run_experiment.py --mode live --run-id <批次名> --count 12
 ```
 
-同一命令可按 `rows.jsonl` 续跑。每题重建并释放一个 `Repository`，内存闸门为 1800 MiB，每 4 题记录 RSS 和 `Pool._cache` 大小。运行目录为 `runs/026-fusion-localizer/<批次名>/`。
+同一命令可按 `rows.jsonl` 续跑。每题重建并释放一个 `Repository`，内存闸门为 1800 MiB，每 4 题记录 RSS 和 `Pool._cache` 大小。运行目录为 `runs/curaloc-base/026-fusion-localizer/<批次名>/`。

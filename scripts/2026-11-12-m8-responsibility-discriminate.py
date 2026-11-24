@@ -670,7 +670,7 @@ def main():
         return do_dry_run(pairs, n_show=2)
 
     ts = time.strftime("%Y%m%dT%H%M%S")
-    outdir = args.outdir or (ROOT / "runs/009-mechanism-library"
+    outdir = args.outdir or (ROOT / "runs/early-probes/009-mechanism-library"
                              / ("%s-resp-discriminate" % ts))
 
     if args.mock:

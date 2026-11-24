@@ -303,7 +303,7 @@ def main() -> int:
     if Path(args.run_id).name != args.run_id or args.run_id in (".", ".."):
         parser.error("Expected a run directory name")
 
-    out = ROOT / "runs/044-curaloc-route-equivalence" / args.run_id
+    out = ROOT / "runs/s1-file-selection/044-curaloc-route-equivalence" / args.run_id
     out.mkdir(parents=True, exist_ok=True)
     baseline = {row["iid"]: row for row in rows(SOURCE / "rows.jsonl")
                 if row.get("outcome") == "ok"}

@@ -51,8 +51,8 @@ prep_spec.loader.exec_module(prep)
 EXPERIMENT = "074-candidate-evidence"
 BASE = ROOT / "runs" / EXPERIMENT
 PROTOCOL = ROOT / "experiments" / EXPERIMENT / "README.md"
-FROZEN = ROOT / "runs/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
-SINGLES = ROOT / "runs/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
+FROZEN = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261119-file-window-coverage/rows.jsonl"
+SINGLES = ROOT / "runs/s1-file-selection/045-curaloc-model-prompt/20261118-singlelist300/rows.jsonl"
 CANDIDATES = 50          # S1 ranks 11..60
 PICKS = 5
 SYMBOL_CAP = 10          # per-candidate skeleton cap; 12 overflowed the budget on 6 tasks

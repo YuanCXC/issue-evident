@@ -39,7 +39,7 @@ spec = importlib.util.spec_from_file_location(
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
 
-OUT = ROOT / "runs/107-independent-population/20261123-estimate"
+OUT = ROOT / "runs/s2-recovery/107-independent-population/20261123-estimate"
 TEST = ROOT / "data/原始数据/SWE-bench/jsonl/test.jsonl"
 # own cache: never write into an archived run's cache, that corpus is frozen
 STATS = OUT / "stats-cache.sqlite3"
@@ -72,7 +72,7 @@ def main():
     memguard.watch(2400)
     OUT.mkdir(parents=True, exist_ok=True)
 
-    mapping = json.loads((ROOT / "runs/105-independent-pool/20261123-pool/mapping.json")
+    mapping = json.loads((ROOT / "runs/s2-recovery/105-independent-pool/20261123-pool/mapping.json")
                          .read_text(encoding="utf-8"))
     ind = set(mapping["test_independent_ids"])
     test = [json.loads(l) for l in open(TEST, encoding="utf-8")]

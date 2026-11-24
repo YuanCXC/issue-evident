@@ -14,7 +14,7 @@
 而 B3 的排名来自「top10 文件内轮转」，可越过 B0@200 的截断（首个反例：
 `sphinx-doc__sphinx-8719`，B3 完整覆盖但 G ⊄ U）。故 U_L 默认纳入 B3@L，并同时报不纳入的版本。
 
-用法：python audit004b.py --rundir runs/004/<ts>-<hash> --workers 10
+用法：python audit004b.py --rundir runs/early-probes/004/<ts>-<hash> --workers 10
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import importlib.util
 WS = "E:/Code_Personal/Subject/evident"
 DB = f"{WS}/data/原始数据/repository_runtime_benchmark.sqlite3"
 TEST = f"{WS}/data/原始数据/SWE-bench/jsonl/test.jsonl"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 COV = f"{WS}/experiments/004-full-coverage-necessity/code/coverage004.py"
 
 _spec = importlib.util.spec_from_file_location("cov004", COV)

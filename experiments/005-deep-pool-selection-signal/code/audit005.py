@@ -9,7 +9,7 @@
   D3. 冗余惩罚为何在完整覆盖上灾难性失败（M1 单目标 +6.65pp、多目标 −11.82pp）？
   D4. 池深 L=200 相对 oracle 48.07% 还剩多少空间，卡在哪一层？
 
-用法：python audit005.py --rundir runs/005/<ts>-<hash>
+用法：python audit005.py --rundir runs/early-probes/005/<ts>-<hash>
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import statistics as st
 from collections import Counter, defaultdict
 
 WS = "E:/Code_Personal/Subject/evident"
-R002 = f"{WS}/runs/002/20261108T0117-mtcensus"
+R002 = f"{WS}/runs/early-probes/002/20261108T0117-mtcensus"
 K_OUT = 20
 LS = (20, 50, 100, 200)
 L_MAIN = 200
