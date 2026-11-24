@@ -159,7 +159,7 @@ def dedup(order, nodes):
         if len(members) < 2:
             continue
         members.sort()
-        groups_fired.append({"key": list(key[0]), "args": list(key[1]),
+        groups_fired.append({"key": key[0], "args": list(key[1]),
                              "members": [(order[i]["path"], order[i]["qname"]) for i in members],
                              "kept": (order[members[0]]["path"], order[members[0]]["qname"])})
         demoted.update(members[1:])
