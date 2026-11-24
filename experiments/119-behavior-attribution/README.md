@@ -59,6 +59,33 @@ issue 说 `limit=0` 应返回空结果。`render()` 把 `limit` 原样传给 `_t
 
 ## 8. 运行读数（全 299 题，零模型调用）
 
+### 8.1 头部读数：C 相对文本基线在 K=10 的账
+
+| 量 | 值 |
+|---|---:|
+| A 文本序召回 | **153 / 372** |
+| C 按语句归属召回 | **154 / 372** |
+| 净增 | **+1** |
+| A 前 10 未兑现的目标函数池 | **219** |
+| **C 从中补回** | **7**（3.20%） |
+| C 挤掉原本已命中的 | **6** |
+
+补回 7 个的原 BM25 名次**全部落在 11–20**；**第 20 名之后补回 0，第 100 名之后补回 0**。
+
+| 原 BM25 名次 | 补回数 | 题 | 目标函数 |
+|---|---:|---|---|
+| 12 | 1 | `astropy__astropy-6938` | `_get_recarray_field` |
+| 13 | 1 | `sphinx-doc__sphinx-8282` | `ClassDocumenter.format_signature` |
+| 14 | 1 | `django__django-14999` | `RenameModel.database_forwards` |
+| 16 | 3 | `django__django-13401` / `-14238` / `sphinx-8282` | `Field.__hash__` / `AutoFieldMeta.__subclasscheck__` / `MethodDocumenter.format_signature` |
+| 17 | 1 | `sphinx-doc__sphinx-8282` | `FunctionDocumenter.format_signature` |
+
+挤掉 6 个：`sympy-18532::Basic.atoms`（原名次 2）、`seaborn-3010::PolyFit.__call__`（10）、
+`scikit-learn-11040::KNeighborsMixin.kneighbors`（10）、`scikit-learn-13439::Pipeline._iter`（10）、
+`scikit-learn-25747::_wrap_in_pandas_container`（10）、`sphinx-8721::collect_pages`（10）。
+
+### 8.2 其余读数
+
 运行产物：`runs/s3-function-locator/119-behavior-attribution/20261124-candidates/`。
 
 适用面：
