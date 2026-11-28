@@ -13,7 +13,7 @@
 | `s0-preprocess` | 仓库静态预处理：AST、符号表、调用 / 继承 / 重写 / 导入关系图 | 3 |
 | `s1-file-selection` | 选文件：四路 RRF ＋ 千问单列表，输出前 10 个文件 | 13 |
 | `s2-recovery` | 补查：`dir_import` 从 S1 第 11–300 位补回遗漏文件，及导向它的全部轮次 | 60 |
-| `s3-function-locator` | 函数定位：在 15 个文件窗内把 372 个目标函数排进前 10（115–133） | 19 |
+| `s3-function-locator` | 函数定位：在 15 个文件窗内把 372 个目标函数排进前 10（115–134） | 20 |
 | `curaloc-base` | CuraLoc 底座重写与其阶段消融；不属于本项目的 S 阶段 | 21 |
 | `early-probes` | 采纳 CuraLoc 底座之前的早期探查 | 16 |
 
