@@ -184,6 +184,34 @@ def flatten(per_group, groups):
     return out[:S.N_OUT]
 
 
+def salvage_groups(text):
+    """从被 `max_tokens` 截断的回复里取回**已闭合**的组数组。
+
+    只认 `"group_k": [...]` 里方括号闭合的部分；未闭合的数组整段丢弃（空槽如实计分）。
+    这样一次 runaway 枚举不会把整题判为无效，也不会拿窗口序补齐。
+    """
+    import re
+    out = {}
+    for key, body in re.findall(r'"(group_\d+)"\s*:\s*\[([^\]]*)\]', text or ""):
+        k = int(key.split("_")[1])
+        ids = [int(x) for x in re.findall(r"\d+", body)]
+        out[k] = ids
+    return out
+
+
+def lax_counts(raw, n_func, groups):
+    """长度口径：只数每个数组里落进 `1..n_func` 的 ID 个数，再按名额截断。
+
+    不校验归属、不查重复——这是「模型按要求给出了几个位置」的计数，
+    与严格口径（ID 属于对应组、不重复、不越名额）并列报告。
+    """
+    out = {}
+    for g in groups:
+        ids, _inv = as_ids(raw.get(g["group"], []), n_func)
+        out[g["group"]] = min(len(ids), g["quota"])
+    return out
+
+
 class RateGate:
     def __init__(self, window, cap, backoff, min_gap=MIN_GAP_S):
         self.window, self.cap, self.backoff = window, cap, backoff
@@ -266,6 +294,11 @@ class Client:
                 except Exception:
                     ids = [int(x) for x in re.findall(r'"id"\s*:\s*(\d+)', event["text"])]
                     return {"functions": [{"id": i} for i in ids]}
+            # 续跑：把先前记成 invalid_json 的截断回复按同一规则取回，不重复发请求
+            if event["status"] == "invalid_json":
+                saved = salvage_groups(event["text"])
+                if saved or event.get("finish_reason") == "length":
+                    return {f"group_{k}": v for k, v in saved.items()}
         for attempt in range(8):
             request_id = f"{iid}:{stage}:r{len(previous) + attempt + 1}"
             event = {"iid": iid, "stage": stage, "request_id": request_id,
@@ -292,11 +325,18 @@ class Client:
                     parsed = json.loads(event["text"])
                 except Exception:
                     ids = [int(x) for x in re.findall(r'"id"\s*:\s*(\d+)', event["text"])]
-                    if ids:
+                    saved = salvage_groups(event["text"])
+                    if saved:
+                        # 只取回方括号闭合的组数组；未闭合的组留空槽，不补齐
+                        parsed = {f"group_{k}": v for k, v in saved.items()}
+                        event["salvaged_groups"] = sorted(saved)
+                    elif ids:
                         parsed = {"functions": [{"id": i} for i in ids]}
                         event["salvaged"] = len(ids)
                     else:
-                        event["status"] = "invalid_json"
+                        # 整段未闭合：按空槽如实计分，不重试、不补齐
+                        parsed = {}
+                        event["degenerate"] = True
                 if event["status"] != "ok" and attempt < 7:
                     time.sleep(5)
                     continue
@@ -371,6 +411,9 @@ def stage_pilot(args):
                 row = {"iid": iid, "role": "pilot", "n_func": task["n_func"],
                        "per_group": {str(k): per_group[k] for k in per_group},
                        "per_group_n": {str(k): len(per_group[k]) for k in quota_of},
+                       "per_group_lax": {str(k): lax[k]
+                                         for k, lax in lax_counts(raw, task["n_func"],
+                                                                  groups).items()},
                        "full_groups": full, "full_10": len(picks) == S.N_OUT,
                        "n_delivered": len(picks), "picks": picks, "check": stat}
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -388,13 +431,25 @@ def stage_pilot(args):
     ok = [e for e in req if e.get("status") == "ok"]
     out = {
         "experiment": EXPERIMENT, "stage": "pilot", "tasks": len(rows),
-        "n_full_10": sum(1 for r in rows if r["full_10"]),
-        "n_three_groups_full": sum(1 for r in rows if r["full_groups"] == 3),
-        "delivered_total": sum(r["n_delivered"] for r in rows),
-        "per_group_n": {str(k): [r["per_group_n"][str(k)] for r in rows] for k in (1, 2, 3)},
-        "gate_met": sum(1 for r in rows if r["full_10"]) >= 5,
-        "check_totals": {k: sum(r["check"][k] for r in rows)
-                         for k in ("invalid", "wrong_group", "duplicate", "over_quota")},
+        "strict": {
+            "n_full_10": sum(1 for r in rows if r["full_10"]),
+            "n_three_groups_full": sum(1 for r in rows if r["full_groups"] == 3),
+            "delivered_total": sum(r["n_delivered"] for r in rows),
+            "per_group_n": {str(k): [r["per_group_n"][str(k)] for r in rows]
+                            for k in (1, 2, 3)},
+            "check_totals": {k: sum(r["check"][k] for r in rows)
+                             for k in ("invalid", "wrong_group", "duplicate", "over_quota")},
+        },
+        "lax": {
+            "n_full_10": sum(1 for r in rows
+                             if sum(r["per_group_lax"].values()) == S.N_OUT),
+            "per_group_n": {str(k): [r["per_group_lax"][str(k)] for r in rows]
+                            for k in (1, 2, 3)},
+            "delivered_total": sum(sum(r["per_group_lax"].values()) for r in rows),
+        },
+        "gate": {"met_strict": sum(1 for r in rows if r["full_10"]) >= 5,
+                 "met_lax": sum(1 for r in rows
+                                if sum(r["per_group_lax"].values()) == S.N_OUT) >= 5},
         "requests": {"attempts": len(req), "ok": len(ok),
                      "rate_limited": sum(1 for e in req if e.get("status") == "rate_limited"),
                      "prompt_tokens": sum(e.get("prompt_tokens") or 0 for e in ok),
@@ -450,9 +505,11 @@ def stage_formal(args):
                 if None in raw_a:
                     raw_a = {k: raw_a[None] for k in quota_of}
                 pg_a, stat_a = validate(raw_a, task["n_func"], groups, ids_by_group)
+                lax_a = lax_counts(raw_a, task["n_func"], groups)
 
                 pg_b, stat_b = {}, {"invalid": 0, "wrong_group": 0,
                                     "duplicate": 0, "over_quota": 0}
+                lax_b = {}
                 for g in groups:
                     parsed = client.request(iid, f"B{g['group']}",
                                             task["prompts"]["B"][str(g["group"])])
@@ -461,6 +518,7 @@ def stage_formal(args):
                         raw = {g["group"]: raw[None]}
                     one, st = validate(raw, task["n_func"], groups, ids_by_group)
                     pg_b[g["group"]] = one[g["group"]]
+                    lax_b[g["group"]] = lax_counts(raw, task["n_func"], groups)[g["group"]]
                     for k in stat_b:
                         stat_b[k] += st[k]
 
@@ -468,17 +526,21 @@ def stage_formal(args):
                        "groups": [{"group": g["group"], "quota": g["quota"],
                                    "n_func": g["n_func"]} for g in groups],
                        "arms": {}}
-                for arm, pg, stat in (("A", pg_a, stat_a), ("B", pg_b, stat_b)):
+                for arm, pg, stat, lax in (("A", pg_a, stat_a, lax_a),
+                                           ("B", pg_b, stat_b, lax_b)):
                     picks = flatten(pg, groups)
                     picked_keys = [list(keys[i - 1]) for i in picks]
                     hit = [k for k in picked_keys if tuple(k) in targets]
                     row["arms"][arm] = {
                         "per_group": {str(k): pg[k] for k in pg},
                         "per_group_n": {str(k): len(pg[k]) for k in quota_of},
+                        "per_group_lax": {str(k): lax[k] for k in quota_of},
                         "full_groups": sum(1 for k in quota_of
                                            if len(pg[k]) == quota_of[k]),
                         "full_10": len(picks) == S.N_OUT,
+                        "full_10_lax": sum(lax.values()) == S.N_OUT,
                         "n_delivered": len(picks),
+                        "n_delivered_lax": sum(lax.values()),
                         "picks": picks, "picked_keys": picked_keys,
                         "hit_keys": hit, "recall10": len(hit),
                         "check": stat,
@@ -534,33 +596,38 @@ def analyse(outdir, elapsed=None):
             "delivered_total": sum(r["arms"][arm]["n_delivered"] for r in rows),
             "full_10": sum(1 for r in rows if r["arms"][arm]["full_10"]),
             "full_groups_sum": sum(r["arms"][arm]["full_groups"] for r in rows),
+            "delivered_total_lax": sum(r["arms"][arm]["n_delivered_lax"] for r in rows),
+            "full_10_lax": sum(1 for r in rows if r["arms"][arm]["full_10_lax"]),
         }
 
-    # 每组有效交付数与满额率
+    # 每组有效交付数与满额率：严格口径与长度口径并列
     for arm in ("A", "B"):
-        per = {}
+        per_s, per_l = {}, {}
         for k in (1, 2, 3):
-            counts = [r["arms"][arm]["per_group_n"][str(k)] for r in rows]
+            cs = [r["arms"][arm]["per_group_n"][str(k)] for r in rows]
+            cl = [r["arms"][arm]["per_group_lax"][str(k)] for r in rows]
             quotas = [g["quota"] for r in rows for g in r["groups"] if g["group"] == k]
-            per[str(k)] = {
-                "delivered_total": sum(counts),
-                "quota_total": sum(quotas),
-                "p50": statistics.median(counts) if counts else None,
-                "min": min(counts) if counts else None,
-                "max": max(counts) if counts else None,
-                "full_all": sum(1 for c, q in zip(counts, quotas) if c == q),
-            }
+            for dest, counts in ((per_s, cs), (per_l, cl)):
+                dest[str(k)] = {
+                    "delivered_total": sum(counts),
+                    "quota_total": sum(quotas),
+                    "p50": statistics.median(counts) if counts else None,
+                    "min": min(counts) if counts else None,
+                    "max": max(counts) if counts else None,
+                    "full_all": sum(1 for c, q in zip(counts, quotas) if c == q),
+                }
         out["delivery"][arm] = {
-            "per_group": per,
+            "strict": per_s, "lax": per_l,
             "check": {k: sum(r["arms"][arm]["check"][k] for r in rows)
                       for k in ("invalid", "wrong_group", "duplicate", "over_quota")},
         }
     out["delivery_rate"] = {
-        arm: {
-            "full_10_tasks": out["arms"][arm]["full_10"],
-            "delivered_total": out["arms"][arm]["delivered_total"],
-            "of_possible": S.N_OUT * len(rows),
-        } for arm in ("A", "B")}
+        "strict": {arm: {"full_10_tasks": out["arms"][arm]["full_10"],
+                         "delivered_total": out["arms"][arm]["delivered_total"],
+                         "of_possible": S.N_OUT * len(rows)} for arm in ("A", "B")},
+        "lax": {arm: {"full_10_tasks": out["arms"][arm]["full_10_lax"],
+                      "delivered_total": out["arms"][arm]["delivered_total_lax"],
+                      "of_possible": S.N_OUT * len(rows)} for arm in ("A", "B")}}
 
     a = [r["arms"]["A"]["recall10"] for r in rows]
     b = [r["arms"]["B"]["recall10"] for r in rows]
