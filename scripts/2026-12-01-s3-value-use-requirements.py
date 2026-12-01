@@ -70,11 +70,16 @@ def case_requirements(typ, message, statement, located_line=None):
         if typ == "ZeroDivisionError" and isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
             options.append((node, node.right, {"kind": "nonzero"}))
     need = UNPACK.search(message)
-    if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], (ast.Tuple, ast.List)):
-        parts = statement.targets[0].elts
-        if not any(isinstance(p, ast.Starred) for p in parts) and (need or typ == "TypeError" and "unpack non-iterable NoneType" in message):
+    assignment = isinstance(statement, ast.Assign) and len(statement.targets) == 1
+    target = statement.targets[0] if assignment else statement.target if isinstance(statement, ast.For) else None
+    if isinstance(target, (ast.Tuple, ast.List)):
+        parts = target.elts
+        none_item = typ == "TypeError" and "unpack non-iterable NoneType" in message
+        if not any(isinstance(p, ast.Starred) for p in parts) and (need or none_item):
             if not need or int(need[1]) == len(parts):
-                options.append((statement, statement.value, {"kind": "unpack", "size": len(parts),
+                operand = statement.value if assignment else statement.iter
+                options.append((statement, operand, {"kind": "unpack" if assignment else "item_unpack",
+                               "size": len(parts), "none_observed": none_item,
                                "observed_size": int(need[2]) if need and need[2] else None}))
     return options
 
@@ -173,6 +178,11 @@ def violation(requirement, value):
         return not -len(value) <= requirement["index"] < len(value) if type(value) in (bytes, list, str, tuple) else None
     if kind == "key":
         return requirement["key"] not in value if type(value) is dict else None
+    if kind == "item_unpack" and type(value) in (list, tuple):
+        if requirement["none_observed"]:
+            return any(item is None for item in value)
+        verdicts = [violation({**requirement, "kind": "unpack"}, item) for item in value]
+        return True if True in verdicts else None if None in verdicts else False
     if kind == "unpack":
         if value is None:
             return requirement["observed_size"] is None
@@ -181,6 +191,83 @@ def violation(requirement, value):
         observed = requirement["observed_size"]
         return len(value) != requirement["size"] if observed is None or observed == len(value) else None
     return None
+
+
+def receiver_loads(name, nodes):
+    return [n for n in nodes if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)]
+
+
+def source_assignments(name, nodes, fn, parents):
+    writes = S147.bindings(fn.body).get(name, [])
+    result = []
+    for target, _ in writes:
+        if not isinstance(target, ast.Name) or not isinstance(target.ctx, ast.Store):
+            return []
+        stmt = parents.get(target)
+        if not isinstance(stmt, ast.Assign) or target not in stmt.targets or stmt not in nodes:
+            return []
+        result.append(stmt)
+    return result
+
+
+def truthy_guard(call, name, parents):
+    while call in parents:
+        parent = parents[call]
+        if isinstance(parent, ast.If) and call in parent.body and isinstance(parent.test, ast.Name) and parent.test.id == name:
+            return True
+        call = parent
+    return False
+
+
+def local_none_item(fn, use, operand, width):
+    """Trace a None item to its unique append in a non-escaping, locally built list."""
+    if not isinstance(operand, ast.Name):
+        return None
+    ordered = list(S153.own_nodes(fn.body))
+    nodes = set(ordered)
+    parents = {child: node for node in ordered for child in ast.iter_child_nodes(node) if child in nodes}
+    initial = source_assignments(operand.id, nodes, fn, parents)
+    if not initial or any(s.lineno >= use.lineno or not isinstance(s.value, ast.List) or s.value.elts for s in initial):
+        return None
+    append = []
+    for ref in receiver_loads(operand.id, ordered):
+        if ref is operand:
+            continue
+        attr = parents.get(ref)
+        call = parents.get(attr)
+        if (not isinstance(attr, ast.Attribute) or attr.attr != "append" or not isinstance(call, ast.Call)
+                or call.func is not attr or len(call.args) != 1 or call.keywords or call.lineno >= use.lineno):
+            return None
+        append.append(call)
+    possible = []
+    args = {call.args[0] for call in append}
+    for call in append:
+        arg = call.args[0]
+        if isinstance(arg, (ast.List, ast.Tuple)) and len(arg.elts) == width and not any(isinstance(n, ast.Starred) for n in arg.elts):
+            continue
+        if isinstance(arg, ast.Constant) and arg.value is None:
+            possible.append((call, []))
+            continue
+        if not isinstance(arg, ast.Name):
+            return None
+        definitions = source_assignments(arg.id, nodes, fn, parents)
+        if not definitions or any(not isinstance(n.value, (ast.List, ast.Tuple)) and literal(n.value, {}) is not None
+                                  for n in definitions):
+            return None
+        if any(isinstance(s.value, (ast.List, ast.Tuple)) and (len(s.value.elts) != width or
+                any(isinstance(n, ast.Starred) for n in s.value.elts)) for s in definitions):
+            return None
+        for ref in receiver_loads(arg.id, ordered):
+            parent = parents.get(ref)
+            if ref in args or isinstance(parent, ast.If) and parent.test is ref:
+                continue
+            if isinstance(parent, ast.Subscript) and parent.value is ref and isinstance(parent.ctx, ast.Load) and type(literal(parent.slice, {})) is int:
+                continue
+            return None
+        nulls = [s for s in definitions if literal(s.value, {}) is None and s.lineno < call.lineno]
+        if nulls and not truthy_guard(call, arg.id, parents):
+            possible.append((call, nulls))
+    return possible[0] if len(possible) == 1 else None
 
 
 def contract(annotation, requirement, value):
@@ -224,6 +311,10 @@ class Trace:
                 if bound:
                     vid, statement, line = bound
                     options = case_requirements(obs["type"], obs["actual"], statement, line)
+                    if not options:
+                        guard = self.guard_use(vid, statement, obs["type"])
+                        if guard:
+                            options.append(guard)
                     if options:
                         if len(options) != 1:
                             return None
@@ -244,6 +335,27 @@ class Trace:
                                        for use, operand, req in case_requirements(obs["type"], obs["actual"], statement))
             if len(choices) == 1:
                 return choices[0]
+        return None
+
+    def guard_use(self, vid, statement, error):
+        if not isinstance(statement, ast.Raise) or not isinstance(statement.exc, ast.Call):
+            return None
+        if S153.type_name(S153.dotted(statement.exc.func)) != error:
+            return None
+        fn = self.source.nodes[vid]
+        path = self.source.members[vid][0]
+        guards = [n for n in S153.own_nodes(fn.body) if isinstance(n, ast.If) and statement in n.body]
+        if len(guards) != 1 or not isinstance(guards[0].test, ast.UnaryOp) or not isinstance(guards[0].test.op, ast.Not):
+            return None
+        guard = guards[0]
+        value = guard.test.operand
+        if isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
+            return guard, value.value, {"kind": "truthy_attribute", "attribute": value.attr}
+        if isinstance(value, ast.Call) and S153.dotted(value.func) == "getattr" and len(value.args) == 3 and not value.keywords:
+            obj, field, default = value.args
+            shadow = S153.local_symbols(fn.body, fn) | S153.local_symbols(self.source.trees[path].body)
+            if "getattr" not in shadow and "*" not in shadow and isinstance(obj, ast.Name) and type(literal(field, {})) is str and literal(default, {}) is True:
+                return guard, obj, {"kind": "truthy_attribute_if_present", "attribute": literal(field, {})}
         return None
 
     def resolve(self, vid, call):
@@ -301,8 +413,11 @@ class Trace:
         if isinstance(expr, ast.Name):
             assignment = self.locate_assignment(vid, statement, expr.id)
             if assignment is not None:
+                value = literal(assignment.value, {})
+                if type(value) in (list, dict) and len(receiver_loads(expr.id, S153.own_nodes(self.source.nodes[vid].body))) > 1:
+                    return [(vid, self.source.point(vid, assignment), distance + 1, "local_assignment", UNKNOWN, None)]
                 return [(vid, self.source.point(vid, assignment), distance + 1, "local_assignment",
-                         literal(assignment.value, {}), None), *self.trace_values(
+                         value, None), *self.trace_values(
                              vid, assignment, assignment.value, None, distance + 1, calls)]
             fn = self.source.nodes[vid]
             params = {p.arg for p in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)}
@@ -339,6 +454,16 @@ class Trace:
         vid, stmt, use, operand, requirement, caller, obs, basis = located
         point = self.source.point(vid, use)
         origins = self.trace_values(vid, stmt, operand, caller)
+        mismatch_proof = None
+        if requirement["kind"] == "item_unpack" and requirement["none_observed"]:
+            confirmed = local_none_item(self.source.nodes[vid], use, operand, requirement["size"])
+            if confirmed is not None:
+                append, initial = confirmed
+                append_point = self.source.point(vid, append)
+                mismatch_proof = {"kind": "unique_none_item_append", "append": append_point,
+                                  "none_definitions": [self.source.point(vid, n) for n in initial],
+                                  "observed_item_type": "NoneType"}
+                origins.append((vid, append_point, 1, "unique_none_item_append", UNKNOWN, None))
         origins.sort(key=lambda x: (x[2], self.source.path_order[x[1]["path"]], x[1]["line"], x[0]))
         a = [origins[0][0]] if origins else []
         if origins:
@@ -350,13 +475,15 @@ class Trace:
         responsible = {source if rule == "source" else vid for source, ann, v, value in known if v
                        if (rule := contract(ann, requirement, value)) is not None}
         owner = next(iter(responsible)) if len(responsible) == 1 and mismatch else None
+        if mismatch_proof is not None:
+            mismatch, owner = True, vid
         b = [owner] if owner is not None else a.copy()
         return {"observation": {"basis": basis, **point, "reported": obs["actual"], "type": obs["type"],
                                 "requirement": requirement, "issue_positions": obs["positions"]},
                 "origins": [{**p, "distance": d, "binding": binding, "value": None if v is UNKNOWN else repr(v),
                              "annotation": ast.unparse(ann) if ann is not None else None}
                             for _, p, d, binding, v, ann in origins],
-                "mismatch": mismatch, "owner": owner, "prefill": {"A": a, "B": b},
+                "mismatch": mismatch, "mismatch_proof": mismatch_proof, "owner": owner, "prefill": {"A": a, "B": b},
                 "unknown": "no_static_source" if not origins else "supply_unknown" if mismatch is None else
                            "ownership_unverified" if mismatch and owner is None else None}
 
@@ -481,7 +608,8 @@ def score(cohort, data, out):
         gained, lost = b - a, a - b
         named = {keys[v] for v in pred["named_in_issue"]}
         rows.append({"iid": iid, "stratum": groups[iid], "observation": row["observation"], "origins": row["origins"],
-                     "mismatch": row["mismatch"], "owner": keys[row["owner"]] if row["owner"] is not None else None,
+                     "mismatch": row["mismatch"], "mismatch_proof": row.get("mismatch_proof"),
+                     "owner": keys[row["owner"]] if row["owner"] is not None else None,
                      "unknown": row["unknown"], "prefill": {arm: sorted(v) for arm, v in pre.items()},
                      "final": {arm: list(map(keys.__getitem__, p)) for arm, p in pred["final"].items()},
                      "targets_window": sorted(targets), "A_hit": sorted(a), "B_hit": sorted(b),
