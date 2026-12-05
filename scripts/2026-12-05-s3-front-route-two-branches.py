@@ -343,7 +343,7 @@ def run_tasks(common, out, tasks, execute):
     return done
 
 
-def run_terminals(out, data, common, gate):
+def run_terminals(out, data, common, gate, arm="FW"):
     common.P.MAX_OUTPUT = 1536
     common.P.CAP = sum(r["terminal_tokens"] + common.P.MAX_OUTPUT for r in data) * 2
     terminal = out / "terminal"
@@ -352,7 +352,7 @@ def run_terminals(out, data, common, gate):
     client.gate = gate
 
     def settle(r):
-        event = request(client, r["iid"], "FW", r["terminal"], r["terminal_tokens"])
+        event = request(client, r["iid"], arm, r["terminal"], r["terminal_tokens"])
         picked, invalid = [], 0
         decoded = True
         try:
@@ -373,7 +373,7 @@ def run_terminals(out, data, common, gate):
         result = run_tasks(common, terminal, data, settle)
     finally:
         client.close()
-    print(f"terminal F_W delivered {len(result)} x 10", flush=True)
+    print(f"terminal {arm} delivered {len(result)} x 10", flush=True)
     return result
 
 
