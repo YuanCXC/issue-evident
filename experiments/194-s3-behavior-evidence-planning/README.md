@@ -38,3 +38,9 @@
 CuraLoc 的起点和一跳动作确定读哪些符号，故障假设随证据交给终判。本实验把 issue 的行为假设变为可执行查阅条件，同一查阅条件决定候选函数及具体源码片段。CodexGraph 已使用模型生成图查询，本实验测量在固定源码预算内按行为条件反查和成组展示原句所产生的增量。 [CuraLoc 原文](https://arxiv.org/html/2610.31809v2#S3.SS2) · [CodexGraph 原文](https://arxiv.org/html/2408.03910#S3)
 
 188 让模型选图和锚点。191 让模型改写词项查询。194 的比较固定同一行为计划，改变程序选择函数和源码证据的方式。 [188 实验](../188-s3-multi-graph-routing/README.md) · [191 实验](../191-s3-budgeted-query-plan/README.md)
+
+## 4. 预检记录（2026-12-06）
+
+299 题完成装包、源码绑定核对和计分。两臂各枚举并复核了 38,362 个预算内计划。A 的逐题最优命中上限为 212／321，B 为 240／321。B 与 289 的验收线相差 49。模型请求及 issue 代码执行均为 0 次。
+
+[执行脚本](../../scripts/2026-12-06-s3-behavior-evidence-planning.py) · [绑定核对脚本](../../scripts/2026-12-06-s3-behavior-evidence-verification.py) · [预检报告](../../docs/archive/2026-12-06-S3行为假设反查取证预检.md) · [核验后读数](../../runs/s3-function-locator/194-s3-behavior-evidence-planning/20261206-bound-verified/score/summary.json)

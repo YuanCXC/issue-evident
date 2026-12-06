@@ -232,7 +232,7 @@ def prioritize_quotes(quotes):
     return list(round_robin(by_kind.values()))[:MAX_OPTIONS]
 
 
-def bind_inputs(db, iid, snapshot, frozen, local, original, ranking):
+def bind_inputs(db, iid, snapshot, frozen, local, original, ranking, verified_spans):
     expected = {tuple(key) for key in frozen["bound"]}
     paths = sorted({key[0] for key in expected})
     indexed = S190.indexed_spans(db, snapshot, paths)
@@ -243,7 +243,8 @@ def bind_inputs(db, iid, snapshot, frozen, local, original, ranking):
                 units[path].append({"qualified_name": name, "start_line": first, "end_line": last})
     spans = {tuple(row["key"]): tuple(row["span"]) for row in local["members"].values()}
     spans.update({tuple(row["key"][:2]): tuple(row["key"][2:]) for row in ranking["next"]})
-    spans.update({R189.key(row): (row["start"], row["end"]) for row in original})
+    spans.update({R189.key(row): (row["start"], row["end"]) for row in reversed(original)})
+    spans.update(verified_spans)
     sources = X.SnapshotSources(db, snapshot)
     sources.cache.update(S163.sources_for(db, snapshot, paths))
     index = X.S174.SourceIndex(sources, units)
@@ -271,6 +272,8 @@ def bind_inputs(db, iid, snapshot, frozen, local, original, ranking):
                         node = index.definition(key, next(iter(ranges)))
             if node is None:
                 raise ValueError(f"Frozen binding could not be reproduced for {iid} {key}")
+            if key in verified_spans:
+                assert (node.lineno, node.end_lineno) == verified_spans[key], (iid, key)
             bound[key] = node
             spans[key] = node.lineno, node.end_lineno
         for row in original:
@@ -377,7 +380,7 @@ def validate_packs(meter, prefix, library, selections, cap):
     return results
 
 
-def compile_case(db, iid, local, old, hist, frozen, rank, meter):
+def compile_case(db, iid, local, old, hist, frozen, rank, meter, verified_spans=None):
     issue = local["issue"]
     snapshot = local["snapshot_id"]
     previous = S125.build_prompt(issue, S125.present(old, iid))
@@ -385,9 +388,13 @@ def compile_case(db, iid, local, old, hist, frozen, rank, meter):
     assert meter.prompt(previous) == hist["prompt_tokens"], iid
     total = hist["prompt_tokens"] + hist["completion_tokens"]
     prior = list(dict.fromkeys(R189.key(row) for row in old))
-    previous_excerpts = {R189.key(row): (row["start"], row["use_end"]) for row in old}
-    index, bound, spans = bind_inputs(db, iid, snapshot, frozen, local, old, rank)
+    previous_excerpts = {R189.key(row): (row["start"], row["use_end"]) for row in reversed(old)}
+    index, bound, spans = bind_inputs(db, iid, snapshot, frozen, local, old, rank, verified_spans or {})
     with closing(index):
+        for key, (first, last) in previous_excerpts.items():
+            lo, hi = spans[key]
+            if not lo <= first <= last <= hi:
+                previous_excerpts[key] = lo, min(hi, lo + R189.MAX_LINES - 1)
         neighbors, unknown = one_hop(index, bound, spans, issue)
         owners = {method: cls.name for tree in index.trees.values() if tree is not None
                   for cls in tree.body if isinstance(cls, ast.ClassDef)
