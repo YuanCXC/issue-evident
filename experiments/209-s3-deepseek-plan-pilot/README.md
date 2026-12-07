@@ -14,3 +14,7 @@
 ## 试跑记录
 
 第一道和第二道冻结题分别使用 1,024 和 3,072 个生成 token 上限，均返回 `max_tokens`，正文均为空。第二次请求沿用 `low`，只调高生成上限。用量字段合计为输入 390、缓存读取 5,376、输出 4,096。可计分规划 0 份，其余两题未发。见[归档记录](../../docs/archive/2026-12-07-S3低思考DeepSeek规划试跑.md)与[请求账本](../../runs/s3-function-locator/209-s3-deepseek-plan-pilot/20261207-low-plan-pilot/requests.jsonl)。
+
+## 按网关默认上限续跑
+
+第三道冻结题沿用 `low` 与原提示，请求省略 `max_tokens`。网关以 `end_turn` 结束，交付 3 条合法检查。使用同一执行器和 26 个名额，金标候选覆盖由 0／1 到 1／1。该条请求输入 2,577 token，其中 2,560 为缓存读取，输出 55,841 token。第四题未发。见[续跑报告](../../docs/archive/2026-12-07-S3按网关默认上限验证DeepSeek规划.md)及[逐题计分](../../runs/s3-function-locator/209-s3-deepseek-plan-pilot/20261207-low-plan-pilot/server-default/summary-1.json)。

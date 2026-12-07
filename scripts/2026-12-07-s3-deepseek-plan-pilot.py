@@ -23,6 +23,7 @@ PRIOR = RUNS / "200-s3-evidence-queries/20261207-executable-checks"
 REFERENCE = RUNS / "208-s3-admission-agreement/20261207-paired-evidence"
 AUDIT = RUNS / "206-s3-plan-preserving-admission/20261207-same-width/admission-audit.json"
 OUT = RUNS / "209-s3-deepseek-plan-pilot/20261207-low-plan-pilot"
+SERVER_DEFAULT = OUT / "server-default"
 MODEL = "deepseek-v4.1-flash"
 BASE_URL = "https://cn.token.3dpclub.com"
 MAX_OUTPUT = 1024
@@ -138,17 +139,62 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(opener, api_key, iid, prompt, max_output):
+def read_message(response, api_key):
+    if response.headers.get_content_type() != "text/event-stream":
+        raw = response.read().decode("utf-8", errors="replace")
+        return json.loads(raw.replace(api_key, "[redacted]"))
+
+    message = {"content": [], "usage": {}}
+    blocks = {}
+    for line in response:
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip().decode("utf-8", errors="replace")
+        if data == "[DONE]":
+            break
+        event = json.loads(data.replace(api_key, "[redacted]"))
+        match event.get("type"):
+            case "message_start":
+                message.update(event["message"])
+            case "content_block_start":
+                block = event["content_block"]
+                block["thinking_characters"] = len(block.pop("thinking", ""))
+                blocks[event["index"]] = block
+            case "content_block_delta":
+                block = blocks[event["index"]]
+                delta = event["delta"]
+                if "text" in delta:
+                    block["text"] = block.get("text", "") + delta["text"]
+                if "thinking" in delta:
+                    block["thinking_characters"] += len(delta["thinking"])
+            case "message_delta":
+                message.update(event.get("delta", {}))
+                message["usage"].update(event.get("usage", {}))
+            case "message_stop":
+                break
+            case "error":
+                raise ValueError("Error in response stream")
+    if not message.get("stop_reason"):
+        raise ValueError("Missing final response state")
+    if blocks:
+        message["content"] = [blocks[index] for index in sorted(blocks)]
+    return message
+
+
+def request(opener, api_key, iid, prompt, max_output, *, stream=False):
     body = {"model": MODEL, "system": S.SYSTEM, "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.3, "output_config": {"effort": "low"}, "max_tokens": max_output}
+            "temperature": 0.3, "output_config": {"effort": "low"}}
+    if max_output is not None:
+        body["max_tokens"] = max_output
+    if stream:
+        body["stream"] = True
     message = Request(BASE_URL + "/v1/messages", data=json.dumps(body).encode("utf-8"), method="POST",
                       headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
                                "x-api-key": api_key})
     start = time.monotonic()
     try:
-        with opener.open(message, timeout=75) as response:
-            raw = response.read(2_000_000).decode("utf-8", errors="replace")
-        payload = json.loads(raw.replace(api_key, "[redacted]"))
+        with opener.open(message, timeout=240 if stream else 75) as response:
+            payload = read_message(response, api_key)
     except HTTPError as exc:
         info = exc.read(1000).decode("utf-8", errors="replace").replace(api_key, "[redacted]")
         return {"iid": iid, "status": "http_error", "code": exc.code, "detail": info}
@@ -157,25 +203,39 @@ def request(opener, api_key, iid, prompt, max_output):
     content = payload.get("content", [])
     return {"iid": iid, "status": "ok" if payload.get("model") == MODEL else "model_unverified",
             "model": payload.get("model"), "request_id": payload.get("id"),
-            "text": "\n".join(block.get("text", "") for block in content if block.get("type") == "text"),
-            "thinking_characters": sum(len(block.get("thinking", "")) for block in content
+            "text": "\n".join(block.get("text", "") for block in content if block.get("type") == "text")
+            .replace(api_key, "[redacted]"),
+            "thinking_characters": sum(block.get("thinking_characters", len(block.get("thinking", ""))) for block in content
                                        if block.get("type") == "thinking"),
             "stop_reason": payload.get("stop_reason"), "usage": payload.get("usage", {}),
             "latency_s": round(time.monotonic() - start, 3)}
 
 
-def run(continuation=False):
+def run(continuation=False, server_default=False):
     frozen = manifest()
     _, _, prompts = E200["checked"](PRIOR)
-    attempts_path = OUT / "attempts.jsonl"
-    requests_path = OUT / "requests.jsonl"
+    destination = SERVER_DEFAULT if server_default else OUT
+    attempts_path = destination / "attempts.jsonl"
+    requests_path = destination / "requests.jsonl"
     attempts = R.read_jsonl(attempts_path)
     previous = R.read_jsonl(requests_path)
     assert attempts.keys() == previous.keys(), "Unresolved historical request"
     pending = [row for row in frozen["selection"] if row["iid"] not in attempts]
+    if server_default:
+        initial = R.read_jsonl(OUT / "attempts.jsonl")
+        completed = R.read_jsonl(OUT / "requests.jsonl")
+        assert initial.keys() == completed.keys()
+        pending = [row for row in pending if row["iid"] not in initial][:1]
+        R.freeze_json(destination / "manifest.json", {
+            "original_manifest_sha256": P.file_hash(OUT / "manifest.json"),
+            "previous_attempts_sha256": P.file_hash(OUT / "attempts.jsonl"),
+            "runner_sha256": P.file_hash(Path(__file__)), "model": MODEL, "effort": "low",
+            "stream": True, "max_output_tokens": None,
+            "eligible_ids": [row["iid"] for row in frozen["selection"] if row["iid"] not in initial],
+        })
     if not pending:
         return
-    max_output = MAX_OUTPUT
+    max_output = None if server_default else MAX_OUTPUT
     if continuation:
         assert previous and all(row["status"] == "ok" and type(row["usage"].get("output_tokens")) is int
                                 for row in previous.values())
@@ -200,7 +260,9 @@ def run(continuation=False):
         assert R.digest(packet["prompt"]) == row["prompt_sha256"]
         S.append(attempts_path, {"iid": iid, "sha256": row["prompt_sha256"], "max_output_tokens": max_output,
                                 "effort": "low", "runner_sha256": P.file_hash(Path(__file__))})
-        event = request(opener, api_key, iid, packet["prompt"], max_output)
+        event = request(opener, api_key, iid, packet["prompt"], max_output, stream=server_default)
+        if server_default and event.get("stop_reason") in {"max_tokens", "length"}:
+            event["status"] = "truncated"
         event["checks"] = E200["decode"](event, packet["anchors"])
         event["prompt_sha256"] = row["prompt_sha256"]
         S.append(requests_path, event)
@@ -209,9 +271,9 @@ def run(continuation=False):
             raise SystemExit("Request recorded without a parseable plan.")
 
 
-def score():
+def score(destination=OUT):
     frozen = manifest()
-    events = R.read_jsonl(OUT / "requests.jsonl")
+    events = R.read_jsonl(destination / "requests.jsonl")
     assert events, "No returned requests"
     _, sources, qwen, older, baseline, gold = materials()
     scored = []
@@ -243,13 +305,16 @@ def score():
                                for field in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                              "cache_read_input_tokens")},
               "terminal_requests": 0, "issue_executions": 0}
-    R.freeze_json(OUT / "summary.json", {"summary": counts, "cases": scored})
+    filename = "summary.json" if destination == OUT else f"summary-{len(events)}.json"
+    R.freeze_json(destination / filename, {"summary": counts, "cases": scored})
     print(json.dumps(counts), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("prepare", "run", "continue", "score"))
+    parser.add_argument("stage", choices=("prepare", "run", "continue", "score", "run-server", "score-server"))
     args = parser.parse_args()
     F.memguard.watch(X.RAM_MIB)
-    {"prepare": prepare, "run": run, "continue": lambda: run(continuation=True), "score": score}[args.stage]()
+    actions = {"prepare": prepare, "run": run, "continue": lambda: run(continuation=True), "score": score,
+               "run-server": lambda: run(server_default=True), "score-server": lambda: score(SERVER_DEFAULT)}
+    actions[args.stage]()
