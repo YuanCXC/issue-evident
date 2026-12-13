@@ -27,6 +27,8 @@ def append(name,row):
         f.write(encode(row)+'\n')
 def arr(obj,key):
     a=obj.get(key)
+    if key=='files' and key not in obj:
+        a=obj.get('ranked_files')
     return a if isinstance(a,list) else []
 def unique(seq):
     return list(dict.fromkeys(seq))
