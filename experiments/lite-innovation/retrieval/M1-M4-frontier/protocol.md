@@ -1,0 +1,2 @@
+## Post hoc capability boundary
+Use only already sealed M1–M4 choices. Among original 112 misses on the same panel, check if a proposed extra seat could ever include the correct file, also intersect with misses of the larger original 045 shortlist. Count full-only, matched simple competitors only, both, neither; as a second question check uniqueness versus that mechanism's own competitors. No outcome-driven extension of the sets, no learning. This uses labels and unions across arms, and is not a budget-matched policy, independent confirmation, or a measured gain.
